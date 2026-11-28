@@ -9,7 +9,7 @@ tasks:
     cmds: [{task: check}]
 
   check:
-    desc: The gate, locally and in CI. Validate the ESS specification, hold its layers and its stamped time, test the CI path filter, check the docs claims, test the root workspace, self-test the test budget, then the hooks of tools/check.d (the docs site of tools/docs-site.sh among them, when website/ changed).
+    desc: The gate, locally and in CI. Validate the ESS specification, hold its layers and its stamped time, test the CI path filter, check the docs claims, test the root workspace, self-test the test budget, then the hooks of tools/check.d (the docs site of tools/docs-site.sh among them, when website/ changed), then the UX loop of the consoles (console-ux).
     cmds:
       - task: spec
       - task: layers
@@ -19,6 +19,7 @@ tasks:
       - task: test
       - task: gate-budget
       - tools/run-hooks.sh tools/check.d
+      - task: console-ux
 
   test:
     desc: Test the root workspace. Makes the generated code (target/generated, synthesized or reused by its digest) that the test binaries build against, builds them; then tools/test-step.sh checks rustc and cargo-nextest against their pins, runs the hooks of tools/test-setup.d (the generated code again, a cache hit) and the tests (a test over 60 s is killed; setup and tests end at 120 s with exit 124), the hooks of tools/test-teardown.d, and prints the ten slowest tests.
@@ -31,6 +32,11 @@ tasks:
     desc: The consoles of product/console alone, as task check runs them (tools/check.d/40-console.sh). Both ESS UI documents against the model, then type check, unit tests, one build and the Playwright run, killed at 120 s.
     cmds:
       - tools/check.d/40-console.sh
+
+  console-ux:
+    desc: The fast loop of the UI iteration loop on both consoles (product/console/ux/run.sh). Type check of the harness, one build, then the Playwright run of product/console/ux, killed at 120 s, each test at 60 s. L2 layout contract (every page at 1280x720 and 390x844 in light and dark - no horizontal page scroll, nothing past its box, text cut off only with its full value in a title, the app header, navigation and account menu fully in view, axe-core WCAG 2.2 AA with no serious or critical violation), L3 screen-only user (tasks over the fixture data, by role and name, only controls in view), and the ratchet of product/console/ux/baseline.json (with the decision check against origin/main).
+    cmds:
+      - product/console/ux/run.sh
 
   gate-budget:
     desc: Self-test of the test budget on the fixture tools/budget-fixture, both sides of each limit, and the real limits read from the files.

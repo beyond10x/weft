@@ -10,7 +10,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --maxWorkers=4",
     "e2e": "playwright test --workers=2",
-    "shots": "playwright test --workers=2 --config playwright.shots.config.ts"
+    "shots": "playwright test --workers=2 --config playwright.shots.config.ts",
+    "ux": "timeout 120 playwright test --config playwright.ux.config.ts --workers=2",
+    "ux:typecheck": "tsc --noEmit -p ux",
+    "ux:ratchet": "node ux/ratchet.ts"
   },
   "engines": {
     "node": ">=22.0"
