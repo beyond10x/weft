@@ -6,10 +6,13 @@
 //! instances are Ready, and marks the release live after the last.
 //!
 //! cloudspec's `process` golden (`tests/fixtures/cloudspec/process.submission.json`, cloudspec
-//! a76f807) makes a release of three rollout steps in key order: `agentd` and `sweeper` on the host
+//! 0319367) makes a release of three rollout steps in key order: `agentd` and `sweeper` on the host
 //! `workstation` (`sweeper` once per node of pool `build`) and `poold` on the nodes of that pool,
-//! each run as the deploying user. The node agent's follower runs in this test process with the
-//! in-memory `workloads` stub, so nothing runs on the host. No network beyond loopback.
+//! each run as the deploying user; agentd with limits, a CPU priority, two environment files and
+//! an exec ready check, agentd and poold held to the parity of `rustc_commit` between the two
+//! scopes. The node agent's follower runs in this test process with the in-memory `workloads`
+//! stub and an `exec` port on which only `agentd` passes, so nothing runs on the host. No network
+//! beyond loopback.
 
 use std::fs::File;
 use std::net::TcpListener;
@@ -20,11 +23,13 @@ use std::process::Command;
 use serde_json::{json, Value};
 use weft_client::Expect;
 use weft_impl::context::instant;
-use weft_platform::local::stub::StubWorkloads;
+use weft_platform::local::stub::{StubEvent, StubWorkloads};
+use weft_platform::node::{CpuPriority, ProcessLimits};
 use weft_testkit::cloudspec;
 use weft_types::primitives::Timestamp;
 
-use crate::host_paths::{follow, lines, operator, text_of, wait_until, workload_of, World};
+use crate::host_paths::{follow_with, lines, operator, text_of, wait_until, workload_of, World};
+use crate::single_rules::Checks;
 
 /// The pool the `process` golden places its scope `node` on.
 const POOL: &str = "build";
@@ -98,8 +103,13 @@ impl Served {
     }
 }
 
+/// The value of `AGENTD_FROM_FILE` in the environment file the test writes in place of
+/// `/etc/agentd/env`.
+const FROM_FILE: &str = "from-the-environment-file";
+
 /// The `process` golden with its scope `workstation` placed on the host `node`, `poold`'s host
-/// directory under `root` and its TCP port at `port`:
+/// directory under `root`, its TCP port at `port` and agentd's required environment file under
+/// `root`:
 /// - a host placement names a node by its identity (`weft_impl::placement::node_name`), which
 ///   `ProvisionPoolNode` mints and every request carries as a UUID, so the golden's `workstation`
 ///   is written as the node's;
@@ -107,7 +117,10 @@ impl Served {
 ///   `rw` one, so poold's `/srv/pool/work` is written under the test's directory;
 /// - an instance that plans ports reads Ready once the node observes them served, so poold's
 ///   `ssh` port (TCP 2222) is written as the free port the test serves on loopback (planned on
-///   every address, so a loopback listener is observed).
+///   every address, so a loopback listener is observed);
+/// - the node reads a required environment file before the start and fails the start when it is
+///   missing, so agentd's `/etc/agentd/env` is written as a file under the test's directory, which
+///   this writes with `AGENTD_FROM_FILE` (the optional `${home}/.config/agentd/env` stays missing).
 ///
 /// The architecture digest is the copy's, so the submission route takes it; nothing else changes.
 fn process_golden_on(node: &str, root: &Path, port: u16) -> Vec<u8> {
@@ -120,6 +133,16 @@ fn process_golden_on(node: &str, root: &Path, port: u16) -> Vec<u8> {
     let path = &mut parts["poold"]["volumes"][0]["host_path"];
     assert_eq!(path, &json!("/srv/pool/work"), "poold's host directory");
     *path = json!(text_of(&root.join("srv/pool/work")));
+    let file = &mut parts["agentd"]["environment_files"][0];
+    assert_eq!(
+        file,
+        &json!({"path": "/etc/agentd/env"}),
+        "agentd's required environment file"
+    );
+    let written = root.join("agentd.env");
+    std::fs::write(&written, format!("AGENTD_FROM_FILE={FROM_FILE}\n"))
+        .expect("the environment file is written");
+    file["path"] = json!(text_of(&written));
     let ssh = &mut parts["poold"]["ports"][0];
     assert_eq!(
         (&ssh["name"], &ssh["tcp"], &ssh["bind"]),
@@ -193,13 +216,17 @@ fn release_steps(w: &World, release_id: &str) -> Vec<StepRow> {
 }
 
 /// Acceptance 1. The `process` golden applied on a control host with pool `build` and one node of
-/// it, the golden's host `workstation`, reporting the deploying user, which the follower runs: the
-/// three rollout steps succeed, each started after the one before (`agentd`, `poold`, `sweeper`),
-/// each naming its part's workload, and the release reads `Live`. After the world is set up the
-/// test sends no command beyond the apply: it reads views. (A step's `ended_at` stays empty: the
-/// generated `CompleteRolloutStep` takes its time from `generate_optional_timestamp`, which
-/// answers none, so the order is read from the starts; that the next step waits for the one
-/// before is held by the controller's own cases.)
+/// it, the golden's host `workstation`, reporting the deploying user and the parity fact
+/// `rustc_commit`, which the follower runs: the three rollout steps succeed, each started after
+/// the one before (`agentd`, `poold`, `sweeper`), each naming its part's workload, and the release
+/// reads `Live`. After the world is set up the test sends no command beyond the apply: it reads
+/// views. (A step's `ended_at` stays empty: the generated `CompleteRolloutStep` takes its time
+/// from `generate_optional_timestamp`, which answers none, so the order is read from the starts;
+/// that the next step waits for the one before is held by the controller's own cases.)
+///
+/// Since cloudspec 0319367 (`story:cloudspec-goldens-single-rules`) agentd starts with its limits
+/// (2000 millis, 4096 MiB), the CPU priority `Background` and the value of its environment file,
+/// and its exec ready check `agentd status` runs on the node.
 #[test]
 fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_but_the_apply() {
     let dir = short_dir();
@@ -230,8 +257,14 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
         }),
         "defined",
     );
-    // Every part runs as the deploying user, whose home and runtime directory the node reports.
-    let node = w.node(&pool_id, &served.deployer());
+    // Every part runs as the deploying user, whose home and runtime directory the node reports;
+    // agentd and poold are held to the parity of `rustc_commit`, which the node reports (it is
+    // the only node of both scopes, so it matches itself).
+    let node = w.node_reporting(
+        &pool_id,
+        &served.deployer(),
+        &json!({"rustc_commit": "aaaa"}),
+    );
 
     let answer = w
         .process
@@ -245,7 +278,9 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     stub.serve_as(std::process::id());
     let report = dir.join("report.jsonl");
-    follow(&w, &node, stub, &report);
+    // agentd's ready check runs `agentd status` through the node's exec port.
+    let checks = Checks::passing("agentd");
+    follow_with(&w, &node, stub, checks, &report);
     wait_until(
         "the release does not read Live",
         || {
@@ -306,4 +341,34 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
             pair[0].0
         );
     }
+
+    let agentd = format!("{}/.local/bin/agentd", text_of(&served.home));
+    let specs: Vec<_> = stub
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            StubEvent::Started { spec, .. } if spec.argv.first() == Some(&agentd) => Some(*spec),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(specs.len(), 1, "agentd's starts: {:?}", stub.events());
+    let spec = &specs[0];
+    assert_eq!(
+        spec.limits,
+        ProcessLimits {
+            cpu_millis: Some(2000),
+            memory_mib: Some(4096),
+            open_files: None,
+        }
+    );
+    assert_eq!(spec.priority, Some(CpuPriority::Background));
+    assert_eq!(
+        spec.env.get("AGENTD_FROM_FILE").map(String::as_str),
+        Some(FROM_FILE),
+        "{spec:?}"
+    );
+    assert!(
+        checks.ran(&["agentd", "status"]),
+        "agentd's check never ran"
+    );
 }
