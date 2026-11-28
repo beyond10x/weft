@@ -317,8 +317,10 @@ jq -s -r --argjson lines "$one_time_lines" '
    "job-complete-on-task", "r1-create-replica", "r1-submit-scheduling-request",
    "r4-bind-placement", "r4-assign",
    "r4-schedule-instance", "r4-record-placement-assigned",
-   "telemetry-close-log-streams-on-exit", "telemetry-retire-series-on-exit", "edge-backend-ready",
-   "edge-backend-restore", "edge-backend-restarting", "edge-backend-exited"] as $removed
+   "telemetry-close-log-streams-on-exit", "telemetry-close-log-streams-on-eviction",
+   "telemetry-retire-series-on-exit", "telemetry-retire-series-on-eviction", "edge-backend-ready",
+   "edge-backend-restore", "edge-backend-restarting", "edge-backend-exited",
+   "node-stop-processes-on-release", "node-close-endpoint-on-release"] as $removed
   | def otr: [.. | objects | select(has("one_time_response"))] | length;
     def drop_otr: walk(if type == "object" then del(.one_time_response) else . end);
     def expected($file):
