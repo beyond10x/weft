@@ -62,6 +62,7 @@ impl NodeFacts for Node {
                 kvm_present: Some(false),
                 gpu_passthrough: Some(false),
             },
+            deployer: None,
         })
     }
 }
@@ -159,6 +160,8 @@ fn placed(state: &std::path::Path, workload_id: &str, node_id: &str) -> (Vec<Row
                 health: InstanceHealth::Unknown,
                 processes: workload.processes.clone(),
                 restart_policy: workload.restart_policy.clone(),
+                run_as: workload.run_as.clone(),
+                volumes: None,
                 restarts: 0,
                 restarts_in_window: 0,
                 backoff_seconds: None,
@@ -425,6 +428,8 @@ fn instance_row(instance_id: &str, node_id: &str, state: InstanceState, mode: Re
                 backoff_limit: 2,
                 backoff_window_seconds: 600,
             },
+            run_as: None,
+            volumes: None,
             restarts: 0,
             restarts_in_window: 0,
             backoff_seconds: None,

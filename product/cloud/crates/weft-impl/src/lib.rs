@@ -7,6 +7,8 @@
 //!   [`System`]; clones share one store and one context.
 //! - The obligations of `src/behaviours/`, one file each; every other obligation answers the
 //!   generated stub, `UnmetObligation` (`build.rs`).
+//! - [`links`]: the links of the formations (`weft.architecture.Link`), a table kept by hand: no
+//!   generated storage port keeps them (`story:slot-node-host-paths`).
 //! - [`log`]: the control host log, one JSON line per answered request, published event and
 //!   binding answer.
 //! - [`bindings`]: the bindings of the path delivered by hand, with their per-refusal policies.
@@ -21,6 +23,7 @@ pub mod bindings;
 pub mod context;
 pub mod conversions;
 pub mod documents;
+pub mod links;
 pub mod log;
 pub mod placement;
 pub mod quota;

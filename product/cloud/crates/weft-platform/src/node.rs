@@ -259,11 +259,42 @@ pub struct Isolation {
     pub gpu_passthrough: Option<bool>,
 }
 
+/// The user the node deploys for (`weft.nodes.Deployer`, `story:slot-node-host-paths`): its
+/// name, home and runtime directory on the node. A workload that runs as `deployer` runs as this
+/// user, and its `${home}` and `${runtime_dir}` are these directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deployer {
+    pub user: String,
+    pub home: PathBuf,
+    pub runtime_dir: PathBuf,
+}
+
+impl Deployer {
+    /// The user this process runs as, from its environment: `USER` (or `LOGNAME`), `HOME` and
+    /// `XDG_RUNTIME_DIR`, each absolute where a path; `None` when one is missing.
+    pub fn of_this_process() -> Option<Self> {
+        let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+        let path = |name: &str| {
+            var(name)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+        };
+        Some(Self {
+            user: var("USER").or_else(|| var("LOGNAME"))?,
+            home: path("HOME")?,
+            runtime_dir: path("XDG_RUNTIME_DIR")?,
+        })
+    }
+}
+
 /// What the node observed about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub capacity: Vec<Capacity>,
     pub isolation: Isolation,
+    /// The user the node deploys for, beside its capacity; absent: none, and a workload that runs
+    /// as `deployer` gets no instance on it.
+    pub deployer: Option<Deployer>,
 }
 
 /// N2 `node-facts`: what the node observes about itself. Reads only.
@@ -420,9 +451,95 @@ impl PrestartStep {
     }
 }
 
+/// A host directory of a workload (`weft.workloads.HostPathMount`, `story:slot-node-host-paths`):
+/// the directory `host_path` of the node, seen by the workload at `mount` (its own path for a
+/// process with no sandbox, `mount: same`), written by it when `writable` (`rw`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HostVolume {
+    pub host_path: PathBuf,
+    pub mount: PathBuf,
+    pub writable: bool,
+}
+
+/// Why a host directory failed its check before a start: the path and what was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostPathError {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
+impl fmt::Display for HostPathError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the host path {}: {}", self.path.display(), self.reason)
+    }
+}
+
+impl std::error::Error for HostPathError {}
+
+impl HostVolume {
+    pub fn new(host_path: impl Into<PathBuf>, mount: impl Into<PathBuf>, writable: bool) -> Self {
+        Self {
+            host_path: host_path.into(),
+            mount: mount.into(),
+            writable,
+        }
+    }
+
+    /// Checks the directory on this node before a start, with this process's own rights: it is an
+    /// absolute path of a directory, made (with its parents) when it is missing and `writable`; its
+    /// entries can be read; and under `writable` a file can be made in it (a probe file, removed
+    /// again).
+    ///
+    /// # Errors
+    ///
+    /// The first check that fails, naming the path.
+    pub fn prepare(&self) -> Result<(), HostPathError> {
+        let path = &self.host_path;
+        let fail = |reason: String| {
+            Err(HostPathError {
+                path: path.clone(),
+                reason,
+            })
+        };
+        if !path.is_absolute() {
+            return fail("not an absolute path".to_owned());
+        }
+        match std::fs::metadata(path) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return fail("not a directory".to_owned()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !self.writable {
+                    return fail("does not exist".to_owned());
+                }
+                if let Err(error) = std::fs::create_dir_all(path) {
+                    return fail(format!("cannot be made: {error}"));
+                }
+            }
+            Err(error) => return fail(format!("cannot be read: {error}")),
+        }
+        if let Err(error) = std::fs::read_dir(path) {
+            return fail(format!("cannot be read: {error}"));
+        }
+        if self.writable {
+            let probe = path.join(format!(".weft-write-check-{}", std::process::id()));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)
+            {
+                Ok(_) => {
+                    let _ = std::fs::remove_file(&probe);
+                }
+                Err(error) => return fail(format!("cannot be written: {error}")),
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One long-lived workload: its command line, environment, working directory and host user, the
-/// prestart steps run before each start of the command, how it is stopped and whether the place
-/// starts it again after an exit.
+/// host directories it uses, the prestart steps run before each start of the command, how it is
+/// stopped and whether the place starts it again after an exit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkloadSpec {
     pub argv: Vec<String>,
@@ -431,6 +548,9 @@ pub struct WorkloadSpec {
     pub working_dir: Option<PathBuf>,
     /// The host user the command runs as (`weft.workloads.RunAs`); absent: the place's own.
     pub run_as: Option<String>,
+    /// The host directories, in the workload's order; the caller checks each before the start
+    /// ([`WorkloadSpec::prepare_volumes`]).
+    pub volumes: Vec<HostVolume>,
     pub prestart: Vec<PrestartStep>,
     pub stop: StopRule,
     pub restart: RestartRule,
@@ -447,6 +567,7 @@ impl WorkloadSpec {
             env: BTreeMap::new(),
             working_dir: None,
             run_as: None,
+            volumes: Vec::new(),
             prestart: Vec::new(),
             stop: StopRule::default(),
             restart: RestartRule::default(),
@@ -471,6 +592,21 @@ impl WorkloadSpec {
     pub fn prestart(mut self, step: PrestartStep) -> Self {
         self.prestart.push(step);
         self
+    }
+
+    pub fn volume(mut self, volume: HostVolume) -> Self {
+        self.volumes.push(volume);
+        self
+    }
+
+    /// Checks every host directory in order ([`HostVolume::prepare`]): a missing `writable` one
+    /// is made.
+    ///
+    /// # Errors
+    ///
+    /// The first directory that fails its check, with its path.
+    pub fn prepare_volumes(&self) -> Result<(), HostPathError> {
+        self.volumes.iter().try_for_each(HostVolume::prepare)
     }
 
     pub const fn stop(mut self, stop: StopRule) -> Self {

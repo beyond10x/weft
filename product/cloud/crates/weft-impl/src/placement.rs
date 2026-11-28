@@ -15,11 +15,20 @@
 //! - A node's name ([`node_name`]) is its identity: `weft.infrastructure.Node` has no name field.
 //!   A `host` names a node by it, and each `${instance}` of an instance's processes
 //!   ([`INSTANCE_WORD`], [`with_instance`]) is replaced by its scope node's name.
+//! - The deployer of the node an instance runs on (`story:slot-node-host-paths`,
+//!   [`Placed::run_node`], [`deployer_of`]): the user its open session reports
+//!   (`weft.nodes.NodeSession.deployer`). A workload that runs as [`DEPLOYER`] or names
+//!   [`HOME_WORD`] or [`RUNTIME_DIR_WORD`] ([`names_deployer`]) gets its instance there with that
+//!   user and its two directories written in ([`with_deployer`]).
 
 use std::collections::BTreeMap;
 
+use weft_types::behaviour::NodeSessionStorage;
+use weft_types::nodes::{Deployer, NodeSessionState};
 use weft_types::shared::{NodeId, NodePoolId};
-use weft_types::workloads::{Process, ShapeSettings};
+use weft_types::workloads::{HostPathMount, Process, RunAs, ShapeSettings};
+
+use crate::Ports;
 
 /// The selector key of a scope placed on a pool: the pool's identity.
 pub const POOL: &str = "weft.placement/pool";
@@ -32,6 +41,16 @@ pub const PER_HOST: &str = "weft.placement/per-host";
 
 /// The word of a process's command or environment that names its scope instance.
 pub const INSTANCE_WORD: &str = "${instance}";
+
+/// The word of a command, an environment value, a host path or a mount that names the deployer's
+/// home on the node the instance runs on.
+pub const HOME_WORD: &str = "${home}";
+
+/// As [`HOME_WORD`], for the deployer's runtime directory.
+pub const RUNTIME_DIR_WORD: &str = "${runtime_dir}";
+
+/// The `run_as` user that names the deployer of the node the instance runs on.
+pub const DEPLOYER: &str = "deployer";
 
 /// The nodes of one scope's placement.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +139,17 @@ impl Placed {
         }
     }
 
+    /// The one node an instance of the scope node `scope_node` runs on, known before placement:
+    /// its scope node with no `per`; with `per`, the node of an own scope placed on a host. `None`
+    /// for an own scope on a pool, or with none (any of several nodes).
+    pub fn run_node(&self, scope_node: &NodeId) -> Option<NodeId> {
+        match (&self.per, &self.own) {
+            (None, _) => Some(scope_node.clone()),
+            (Some(_), Some(Nodes::Host(node))) => Some(node.clone()),
+            (Some(_), _) => None,
+        }
+    }
+
     /// The pool every node an instance runs on belongs to: the own scope's pool, if any.
     pub fn pool(&self) -> Option<&NodePoolId> {
         match &self.own {
@@ -159,4 +189,207 @@ pub fn with_instance(processes: Vec<Process>, name: &str) -> Vec<Process> {
             process
         })
         .collect()
+}
+
+/// Whether a workload that runs as `run_as` with `processes` and `volumes` needs the deployer of
+/// its node: it runs as [`DEPLOYER`], or a command word, an environment value, a host path or a
+/// mount names [`HOME_WORD`] or [`RUNTIME_DIR_WORD`].
+pub fn names_deployer(
+    run_as: Option<&RunAs>,
+    processes: &[Process],
+    volumes: Option<&[HostPathMount]>,
+) -> bool {
+    let names = |text: &str| text.contains(HOME_WORD) || text.contains(RUNTIME_DIR_WORD);
+    run_as.is_some_and(|run_as| run_as.user == DEPLOYER)
+        || processes.iter().any(|process| {
+            process.command.iter().any(|word| names(word))
+                || process.environment.values().any(|value| names(value))
+        })
+        || volumes
+            .into_iter()
+            .flatten()
+            .any(|volume| names(&volume.host_path) || names(&volume.mount))
+}
+
+/// The deployer of `node`: the one its open session reports (the latest opened, where several
+/// read `Open`); `None` without an open session or with one that reports none.
+pub fn deployer_of(ports: &Ports, node: &NodeId) -> Option<Deployer> {
+    NodeSessionStorage::list(ports)
+        .into_iter()
+        .filter(|session| &session.data.node_id == node && session.state == NodeSessionState::Open)
+        .max_by(|a, b| a.data.opened_at.0.cmp(&b.data.opened_at.0))
+        .and_then(|session| session.data.deployer)
+}
+
+/// What an instance holds with `deployer` written in: `processes` with each [`HOME_WORD`] and
+/// [`RUNTIME_DIR_WORD`] of their commands and environment values replaced by the deployer's home
+/// and runtime directory, `run_as` [`DEPLOYER`] as the deployer's user, and the same words of each
+/// host path and mount of `volumes` replaced.
+pub fn with_deployer(
+    processes: Vec<Process>,
+    run_as: Option<RunAs>,
+    volumes: Option<Vec<HostPathMount>>,
+    deployer: &Deployer,
+) -> (Vec<Process>, Option<RunAs>, Option<Vec<HostPathMount>>) {
+    let write = |text: &str| {
+        text.replace(HOME_WORD, &deployer.home)
+            .replace(RUNTIME_DIR_WORD, &deployer.runtime_dir)
+    };
+    let processes = processes
+        .into_iter()
+        .map(|mut process| {
+            for word in &mut process.command {
+                *word = write(word);
+            }
+            for value in process.environment.values_mut() {
+                *value = write(value);
+            }
+            process
+        })
+        .collect();
+    let run_as = run_as.map(|run_as| match run_as.user.as_str() {
+        DEPLOYER => RunAs {
+            user: deployer.user.clone(),
+        },
+        _ => run_as,
+    });
+    let volumes = volumes.map(|volumes| {
+        volumes
+            .into_iter()
+            .map(|volume| HostPathMount {
+                host_path: write(&volume.host_path),
+                mount: write(&volume.mount),
+                mode: volume.mode,
+            })
+            .collect()
+    });
+    (processes, run_as, volumes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use weft_types::nodes::Deployer;
+    use weft_types::primitives::Uuid;
+    use weft_types::shared::{NodeId, NodePoolId, ProcessName};
+    use weft_types::workloads::{HostPathMount, MountMode, Process, ProcessRole, RunAs};
+
+    use super::{names_deployer, with_deployer, Nodes, Placed};
+
+    fn process(command: &[&str], environment: &[(&str, &str)]) -> Process {
+        Process {
+            name: ProcessName("main".to_owned()),
+            role: ProcessRole::Main,
+            artifact_digest: None,
+            command: command.iter().map(|word| (*word).to_owned()).collect(),
+            environment: environment
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect::<BTreeMap<_, _>>(),
+            checks: Vec::new(),
+        }
+    }
+
+    fn volume(host_path: &str, mount: &str) -> HostPathMount {
+        HostPathMount {
+            host_path: host_path.to_owned(),
+            mount: mount.to_owned(),
+            mode: MountMode::Rw,
+        }
+    }
+
+    fn deployer() -> Deployer {
+        Deployer {
+            user: "u".to_owned(),
+            home: "/var/lib/deploy".to_owned(),
+            runtime_dir: "/run/user/1000".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_deployer_is_written_into_commands_environment_user_and_host_paths() {
+        let (processes, run_as, volumes) = with_deployer(
+            vec![process(
+                &["${home}/.local/bin/slot", "serve"],
+                &[("SOCK", "${runtime_dir}/slot.sock"), ("LOG", "info")],
+            )],
+            Some(RunAs {
+                user: "deployer".to_owned(),
+            }),
+            Some(vec![
+                volume("${home}/", "same"),
+                volume("${home}/.local/state/slot", "same"),
+            ]),
+            &deployer(),
+        );
+        assert_eq!(processes[0].command, ["/var/lib/deploy/.local/bin/slot", "serve"]);
+        assert_eq!(
+            processes[0].environment.get("SOCK").map(String::as_str),
+            Some("/run/user/1000/slot.sock")
+        );
+        assert_eq!(
+            processes[0].environment.get("LOG").map(String::as_str),
+            Some("info")
+        );
+        assert_eq!(run_as.map(|run_as| run_as.user), Some("u".to_owned()));
+        assert_eq!(
+            volumes,
+            Some(vec![
+                volume("/var/lib/deploy/", "same"),
+                volume("/var/lib/deploy/.local/state/slot", "same"),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_named_user_stays_and_a_workload_without_the_words_needs_no_deployer() {
+        let build = RunAs {
+            user: "build".to_owned(),
+        };
+        let plain = [process(&["/usr/local/bin/slot", "serve"], &[])];
+        let fixed = [volume("/srv/slot", "same")];
+        assert!(!names_deployer(Some(&build), &plain, Some(&fixed)));
+        assert!(names_deployer(
+            Some(&RunAs {
+                user: "deployer".to_owned()
+            }),
+            &plain,
+            None
+        ));
+        assert!(names_deployer(
+            Some(&build),
+            &[process(&["${home}/bin/x"], &[])],
+            None
+        ));
+        assert!(names_deployer(
+            Some(&build),
+            &plain,
+            Some(&[volume("${runtime_dir}/x", "same")])
+        ));
+        let (_, run_as, _) = with_deployer(Vec::new(), Some(build.clone()), None, &deployer());
+        assert_eq!(run_as, Some(build));
+    }
+
+    #[test]
+    fn the_run_node_is_the_scope_node_or_the_host_of_a_per_workload() {
+        let node = |id: &str| NodeId(Uuid(id.to_owned()));
+        let pool = Nodes::Pool(NodePoolId(Uuid("p".to_owned())));
+        let scope = node("scope");
+        let own = Placed {
+            own: Some(pool.clone()),
+            per: None,
+        };
+        assert_eq!(own.run_node(&scope), Some(scope.clone()));
+        let per_host = Placed {
+            own: Some(Nodes::Host(node("workstation"))),
+            per: Some(pool.clone()),
+        };
+        assert_eq!(per_host.run_node(&scope), Some(node("workstation")));
+        let per_pool = Placed {
+            own: Some(pool.clone()),
+            per: Some(pool),
+        };
+        assert_eq!(per_pool.run_node(&scope), None);
+    }
 }

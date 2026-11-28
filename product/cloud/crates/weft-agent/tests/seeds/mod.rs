@@ -256,6 +256,7 @@ pub fn assigned(
             last_seen_at: now.clone(),
             ended_at: None,
             end_reason: None,
+            deployer: None,
         },
     }));
     rows.push(Row::Instance(InstanceSnapshot {
@@ -284,6 +285,8 @@ pub fn assigned(
             health: InstanceHealth::Unknown,
             processes: workload.processes.clone(),
             restart_policy: workload.restart_policy.clone(),
+            run_as: workload.run_as.clone(),
+            volumes: workload.volumes.clone(),
             restarts: 0,
             restarts_in_window: 0,
             backoff_seconds: None,

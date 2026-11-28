@@ -17,14 +17,16 @@
 //!   `step` and `exit_code` or `"failed": "command"` with `reason` ([`Report::process_failed`]);
 //!   an exit, `exit_code` (`null` for a signal) and `kept_down` ([`Report::process_exited`]); a
 //!   restart, `"restarted": <n>` ([`Report::process_restarted`]); a stop, `"stopped":
-//!   "within-grace" | "killed" | "not-running"` ([`Report::process_stopped`]).
+//!   "within-grace" | "killed" | "not-running"` ([`Report::process_stopped`]). A host directory that
+//!   failed its check before the start (`story:slot-node-host-paths`): `"refusal": "host-path"` with
+//!   `path` and `reason` ([`Report::host_path_refused`]).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 
 use serde_json::{json, Value};
-use weft_platform::node::{Exited, ProcessExit, StartFailure, StopEnd};
+use weft_platform::node::{Exited, HostPathError, ProcessExit, StartFailure, StopEnd};
 
 /// An open report file, appended to.
 #[derive(Debug)]
@@ -95,6 +97,27 @@ impl Report {
     /// What the file system refuses.
     pub fn refused(&mut self, instance_id: &str, code: &str) -> io::Result<()> {
         self.line(&json!({"instance_id": instance_id, "refusal": code}))
+    }
+
+    /// `process` of `instance_id` was not started: its host directory failed its check, as
+    /// `error` names it (`story:slot-node-host-paths`).
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn host_path_refused(
+        &mut self,
+        instance_id: &str,
+        process: &str,
+        error: &HostPathError,
+    ) -> io::Result<()> {
+        self.line(&json!({
+            "instance_id": instance_id,
+            "process": process,
+            "refusal": "host-path",
+            "path": error.path.to_string_lossy(),
+            "reason": error.reason,
+        }))
     }
 
     /// The start of `process` of `instance_id` through the `workloads` port did not reach

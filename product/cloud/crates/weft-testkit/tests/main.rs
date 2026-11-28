@@ -3,6 +3,7 @@
 mod cloudspec_apply;
 mod cloudspec_snippet;
 mod cloudspec_submit;
+mod host_paths;
 mod job_run;
 mod node_records;
 mod placement;

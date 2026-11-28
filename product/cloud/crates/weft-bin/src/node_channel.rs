@@ -3,9 +3,10 @@
 //! has no inbound port. No frame of the node carries a time: the endpoint stamps each on receipt
 //! from the context clock.
 //!
-//! `POST /node/hello` with `{"node_id": "...", "agent_version": "..."}` is recorded as commands
-//! sent in this process as the ControlPlane, the one actor granted them, with `received_at`
-//! stamped on receipt (`ess/5-runtime/nodes.yaml`):
+//! `POST /node/hello` with `{"node_id": "...", "agent_version": "...", "deployer": {...} | null}`
+//! (the deployer the node observed, `story:slot-node-host-paths`; absent: none) is recorded as
+//! commands sent in this process as the ControlPlane, the one actor granted them, with
+//! `received_at` stamped on receipt (`ess/5-runtime/nodes.yaml`):
 //!
 //! - where the node still holds an `Open` session (`replace-open-session`: the agent restarted),
 //!   `weft.nodes.SupersedeNodeSession` ends it first;
@@ -84,12 +85,18 @@ fn hello(host: &Host, request: &Request) -> Result<Response, Response> {
         let node = NodeId(Uuid(node_id.to_owned()));
         let open: Vec<String> = NodeSessionStorage::list(host.ports())
             .into_iter()
-            .filter(|session| session.data.node_id == node && session.state == NodeSessionState::Open)
+            .filter(|session| {
+                session.data.node_id == node && session.state == NodeSessionState::Open
+            })
             .map(|session| session.data.session_id.0 .0)
             .collect();
         let superseded = !open.is_empty();
         for session_id in open {
-            let answer = run(unit, SUPERSEDE, json!({"session_id": session_id, "node_id": node_id}));
+            let answer = run(
+                unit,
+                SUPERSEDE,
+                json!({"session_id": session_id, "node_id": node_id}),
+            );
             if outcome(&answer).as_deref() != Some("superseded") {
                 unit.abort();
                 return answer;
@@ -98,13 +105,20 @@ fn hello(host: &Host, request: &Request) -> Result<Response, Response> {
         let answer = run(
             unit,
             OPEN,
-            json!({"node_id": node_id, "agent_version": agent_version, "received_at": received_at.0}),
+            json!({
+                "node_id": node_id,
+                "agent_version": agent_version,
+                "received_at": received_at.0,
+                "deployer": frame.get("deployer").cloned().unwrap_or(Value::Null),
+            }),
         );
         let body: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
         match body["published"][0]["payload"]["session_id"].as_str() {
-            Some(session_id) if body["outcome"] == json!("opened") => {
-                Response::new(200, http::JSON, json!({"session_id": session_id}).to_string())
-            }
+            Some(session_id) if body["outcome"] == json!("opened") => Response::new(
+                200,
+                http::JSON,
+                json!({"session_id": session_id}).to_string(),
+            ),
             _ => {
                 if superseded {
                     unit.abort();

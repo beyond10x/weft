@@ -33,8 +33,8 @@ use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::node::{
-    Capacity, Exec, ExecError, ExecState, Exited, Facts, Isolation, IsolationLevel, NodeFacts,
-    Process, RefusalClass,
+    Capacity, Deployer, Exec, ExecError, ExecState, Exited, Facts, Isolation, IsolationLevel,
+    NodeFacts, Process, RefusalClass,
 };
 use crate::Refusal;
 
@@ -370,7 +370,8 @@ impl NodeFacts for Confine {
     /// The node's CPUs as its capacity, and its isolation facts: what the daemon proves for its
     /// execs, and whether the host has KVM. The level is `Container` only when the daemon proves
     /// the exec floor ([`container`]); else the node states no level. A GPU is not passed
-    /// through. A fact the daemon withholds stays `None`.
+    /// through. A fact the daemon withholds stays `None`. The deployer is the user this process
+    /// runs as ([`Deployer::of_this_process`], `story:slot-node-host-paths`).
     fn observe(&self) -> Result<Facts, Refusal> {
         let machine = self
             .call(|client| async move { client.refresh_machine().await })?
@@ -399,6 +400,7 @@ impl NodeFacts for Confine {
                 kvm_present: Some(Path::new("/dev/kvm").exists()),
                 gpu_passthrough: Some(false),
             },
+            deployer: Deployer::of_this_process(),
         })
     }
 }
