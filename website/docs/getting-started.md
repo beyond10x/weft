@@ -3,9 +3,8 @@ title: Getting started
 description: Clone weft, validate its ESS specification with ess, install cloudspec-sim and explore the specification in memory.
 ---
 
-What you can run today is the specification and its simulator. This page validates the
-specification, installs cloudspec-sim and runs a short exploration. There is no cloud to start yet
-([Run weft](run/control-host-and-node.md) is planned).
+This page validates the specification and explores it with cloudspec-sim. To build and run weft
+from source, see [control host and node](run/control-host-and-node.md).
 
 ## What you need
 

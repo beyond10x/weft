@@ -173,7 +173,7 @@ impl NodeRecords for HostRecords {
 fn follow(
     host: &ControlHost,
     node_id: &str,
-    workloads: Option<&'static StubWorkloads>,
+    workloads: Option<&'static (dyn Workloads + Sync)>,
     records: Option<&'static HostRecords>,
     name: &str,
 ) -> (PathBuf, &'static NoExec) {
@@ -802,6 +802,150 @@ fn an_exit_0_under_never_is_kept_down_and_recorded_exited() {
 #[test]
 fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_scope() {
     released_stops_its_process(Duration::ZERO, "released");
+}
+
+/// A `workloads` port whose stop waits out the rule's grace before the stub stops the workload,
+/// as `HostWorkloads` waits for a process that drains (`story:host-stop-grace`). It counts the
+/// stops begun.
+struct Draining {
+    stub: StubWorkloads,
+    stopping: AtomicUsize,
+    /// When the first stop began.
+    began: Mutex<Option<Instant>>,
+}
+
+impl Workloads for Draining {
+    fn start(
+        &self,
+        key: &WorkloadKey,
+        spec: &weft_platform::node::WorkloadSpec,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.stub.start(key, spec)
+    }
+
+    fn stop(
+        &self,
+        key: &WorkloadKey,
+        rule: &StopRule,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.began
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_or_insert_with(Instant::now);
+        self.stopping.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(rule.grace);
+        self.stub.stop(key, rule)
+    }
+
+    fn restart(
+        &self,
+        key: &WorkloadKey,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.stub.restart(key)
+    }
+
+    fn observe(
+        &self,
+        key: &WorkloadKey,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.stub.observe(key)
+    }
+}
+
+/// `story:host-stop-grace`: a stop that waits out a long grace does not hold up the agent. The
+/// assignment of one of two processes on the node is released and its stop waits out its grace
+/// of 3 s (`grace: 3s`, kill `Mixed`); meanwhile the other process exits and the agent sees it:
+/// its `kept_down` line is written while the first stop still waits, and the first is reported
+/// stopped once its grace passed.
+#[test]
+fn a_stop_that_waits_out_its_grace_does_not_hold_up_the_other_processes() {
+    let (mut rows, first, second) = seeds::two_processes_on_one_node(
+        HostProcess {
+            stop: Some(Stop {
+                grace: Some("3s".to_owned()),
+                kill: Some(SpecKill::Mixed),
+            }),
+            ..HostProcess::default()
+        },
+        RestartMode::Never,
+    );
+    for row in &mut rows {
+        if let Row::Assignment(assignment) = row {
+            if assignment.data.assignment_id.0 .0 == first.assignment_id {
+                assignment.data.lease_renewed_at =
+                    weft_types::primitives::Timestamp("2026-01-01T00:00:00Z".to_owned());
+            }
+        }
+    }
+    let host = ControlHost::start_seeded(rows);
+    let client = host.client();
+    let port: &'static Draining = Box::leak(Box::new(Draining {
+        stub: StubWorkloads::new(),
+        stopping: AtomicUsize::new(0),
+        began: Mutex::new(None),
+    }));
+    let (report, _) = follow(&host, &first.node_id, Some(port), None, "draining");
+    wait_until(
+        "the instances do not read Running",
+        || format!("{:?} {:?}", port.stub.events(), lines(&report)),
+        || {
+            state(&client, &first.instance_id) == json!("Running")
+                && state(&client, &second.instance_id) == json!("Running")
+        },
+    );
+    let released = client
+        .command(
+            "weft.nodes.ReleaseAssignment",
+            SCHEDULER,
+            json!({}),
+            json!({"assignment_id": first.assignment_id}),
+        )
+        .expect("the control host answers");
+    released_without_unmet(&released);
+    wait_until(
+        "the stop does not begin",
+        || format!("{:?}", lines(&report)),
+        || port.stopping.load(Ordering::SeqCst) == 1,
+    );
+    let begun = port
+        .began
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .expect("the stop began");
+
+    port.stub.exit(&key(&second), ProcessExit::Code(0));
+    wait_until(
+        "the other process's exit is not seen",
+        || format!("{:?} {:?}", port.stub.events(), lines(&report)),
+        || !with(&report, &second.instance_id, "kept_down").is_empty(),
+    );
+    assert!(
+        begun.elapsed() < Duration::from_secs(2),
+        "the exit was seen {:?} after the stop began",
+        begun.elapsed()
+    );
+    assert!(
+        stops(&port.stub.events()).is_empty(),
+        "the stop ended before the exit was seen: {:?}",
+        port.stub.events()
+    );
+    assert!(with(&report, &first.instance_id, "stopped").is_empty());
+
+    wait_until(
+        "no stopped line",
+        || format!("{:?}", lines(&report)),
+        || !with(&report, &first.instance_id, "stopped").is_empty(),
+    );
+    assert!(begun.elapsed() >= Duration::from_secs(3));
+    assert_eq!(
+        stops(&port.stub.events()),
+        vec![StopRule::new(Duration::from_secs(3), KillScope::Mixed)]
+    );
+    assert_eq!(
+        port.stopping.load(Ordering::SeqCst),
+        1,
+        "a second stop began"
+    );
 }
 
 /// `story:released-assignment-start-race`: the instance reads `Running` only once the node's

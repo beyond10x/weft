@@ -43,7 +43,7 @@ none is written before the specification of what it implements.
   may be split over a vendored file and one of weft's own (`weft.workloads`); the layer check
   takes each file's part of the domain on its own. Between domains a file declares the relation
   (`references`), from the integration pass on (2026-11-26).
-- `protocols/node-channel.yaml`: session between `weft-control` and `weft-node`, `ess-protospec/1`.
+- `protocols/node-channel.yaml`: session between `weft-control` and the node agent (`weft-agent`), `ess-protospec/1`.
 - `protocols/exec-channel.yaml`: exec, attach, logs and port forward into an instance,
   `ess-protospec/1`.
 - `tools/check-domain.sh <name>`: validates one domain with `weft.shared`, the vendored files,

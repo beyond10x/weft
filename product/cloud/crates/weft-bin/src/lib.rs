@@ -6,7 +6,8 @@
 //! state file is locked for the life of the host, the system sits behind one lock and commands
 //! run one at a time. Each request is answered by the `dispatch_with_events` of the module whose
 //! route table holds its path, and logged with the events it published ([`weft_impl::log`]) in
-//! the same transaction. `/openapi.json` and `/docs` are answered by the host ([`contract`]).
+//! the same transaction. `/openapi.json` and `/docs` are answered by the host ([`contract`]);
+//! with `--docs-dir` the binary serves a built documentation site under `/docs/` ([`site`]).
 //!
 //! The bindings the generated system does not deliver ([`weft_impl::bindings`]) run at the end
 //! of every unit of work, over what its commands published, in the same transaction: each
@@ -15,10 +16,11 @@
 //! bindings hold.
 
 pub mod contract;
+pub mod site;
 
 use std::collections::HashMap;
-use std::io::BufReader;
-use std::net::{SocketAddr, TcpListener, ToSocketAddrs};
+use std::io::{BufReader, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
@@ -373,8 +375,8 @@ impl Unit<'_> {
 
 /// Serves `listener` one connection at a time, until the listener fails for good: each request
 /// is answered by `answer`, the router of a binary that serves more than [`Host::handle`] on the
-/// same listener (the node channel of `weft`).
-pub fn serve(listener: &TcpListener, answer: impl Fn(&Request) -> Response) {
+/// same listener (the node channel of `weft`, the documentation site of [`site`]).
+pub fn serve<R: Into<Reply>>(listener: &TcpListener, answer: impl Fn(&Request) -> R) {
     for connection in listener.incoming() {
         let Ok(connection) = connection else {
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -384,13 +386,56 @@ pub fn serve(listener: &TcpListener, answer: impl Fn(&Request) -> Response) {
         let _ = connection.set_write_timeout(Some(http::WRITE_TIMEOUT));
         let mut reader = BufReader::new(connection);
         let (answer, refused) = match http::read(&mut reader) {
-            Ok(request) => (answer(&request), false),
-            Err(refusal) => (refusal, true),
+            Ok(request) => (answer(&request).into(), false),
+            Err(refusal) => (Reply::from(refusal), true),
         };
         let mut stream = reader.into_inner();
-        if http::write(&mut stream, &answer).is_ok() && refused {
+        if answer.write(&mut stream).is_ok() && refused {
             http::linger(&mut stream);
         }
+    }
+}
+
+/// One answer as [`serve`] writes it: a [`Response`] of the generated surface, or a file of the
+/// documentation site ([`site`]), whose bytes need not be UTF-8.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// The status code.
+    pub status: u16,
+    /// The media type of the body.
+    pub content_type: &'static str,
+    /// The body.
+    pub body: Vec<u8>,
+}
+
+impl From<Response> for Reply {
+    fn from(response: Response) -> Self {
+        Self {
+            status: response.status,
+            content_type: response.content_type,
+            body: response.body.into_bytes(),
+        }
+    }
+}
+
+impl Reply {
+    /// Writes this answer as the generated `http::write` writes a [`Response`], and lets the
+    /// connection close behind it.
+    ///
+    /// # Errors
+    ///
+    /// Whatever the socket refuses.
+    pub fn write(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        let head = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            self.status,
+            http::reason(self.status),
+            self.content_type,
+            self.body.len()
+        );
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(&self.body)?;
+        stream.flush()
     }
 }
 

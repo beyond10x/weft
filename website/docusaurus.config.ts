@@ -15,7 +15,9 @@ const config: Config = {
   },
 
   url: 'https://beyond10x.github.io',
-  baseUrl: '/weft/',
+  // GitHub Pages serves the site at /weft/; the control host's build (task website-docs) sets
+  // WEFT_DOCS_BASE_URL=/docs/, where `weft --docs-dir` serves it.
+  baseUrl: process.env.WEFT_DOCS_BASE_URL || '/weft/',
 
   organizationName: 'beyond10x',
   projectName: 'weft',

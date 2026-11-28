@@ -1,15 +1,16 @@
 ---
 title: Deploy a workload (Planned)
 sidebar_label: Deploy a workload (Planned)
-description: Planned - there is no weft CLI or running cloud yet. The intended formation document and deploy flow, as the design sketch describes them.
+description: Planned - there is no weft CLI and no release of weft yet. The intended formation document and deploy flow, as the design sketch describes them.
 status: planned
 ---
 
 :::caution[Planned]
-Nothing on this page can be run today. There is no `weft` CLI and no running cloud to deploy to.
-The document format and the commands below are the intended design from
+There is no `weft` CLI and no release of weft. The formation document and the commands below are
+the intended design from
 [`docs/domain-sketch.md`](https://github.com/beyond10x/weft/blob/main/docs/domain-sketch.md);
-they may change before they are built.
+they may change before they are built. What runs today, from source, is a cloudspec submission
+applied through the control host's routes ([the last section](#a-cloudspec-architecture)).
 :::
 
 ## The formation document
@@ -81,6 +82,7 @@ chart, Kubernetes manifests, an ESS system and an agenticspec deployment
 ## A cloudspec architecture
 
 A cloudspec architecture needs no translator. cloudspec writes it as one submission file, which
-weft checks offline and takes as it is; its `snippet` parts run as Jobs on a node in the control
-host's test build today. The routes, the checks and each refusal are on
-[Submit a cloudspec architecture](cloudspec-submission.md).
+weft checks offline and takes as it is. In the control host's test build today, its `snippet`
+parts run as Jobs on a node, and its `process` parts as host processes on a node agent started
+with `--host-processes` ([control host and node](control-host-and-node.md)). The routes, the
+checks and each refusal are on [Submit a cloudspec architecture](cloudspec-submission.md).
