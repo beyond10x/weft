@@ -17,7 +17,8 @@
 //!   with a scope node, and the candidates of an instance of a placed workload.
 //! - [`release`]: the ReleaseController's steps (`story:release-controller-loop`), a running
 //!   rollout step completed once its instances are ready and a release marked live after its
-//!   last step.
+//!   last step, and the next pending step of a release started once the one before succeeded
+//!   (`story:release-later-steps`).
 
 /// What both modules share: a control host in this process after the operator and tenant path
 /// and the workload definitions, and readers of its views and log.
@@ -4480,7 +4481,7 @@ mod per_node {
 /// environment's earlier live release superseded. In-process on the world after one tick, with
 /// the release, its steps and the instances written through the storage port.
 mod release {
-    use weft_controllers::release::{COMPLETE_ROLLOUT_STEP, MARK_RELEASE_LIVE};
+    use weft_controllers::release::{COMPLETE_ROLLOUT_STEP, MARK_RELEASE_LIVE, START_RELEASE_STEP};
     use weft_impl::context::mint;
     use weft_impl::Ports;
     use weft_types::behaviour::{InstanceStorage, ReleaseStepStorage, ReleaseStorage};
@@ -4593,15 +4594,130 @@ mod release {
         ReleaseStepStorage::get(ports, id).expect("the step")
     }
 
-    /// The `CompleteRolloutStep` and `MarkReleaseLive` request lines of one tick.
-    fn tick(w: &World) -> (usize, usize) {
+    /// The `CompleteRolloutStep`, `StartReleaseStep` and `MarkReleaseLive` request lines of one
+    /// tick.
+    fn tick(w: &World) -> (usize, usize, usize) {
         let seq = w.process.last_seq();
         w.process.host().tick();
         let lines = w.process.log_after(seq);
         (
             request_lines(&lines, COMPLETE_ROLLOUT_STEP).len(),
+            request_lines(&lines, START_RELEASE_STEP).len(),
             request_lines(&lines, MARK_RELEASE_LIVE).len(),
         )
+    }
+
+    /// The step `id` with `workload` recorded on its row, as `AddReleaseStep` records it.
+    fn record_workload(w: &World, id: &ReleaseStepId, workload: &WorkloadId) {
+        let mut ports = w.ports();
+        let mut row = step_row(&ports, id);
+        row.data.workload_id = Some(workload.clone());
+        ReleaseStepStorage::put(&mut ports, row);
+    }
+
+    /// `story:release-later-steps`. A release of the world's environment with three rollout
+    /// steps, the second and third pending with the world's workload (assigned in that
+    /// environment) recorded: while the first runs short of ready instances nothing starts; once
+    /// it is ready one tick completes it and starts the second (`Running`, with the recorded
+    /// workload), and the third stays `Pending` while the second runs. The release is not
+    /// marked live, and the next tick sends nothing.
+    #[test]
+    fn the_next_pending_step_starts_with_its_recorded_workload_once_the_one_before_succeeded() {
+        let w = world();
+        let environment = EnvironmentId(Uuid(w.ids.environment_id.clone()));
+        let current = release(&w, &environment, ReleaseState::Applying);
+        let first_workload = WorkloadId(Uuid(mint()));
+        let recorded = WorkloadId(Uuid(w.ids.workload_id.clone()));
+        let first = step(
+            &w,
+            &current,
+            1,
+            ReleaseStepState::Running,
+            &first_workload,
+            1,
+        );
+        let second = step(&w, &current, 2, ReleaseStepState::Pending, &recorded, 5);
+        let third = step(&w, &current, 3, ReleaseStepState::Pending, &recorded, 5);
+        record_workload(&w, &second, &recorded);
+        record_workload(&w, &third, &recorded);
+
+        assert_eq!(tick(&w), (0, 0, 0));
+        assert_eq!(
+            step_row(&w.ports(), &second).state,
+            ReleaseStepState::Pending
+        );
+
+        instance(
+            &w,
+            &first_workload,
+            InstanceState::Running,
+            InstanceHealth::Ready,
+        );
+        assert_eq!(tick(&w), (1, 1, 0));
+        let ports = w.ports();
+        assert_eq!(step_row(&ports, &first).state, ReleaseStepState::Succeeded);
+        let row = step_row(&ports, &second);
+        assert_eq!(row.state, ReleaseStepState::Running, "{row:?}");
+        assert_eq!(row.data.workload_id, Some(recorded.clone()));
+        assert!(row.data.started_at.is_some(), "{row:?}");
+        assert_eq!(step_row(&ports, &third).state, ReleaseStepState::Pending);
+        assert_eq!(release_state(&ports, &current), ReleaseState::Applying);
+
+        assert_eq!(tick(&w), (0, 0, 0));
+    }
+
+    /// No step is started where the next step is not a pending rollout step with its workload
+    /// recorded, or its release is not applying: a pending step with no workload, a pending hook
+    /// step, and a pending step with a workload of a release still `Planned`, each after a
+    /// succeeded step. Ticks send no `StartReleaseStep` and every such step stays `Pending`.
+    #[test]
+    fn no_step_starts_without_a_recorded_workload_as_a_hook_or_outside_an_applying_release() {
+        let w = world();
+        let environment = EnvironmentId(Uuid(w.ids.environment_id.clone()));
+        let recorded = WorkloadId(Uuid(w.ids.workload_id.clone()));
+        let mut pending = Vec::new();
+
+        let unrecorded = release(&w, &environment, ReleaseState::Applying);
+        step(
+            &w,
+            &unrecorded,
+            1,
+            ReleaseStepState::Succeeded,
+            &recorded,
+            1,
+        );
+        pending.push(step(
+            &w,
+            &unrecorded,
+            2,
+            ReleaseStepState::Pending,
+            &recorded,
+            1,
+        ));
+
+        let hook = release(&w, &environment, ReleaseState::Applying);
+        step(&w, &hook, 1, ReleaseStepState::Succeeded, &recorded, 1);
+        let hook_step = step(&w, &hook, 2, ReleaseStepState::Pending, &recorded, 1);
+        record_workload(&w, &hook_step, &recorded);
+        let mut ports = w.ports();
+        let mut row = step_row(&ports, &hook_step);
+        row.data.kind = StepKind::PostInstall;
+        ReleaseStepStorage::put(&mut ports, row);
+        pending.push(hook_step);
+
+        let planned = release(&w, &environment, ReleaseState::Planned);
+        step(&w, &planned, 1, ReleaseStepState::Succeeded, &recorded, 1);
+        let planned_step = step(&w, &planned, 2, ReleaseStepState::Pending, &recorded, 1);
+        record_workload(&w, &planned_step, &recorded);
+        pending.push(planned_step);
+
+        for _ in 0..2 {
+            assert_eq!(tick(&w).1, 0);
+        }
+        let ports = w.ports();
+        for id in &pending {
+            assert_eq!(step_row(&ports, id).state, ReleaseStepState::Pending);
+        }
     }
 
     /// A step of 2 replicas with one ready instance, one running but not ready and one ready but
@@ -4630,13 +4746,13 @@ mod release {
             InstanceHealth::Ready,
         );
 
-        assert_eq!(tick(&w), (0, 0));
+        assert_eq!(tick(&w), (0, 0, 0));
         let ports = w.ports();
         assert_eq!(step_row(&ports, &step_id).state, ReleaseStepState::Running);
         assert_eq!(release_state(&ports, &current), ReleaseState::Applying);
 
         instance(&w, &workload, InstanceState::Running, InstanceHealth::Ready);
-        assert_eq!(tick(&w), (1, 1));
+        assert_eq!(tick(&w), (1, 0, 1));
         let ports = w.ports();
         let row = step_row(&ports, &step_id);
         assert_eq!(row.state, ReleaseStepState::Succeeded, "{row:?}");
@@ -4644,7 +4760,7 @@ mod release {
         assert_eq!(release_state(&ports, &current), ReleaseState::Live);
         assert_eq!(release_state(&ports, &earlier), ReleaseState::Superseded);
 
-        assert_eq!(tick(&w), (0, 0));
+        assert_eq!(tick(&w), (0, 0, 0));
     }
 
     /// A release whose first step is completed but whose second is still `Pending` is not
@@ -4659,11 +4775,11 @@ mod release {
         let second = step(&w, &current, 2, ReleaseStepState::Pending, &workload, 1);
         instance(&w, &workload, InstanceState::Running, InstanceHealth::Ready);
 
-        assert_eq!(tick(&w), (1, 0));
+        assert_eq!(tick(&w), (1, 0, 0));
         let ports = w.ports();
         assert_eq!(step_row(&ports, &first).state, ReleaseStepState::Succeeded);
         assert_eq!(step_row(&ports, &second).state, ReleaseStepState::Pending);
         assert_eq!(release_state(&ports, &current), ReleaseState::Applying);
-        assert_eq!(tick(&w), (0, 0));
+        assert_eq!(tick(&w), (0, 0, 0));
     }
 }
