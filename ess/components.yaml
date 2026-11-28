@@ -1173,7 +1173,7 @@ bindings:
   #
   #   R1 level  workloads.ServicesBelowScale      -> workloads.RequestReplica       -> Scheduler
   #             (the row's service_id; the replica index is the lowest index below `replicas` that
-  #             workloads.InstanceList shows no live instance for)
+  #             workloads.Instances shows no live instance of the service for, of any workload)
   #   R1 level  workloads.ServicesAboveScale      -> workloads.StopInstance         -> Scheduler
   #             (scale-in and draining to sleep: the live instance of the highest replica index)
   #   R1 level  deployments.RunningRolloutSteps   -> deployments.CompleteRolloutStep -> ReleaseController
