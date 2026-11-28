@@ -39,7 +39,7 @@ Each line: source file, question, what the file assumes for now.
 - X.509 and JWT documents both at start, or JWT on request? Assumed: caller names the format.
 - Lifetime bounds. Assumed: 60 s to 3600 s.
 - Trust bundle and revoked serials reach peers over the node channel (assumed).
-- Key pair made on weft-node; only a signing request leaves it (assumed).
+- Key pair made on the node; only a signing request leaves it (assumed).
 - Key rotation: operator, by hand (assumed). Renewal any time before expiry (assumed).
 - Token exchange: the outside service mints the token (assumed). Refused exchanges not audited (assumed).
 - Exchange policy writers: admins and tenant owners, not deployers (assumed).

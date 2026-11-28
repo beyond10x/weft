@@ -6,14 +6,14 @@ status: decided
 
 Domains: `weft.infrastructure` (the cloud itself), `weft.topology` (the structure of the cloud's
 nodes), `weft.nodes` (the control plane's record of each node's session), `weft.node` (the node
-agent's own records), `weft.scheduling` and `weft.cluster` (tenant clusters). `weft.topology`
-comes from cloudspec's blocks, vendored under
+agent's own records, which `weft-control` keeps), `weft.scheduling` and `weft.cluster` (tenant
+clusters). `weft.topology` comes from cloudspec's blocks, vendored under
 [`ess/cloud/`](https://github.com/beyond10x/weft/tree/main/ess/cloud); `weft.infrastructure`
 and `weft.scheduling` are split over a vendored file and one of weft's own.
 
 :::info[Specified, not built]
-This page describes the specification. No release of a control host or node agent exists yet
-([Run weft](../run/control-host-and-node.md) is planned).
+This page describes the specification. No release of a control host or node agent exists yet;
+both build from source ([control host and node](../run/control-host-and-node.md)).
 :::
 
 ## The cloud
@@ -38,9 +38,10 @@ A node's lifecycle:
 
 ## Node agent and control plane
 
-Each worker runs a node agent (`weft-node`). It dials out to `weft-control` over mutual TLS and
+Each worker runs a node agent (`weft-agent`). It dials out to `weft-control` over mutual TLS and
 keeps one long-lived session; a worker opens no inbound port. Exec, attach, logs and port
-forwarding from the CLI run inside that session, never as a direct connection to the node.
+forwarding from the CLI run inside that session, never as a direct connection to the node. The
+node agent is no component: it sends its records (`weft.node`) to `weft-control`.
 
 ```mermaid
 flowchart TB
@@ -53,7 +54,7 @@ flowchart TB
   end
   edge["weft-edge<br/>data plane"]
   subgraph worker["worker node"]
-    agent["node agent: weft-node<br/>worker plane"]
+    agent["node agent: weft-agent<br/>worker plane"]
     daemon["substrate-daemon"]
     instance["instance, confined"]
     agent -->|"Unix socket"| daemon
@@ -65,7 +66,7 @@ flowchart TB
   public --> edge
   edge -->|"ready instances of a route"| instance
 ```
-*Planned: drawn from [ess/components.yaml](https://github.com/beyond10x/weft/blob/main/ess/components.yaml) and [docs/implementation.md](https://github.com/beyond10x/weft/blob/main/docs/implementation.md); neither binary is built.*
+*Planned: drawn from [ess/components.yaml](https://github.com/beyond10x/weft/blob/main/ess/components.yaml) and [docs/implementation.md](https://github.com/beyond10x/weft/blob/main/docs/implementation.md). The control host and the node agent build from source; `weft-edge` does not run.*
 
 | Direction | Messages |
 |---|---|
