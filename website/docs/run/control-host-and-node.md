@@ -190,9 +190,14 @@ rules. The refusal is `NotServed` and names the field:
 | `isolation` | The isolation is not `None`. |
 | `run_as` | The user is not the daemon's user. substrate serves host processes only to a client of its own uid and runs them as that uid. The agent reads that user once, from the owner of the socket. |
 | `prestart.privileged` | A prestart step is privileged. |
-| `stop.grace` | The stop grace is longer than 10 s. substrate's stop sends `SIGTERM` to every process of the cgroup, waits 10 s, then kills the cgroup. |
-| `stop.kill` | The kill scope is not `Group` (every process the workload started): `Main` and `Mixed` are refused. |
+| `stop.kill` | The kill scope is `Main`: substrate's stop always ends every process of the cgroup. |
 | `limits.open_files` | The workload sets an open-file limit. That limit must be set before the program runs, and substrate's start takes none. |
+
+The agent keeps the stop grace itself. On stop it sends `SIGTERM` to the cgroup's leader (kill
+`Mixed`) or to every process of the cgroup (kill `Group`), waits up to the workload's grace for
+the process to end, then calls substrate's stop, which sends `SIGTERM` again and kills the cgroup
+after up to 10 s more. A stop runs on its own thread, so a long grace does not hold up the agent's
+other workloads.
 
 The CPU and memory limits and the CPU weight are written into the process's cgroup right after it
 starts, so the process runs its first milliseconds without them. substrate restarts nothing: the
