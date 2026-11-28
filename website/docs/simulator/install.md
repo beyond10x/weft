@@ -14,7 +14,7 @@ and installs cloudspec-sim from it.
 
 ## Install
 
-You need Rust through `rustup`; weft's `rust-toolchain.toml` pins the toolchain and `rustup`
+You need Rust through `rustup`: weft's `rust-toolchain.toml` pins the toolchain, and `rustup`
 installs it on the first build. The ESS crates are Git dependencies of cloudspec-sim, fetched from
 GitHub on the first install.
 
@@ -29,8 +29,8 @@ $ cargo install --git https://github.com/beyond10x/cloudspec --rev <rev> cloudsp
 ```
 
 The binary is `target/cloudspec-sim/bin/cloudspec-sim`. The tasks `sim-explore`, `sim-explore-from`,
-`sim-explore-ticks`, `sim-experiments` and `sim-relations` install it first; a second install of the
-same revision does nothing.
+`sim-explore-ticks`, `sim-experiments` and `sim-relations` install it first. A second install of
+the same revision does nothing.
 
 ## Check it
 
@@ -43,7 +43,7 @@ prints the usage of its commands, among them `explore`, `simulate`, `replay` and
 ## Run it on weft
 
 cloudspec-sim's `--spec` defaults to `blocks`, cloudspec's own specification. On weft, pass
-`--spec ess`; the `sim-*` tasks do.
+`--spec ess`, as the `sim-*` tasks do.
 
 ## Its tests
 
@@ -52,6 +52,6 @@ or test it: the gate makes no network request.
 
 ## The ESS revision
 
-cloudspec-sim depends on an ESS revision from `main` rather than a tag: the run record of each
-report names it (`run.ess` in `result.json`). The validation of the gate uses the released `ess`
+cloudspec-sim depends on an ESS revision from `main`, not on a tag. The run record of each report
+records it (`run.ess` in `result.json`). The validation of the gate uses the released `ess`
 0.99.2.

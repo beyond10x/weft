@@ -26,8 +26,8 @@ The design every file follows is
 ## A domain file
 
 A domain file declares, in this order: `domain`, `summary`, `naming`, `types`, `entities`,
-`errors`, `events`, `commands`, `views` (a domain leaves out what it has none of). Comments name the line of the domain sketch each
-declaration comes from. A question the sketch does not decide is written as `# OPEN:` with the
+`errors`, `events`, `commands`, `views`. A domain leaves out a section it has nothing for. A
+comment cites the line of the domain sketch each declaration comes from. A question the sketch does not decide is written as `# OPEN:` with the
 answer taken for now:
 
 ```yaml
@@ -98,7 +98,7 @@ accepting outcome with its effect and the events it emits.
       emits: [weft.accounts.TenantCreated]
 ```
 
-`name-taken` refuses when a tenant of that name exists; otherwise `created` creates the tenant
+`name-taken` refuses when a tenant of that name exists. Otherwise `created` creates the tenant
 and emits `TenantCreated`. Which outcome answers a request is fixed by ESS: see the ESS guide
 [guards and predicates](https://beyond10x.github.io/ess/docs/guides/specify/guards-and-predicates),
 section "Which branch answers".
@@ -114,7 +114,7 @@ $ cloudspec-sim describe --spec ess --prefix weft.accounts.CreateTenant
 
 `ess/9-actors/actors.yaml` lists each actor with `may:`, the commands it may run and the views it
 may read. A command no actor may run cannot be called. Isolation, secrets and identity default to
-deny: a guard refuses, never a silent fallback.
+deny: a guard refuses, with no silent fallback.
 
 ## Components and bindings
 

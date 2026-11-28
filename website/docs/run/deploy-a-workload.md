@@ -40,7 +40,7 @@ border: [gateway]
 | `links` | which component may call which; without a link, a component cannot reach another |
 | `border` | which components the outside can reach; all others are internal |
 
-`orders` is an ESS system; the plan is to run it with Spindle. `llm` claims one GPU.
+`orders` is an ESS system, planned to run with Spindle. `llm` claims one GPU.
 
 ## The intended CLI
 

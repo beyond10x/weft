@@ -4,11 +4,16 @@ description: The machines of a weft cloud - clouds, zones, node pools and nodes 
 status: decided
 ---
 
-Domains: `weft.infrastructure` (the cloud itself), `weft.topology` (the structure of the cloud's
-nodes), `weft.nodes` (the control plane's record of each node's session), `weft.node` (the node
-agent's own records, which `weft-control` keeps), `weft.scheduling` and `weft.cluster` (tenant
-clusters). `weft.topology` comes from cloudspec's blocks, vendored under
-[`ess/cloud/`](https://github.com/beyond10x/weft/tree/main/ess/cloud); `weft.infrastructure`
+Domains:
+
+- `weft.infrastructure`: the cloud itself;
+- `weft.topology`: the structure of the cloud's nodes;
+- `weft.nodes`: the control plane's record of each node's session;
+- `weft.node`: the node agent's own records, which `weft-control` keeps;
+- `weft.scheduling` and `weft.cluster`: tenant clusters.
+
+`weft.topology` comes from cloudspec's blocks, vendored under
+[`ess/cloud/`](https://github.com/beyond10x/weft/tree/main/ess/cloud). `weft.infrastructure`
 and `weft.scheduling` are split over a vendored file and one of weft's own.
 
 :::info[Specified, not built]
@@ -39,7 +44,7 @@ A node's lifecycle:
 ## Node agent and control plane
 
 Each worker runs a node agent (`weft-agent`). It dials out to `weft-control` over mutual TLS and
-keeps one long-lived session; a worker opens no inbound port. Exec, attach, logs and port
+keeps one long-lived session. A worker opens no inbound port. Exec, attach, logs and port
 forwarding from the CLI run inside that session, never as a direct connection to the node. The
 node agent is no component: it sends its records (`weft.node`) to `weft-control`.
 
@@ -73,7 +78,7 @@ flowchart TB
 | control plane to agent | assign, stop, pause, snapshot, drain, attach, detach, issue identity, deliver secret |
 | agent to control plane | heartbeat, instance observed, node observed, usage reported |
 
-The agent reports what it observed, never what it was told. An assignment has a lease: when a node
+The agent reports what it observed, not what it was told. An assignment has a lease: when a node
 stops sending heartbeats, its session is lost, the leases end and its instances are scheduled
 elsewhere. The times the control plane decides on are stamped by the control plane on receipt,
 never taken from the node's message.
@@ -85,8 +90,8 @@ the exec stream in
 
 ## Reconciliation
 
-weft keeps desired state (a live release, a scale setting, a claim) and observed state (what node
-agents report) apart. A controller, a system actor such as the `Scheduler` or the `ControlPlane`,
+weft keeps desired state and observed state apart. Desired state is a live release, a scale
+setting or a claim. Observed state is what node agents report. A controller, a system actor such as the `Scheduler` or the `ControlPlane`,
 reacts to a difference with a command that moves the observed state toward the desired one. Each
 reaction is an ESS binding in
 [`ess/components.yaml`](https://github.com/beyond10x/weft/blob/main/ess/components.yaml). Examples:
@@ -105,7 +110,7 @@ cloudspec-sim drives these loops in its experiments ([run cloudspec-sim](../simu
 
 A **cluster** is where workloads deploy. The cloud has a default cluster, owned by no account. An
 account can create clusters of its own, with dedicated node pools. A formation runs in a cluster
-only after it is pinned to it (`weft.cluster.PinFormation`); until then no instance of it is
+only after it is pinned to it (`weft.cluster.PinFormation`). Until then no instance of it is
 placed.
 
 The cloud's nodes have a **topology** (`weft.topology`): groups of the cloud's node pools, each

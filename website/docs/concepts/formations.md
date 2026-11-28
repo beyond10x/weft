@@ -13,7 +13,7 @@ allowed between them, and which of them the outside can reach. Domains:
   settings.
 - `weft.edge`, from cloudspec's blocks
   ([`ess/cloud/7-edge/edge.yaml`](https://github.com/beyond10x/weft/blob/main/ess/cloud/7-edge/edge.yaml),
-  vendored): endpoints, routes and their certificates; weft's own file of the domain adds the
+  vendored): endpoints, routes and their certificates. weft's own file of the domain adds the
   ready backends of each route and the requests held while a sleeping service wakes.
 - `weft.formations`, weft's own
   ([`ess/4-applications/formations.yaml`](https://github.com/beyond10x/weft/blob/main/ess/4-applications/formations.yaml)):
@@ -60,7 +60,7 @@ border: [gateway]
 ```
 
 `gateway` is the only component reachable from outside. `orders` is reachable from `gateway` and
-`agent`; `llm` only from `agent`.
+`agent`, and `llm` only from `agent`.
 
 ```mermaid
 flowchart LR
@@ -79,12 +79,14 @@ entities and commands, and the document format belongs to the planned `weft` CLI
 
 A user deploys a **deployment source**. weft runs only cloudspec specifications: cloudspec's
 inbound translators turn a source into a cloudspec architecture, which weft takes as a formation
-revision; weft has no translator of its own. Until cloudspec has its architecture format, weft's
+revision. weft has no translator of its own. Until cloudspec has its architecture format, weft's
 formation document stands in for it. Source kinds: a Docker Compose file, a Helm chart,
-Kubernetes manifests, an ESS system and an agenticspec deployment. A translation is deterministic
-and reports every object of the source as mapped, mapped with loss, or refused with a reason; a
-refused object stops the deploy. A translator never grants more than the source declares. The
-specification still holds these records in `weft.deployments` until a later change moves them.
+Kubernetes manifests, an ESS system and an agenticspec deployment.
+
+A translation is deterministic and reports every object of the source as mapped, mapped with
+loss, or refused with a reason. A refused object stops the deploy. A translator never grants more
+than the source declares. The specification still keeps these records in `weft.deployments`
+until a later change moves them.
 
 A **release** applies a formation revision to an environment. Before it applies, a **plan** shows
 the difference to the live release and a **simulation** checks placement, policy and reachability.

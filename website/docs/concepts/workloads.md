@@ -4,12 +4,14 @@ description: A weft workload is one component - its package, its shape and its c
 status: decided
 ---
 
-A **workload** is one component of a formation. It is described on three independent axes:
-**package** (what the bytes are), **shape** (how long it lives and how it starts) and **claims**
-(which resources it holds). Domain: `weft.workloads`, in two files. The workload, its package,
-shape and runs come from cloudspec's blocks
+A **workload** is one component of a formation. It is described on three independent axes: its
+**package** is what the bytes are, its **shape** is how long it lives and how it starts, and its
+**claims** are the resources it holds.
+
+Domain: `weft.workloads`, in two files. The workload, its package, shape and runs come from
+cloudspec's blocks
 ([`ess/cloud/5-workloads/workloads.yaml`](https://github.com/beyond10x/weft/blob/main/ess/cloud/5-workloads/workloads.yaml),
-vendored); the instance, a running copy, is weft's run-time record
+vendored). The instance, a running copy, is weft's run-time record
 ([`ess/4-applications/workloads.yaml`](https://github.com/beyond10x/weft/blob/main/ess/4-applications/workloads.yaml)).
 
 :::info[Specified, not built]
@@ -34,7 +36,7 @@ verified by the node before it starts.
 | `Build` | a recipe whose output is another artifact |
 
 Spec kinds are translated into plain components before they run. The translation is cloudspec's:
-an inbound translator turns the source into a cloudspec architecture, which weft runs; weft has
+an inbound translator turns the source into a cloudspec architecture, which weft runs. weft has
 no translator of its own.
 
 | Kind | Becomes |
@@ -72,7 +74,7 @@ An **instance** is one running copy of a workload on one node. Its lifecycle:
 | evict | `Scheduled`, `Starting`, `Running`, `Paused` | `Evicted` |
 
 An instance runs one or more processes (`main`, `init`, `sidecar`) that share its network and
-volumes. Health checks per process (`startup`, `ready`, `alive`) gate traffic and restarts; a
+volumes. Health checks per process (`startup`, `ready`, `alive`) gate traffic and restarts, and a
 restart policy with backoff applies.
 
 ## Sleep and wake

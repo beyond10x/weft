@@ -38,8 +38,8 @@ it: one endpoint of an account shared with one other account of the same tenant 
 ## Scopes
 
 Each account opens one **scope** when it is created, and records which one. A scope is the
-boundary of ownership and isolation: every row an account owns, such as a formation or a
-scheduling request, names its scope; a request acts in one scope, and rows of a scope are
+boundary of ownership and isolation. Every row an account owns, such as a formation or a
+scheduling request, records its scope. A request acts in one scope, and rows of a scope are
 invisible to a caller acting in another.
 
 ## Principals and roles
@@ -63,7 +63,7 @@ holds more than its parent has left. Usage rolls up the account tree and is chec
 
 ## Actors
 
-The specification names who may run each command (`ess/9-actors/actors.yaml`).
+The specification declares who may run each command (`ess/9-actors/actors.yaml`).
 
 | Actor | Who |
 |---|---|
@@ -84,10 +84,10 @@ System actors are parts of weft acting on their own: `NodeAgent`, `Scheduler`, `
 A cloud has one access mode, set once right after the cloud is created
 (`weft.infrastructure.ConfigureCloud`):
 
-- `SingleUser`: one implicit admin; the API listens on a local socket only its owner can read. No
+- `SingleUser`: one implicit admin. The API listens on a local socket only its owner can read. No
   login.
 - `Federated`: the CLI logs in through the browser (a device flow) with tokens from an external
   identity provider.
 
-An **API token** is scoped to one account and one role and expires; CI uses it. Every management
+An **API token**, used by CI, is scoped to one account and one role and expires. Every management
 call is authorized against role bindings and recorded.

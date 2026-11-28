@@ -7,7 +7,7 @@ Each `explore` and `simulate` run writes two files to its `--out` directory:
 
 - `result.json`: every number of the run, the gaps, the violations and the traces of up to 64
   walks;
-- `index.html`: one static page with the same data inlined. Open it in a browser; it needs no
+- `index.html`: one static page with the same data inlined. Open it in a browser: it needs no
   server.
 
 With `--serve`, the same page is served live while the run goes on.
@@ -68,14 +68,15 @@ evaluated, in evaluation order. The live snapshot of `--serve` holds the same ro
 
 A `fit` search climbs from the point with index 0 on every axis to the best feasible neighbour
 that improves on the current point. After a round of neighbours with no improvement, or at a
-point with no neighbour left to visit, it restarts at a random point not visited yet. The
-restart is evaluated in a round of its own, counts against `budget` and becomes the current
+point with no neighbour left to visit, it restarts at a random point not visited yet.
+
+The restart is evaluated in a round of its own, counts against `budget` and becomes the current
 point. The search ends when the budget is spent or every point is visited.
 
 `info.search` describes the search. It is written before the first point is evaluated, so the
-live page has it from the start. The variable `WEFT_SIM_SEARCH_HOLD` is for tests only: naming a
-file, it makes the search wait after writing `info.search` until that file exists (at most 30 s);
-empty or unset, it does nothing.
+live page has it from the start. The variable `WEFT_SIM_SEARCH_HOLD` is for tests only. When it
+holds a file name, the search waits after writing `info.search` until that file exists, at most
+30 s. When it is empty or unset, it does nothing.
 
 | Field | Meaning |
 |---|---|
@@ -89,7 +90,7 @@ empty or unset, it does nothing.
 
 ## Gaps
 
-`gaps.top` lists the most useful gaps first. Each names the place in the specification:
+`gaps.top` lists the most useful gaps first. Each points to its place in the specification:
 
 ```json
 {"at": "ess/5-runtime/identity.yaml:635", "kind": "command-blocked-by",
@@ -122,7 +123,7 @@ The full lists are in `gaps.commands_never_accepted`, `gaps.entities_never_held`
 | Growth | distinct abstract states and outcomes reached, over steps |
 | Live feed | the last steps, while the run goes on |
 | Experiment timeline | for `simulate`: setup, traffic, faults and controller ticks |
-| Search | for a `simulate` run with a `search` block, a player of the recorded rows, one row a frame. The landscape has one cell per pair of values of two axes; a cell is coloured by fitness, marked infeasible or failed, or empty until the frame reaches its point. The other axes stay at the best point so far, and marks off that slice are faded. The path shows the start as a ring, accepted steps as lines from their parent, rejected neighbours as crosses and restarts as dashed jumps. Beside it, the best feasible fitness over the rows. Controls: Play, Pause, Step back, Step forward, a Frame slider, Speed in rows per second, and the X axis and Y axis pickers. With `--serve` the player follows new rows while it plays at the last one. Below the player is the table of every point, one line a point, scrolling sideways in its own box. A KPI that is a list shows its length, with the items in its tooltip. A result written without the climb fields shows the table and a line saying the run has no recorded climb |
+| Search | for a `simulate` run with a `search` block, a player of the recorded rows, one row a frame ([the search player](#the-search-player)) |
 | Pattern matches | the patterns found |
 | Violations | each violation and the walk to replay |
 | Top gaps | `gaps.top`, each with the file and line of the specification |
@@ -132,9 +133,25 @@ The full lists are in `gaps.commands_never_accepted`, `gaps.entities_never_held`
 | Interpreter answers that are not an outcome | `unsupported` and `undeclared` answers |
 | Notes | notes the run recorded |
 
+### The search player
+
+The landscape has one cell per pair of values of two axes. A cell is coloured by fitness, marked
+infeasible or failed, or empty until the frame reaches its point. The other axes stay at the best
+point so far, and marks off that slice are faded. The path shows the start as a ring, accepted
+steps as lines from their parent, rejected neighbours as crosses and restarts as dashed jumps.
+Beside it, the best feasible fitness over the rows.
+
+Controls: Play, Pause, Step back, Step forward, a Frame slider, Speed in rows per second, and the
+X axis and Y axis pickers. With `--serve` the player follows new rows while it plays at the last
+one.
+
+Below the player is the table of every point, one line a point, scrolling sideways in its own
+box. A KPI that is a list shows its length, with the items in its tooltip. A result written
+without the climb fields shows the table and a line saying the run has no recorded climb.
+
 ## From a gap to a fix
 
-1. Open the file and line the gap names.
+1. Open the file and line of the gap.
 2. For a violation, replay the walk ([run cloudspec-sim](run.md#replay)) to see the step where it
    starts.
 3. Change the specification, validate it, and run the same seed again: the gap is gone or has

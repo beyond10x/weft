@@ -107,14 +107,14 @@ $ cloudspec-sim replay --spec ess --trace sim/out/explore/result.json --walk 0
 
 It prints each step with the outcome it got, then a summary such as
 `walk 0 seed 13898507668257350876: 0 answers differ, 0 system invariant violations`. When a step
-starts to break an invariant, replay names it. A walk of `explore --from` runs the experiment's
+starts to break an invariant, replay prints the invariant. A walk of `explore --from` runs the experiment's
 setup again first.
 
 When explore finds a violation, it prints the replay command for the first walk of each kind.
 
 ### Replay a search point
 
-A `simulate` run with a search keeps no trace of its points, but each row of `search` names the
+A `simulate` run with a search keeps no trace of its points, but each row of `search` records the
 walk its point ran as. Replay reruns that point by its walk number, from the same directory as
 the run:
 
@@ -125,20 +125,21 @@ $ cloudspec-sim replay --spec ess --trace sim/out/simulate/result.json --walk 14
 It loads the experiment the result names (`run.experiment`), applies the row's point, and runs
 it once at walk 14 with its timeline recorded. It prints each KPI of the rerun beside the recorded
 one, such as `steps: 6 (recorded 6)`, and a summary such as `walk 14: 0 of 20 KPIs differ`. It
-exits 0 when every KPI is equal and 2 when one differs. It writes `result.json` and `index.html`
-to `--out` (default `sim/out/replay-14`); the page's Experiment timeline shows the setup, traffic,
-faults and controller ticks of that point. A walk number that no search row and no trace of the
-result holds is refused with exit status 2.
+exits 0 when every KPI is equal and 2 when one differs.
+
+It writes `result.json` and `index.html` to `--out`, by default `sim/out/replay-14`. The page's
+Experiment timeline shows the setup, traffic, faults and controller ticks of that point. A walk
+number that no search row and no trace of the result holds is refused with exit status 2.
 
 The rerun reproduces the point only from the inputs the run read, so `simulate` records a digest of
 each of them in the result (`run.digests`): each top-level key of the experiment, and
 `ess-inputs.yaml` of the spec with every file it lists. Before it runs anything, replay refuses with
 exit status 2:
 
-- an experiment key or a spec file that changed, was added or was removed since the run; the
+- an experiment key or a spec file that changed, was added or was removed since the run. The
   message names it, such as ``experiment key `seed` of exps/a.yaml: changed since the run``;
 - a key of the point that is no mutation of the experiment;
-- a result that records no digests (written before they were recorded): it cannot be checked, so
+- a result written before digests were recorded, which records none: it cannot be checked, so
   run `simulate` again;
 - an `--out` that is the directory holding the trace, whose `result.json` the replay would
   overwrite.
@@ -154,7 +155,7 @@ $ cloudspec-sim describe --spec ess --prefix weft.nodes.
 ```
 
 lists each command under the prefix with the actors that may run it, its inputs, its response
-fields and its outcomes; with no prefix, or `--prefix bindings`, also every binding.
+fields and its outcomes. With no prefix, or `--prefix bindings`, it also lists every binding.
 
 ## Exit status
 
