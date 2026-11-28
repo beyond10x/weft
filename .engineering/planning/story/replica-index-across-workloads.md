@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:replica-index-across-workloads
 kind: story
-status: draft
+status: active
 title: The replica level step picks an index free across the whole service
 relations:
 - serves: vision:weft
@@ -11,7 +11,10 @@ scope:
   path: product/cloud/crates/weft-controllers/src
 - confidence: cited
   path: product/cloud/crates/weft-controllers/tests/main.rs
-revision: 3
+revision: 5
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-28T18:16:23Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "proposed", to: "active", at: "2026-11-28T18:16:23Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Found
 

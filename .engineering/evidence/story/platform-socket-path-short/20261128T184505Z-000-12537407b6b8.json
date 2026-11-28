@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T18:45:05Z",
+  "actor": "human:operator",
+  "artifact": "story:platform-socket-path-short",
+  "kind": "story",
+  "revision": 1,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's order relayed from the owner: a test-budget or gate defect is fixed ahead of the next feature"
+  }
+}
