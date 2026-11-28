@@ -197,6 +197,50 @@ impl Report {
         self.line(&json!({"instance_id": instance_id, "process": process, "restarted": restarts}))
     }
 
+    /// The running `process` of the instance `from` was sent `signal` for a new version of its
+    /// workload, and now runs for `instance_id`; nothing was started
+    /// (`story:slot-node-single-rules`).
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn process_reloaded(
+        &mut self,
+        instance_id: &str,
+        process: &str,
+        signal: &str,
+        from: &str,
+    ) -> io::Result<()> {
+        self.line(&json!({
+            "instance_id": instance_id,
+            "process": process,
+            "reloaded": signal,
+            "from": from,
+        }))
+    }
+
+    /// `process` of `instance_id` was not started: its environment files could not be read, as
+    /// `error` names the file (`story:slot-node-single-rules`); a start that fails as a failed
+    /// prestart step does.
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn environment_file_failed(
+        &mut self,
+        instance_id: &str,
+        process: &str,
+        error: &crate::env_files::EnvFileError,
+    ) -> io::Result<()> {
+        self.line(&json!({
+            "instance_id": instance_id,
+            "process": process,
+            "failed": "environment-file",
+            "path": error.path.to_string_lossy(),
+            "reason": error.reason,
+        }))
+    }
+
     /// The node's records (`weft.node`) refused `record` (`StartProcess`, `RestartProcess`,
     /// `StopProcess`) of `process` of `instance_id`, or could not be reached, as `refusal` says;
     /// the process runs either way.

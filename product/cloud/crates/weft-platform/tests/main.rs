@@ -1807,6 +1807,55 @@ mod workloads {
         }
         assert_eq!(never.policy, RestartMode::Never);
     }
+
+    /// `story:slot-node-single-rules`, outcomes 1 and 4: the stub records the limits and the
+    /// priority of a start on its spec, and a signal to a running workload is recorded and starts
+    /// nothing again (`restarts` stays 0); a signal to a key it does not hold is refused.
+    #[test]
+    fn the_stub_records_limits_priority_and_a_signal_without_a_restart() {
+        use weft_platform::node::{CpuPriority, ProcessLimits};
+
+        let stub = StubWorkloads::new();
+        let port: &dyn Workloads = &stub;
+        let limits = ProcessLimits {
+            cpu_millis: Some(500),
+            memory_mib: Some(256),
+            open_files: Some(4096),
+        };
+        let spec = WorkloadSpec::new(["/usr/local/bin/slot", "serve"])
+            .limits(limits)
+            .priority(CpuPriority::Background);
+        port.start(&key(), &spec).expect("the start is accepted");
+        assert_eq!(observe(port).state, WorkloadState::Running);
+
+        let signalled = port.signal(&key(), "HUP").expect("the signal is accepted");
+        assert_eq!(signalled.state, WorkloadState::Running, "{signalled:?}");
+        assert_eq!(signalled.restarts, 0, "{signalled:?}");
+        assert_eq!(observe(port).restarts, 0);
+        assert!(matches!(
+            port.signal(&WorkloadKey::new("other", "main"), "HUP"),
+            Err(WorkloadError::UnknownWorkload(_))
+        ));
+
+        let events = stub.events();
+        let started: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                StubEvent::Started { spec, .. } => Some(spec.as_ref().clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started.len(), 1, "{events:?}");
+        assert_eq!(started[0].limits, limits);
+        assert_eq!(started[0].priority, Some(CpuPriority::Background));
+        assert!(
+            events.contains(&StubEvent::Signalled {
+                key: key(),
+                signal: "HUP".to_owned()
+            }),
+            "{events:?}"
+        );
+    }
 }
 
 /// `socket_paths`: every Unix socket these tests connect to or bind lies outside the checkout, so a

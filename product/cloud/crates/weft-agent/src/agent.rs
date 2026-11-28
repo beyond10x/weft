@@ -10,7 +10,8 @@
 //!    `weft.inventory.ReportNodeCapacity` with its capacity at the same instant (`reported`; the
 //!    blocks split the capacity out of the node, story:cloud-blocks-layer-refactor-pin).
 //! 4. A `hello` frame on the node channel (`POST /node/hello`) with the deployer its `NodeFacts`
-//!    port observed (`story:slot-node-host-paths`); its answer is a line of the report file. As
+//!    port observed (`story:slot-node-host-paths`) and the named facts of its fact file (`--facts`,
+//!    `story:slot-node-single-rules`); its answer is a line of the report file. As
 //!    the protocol model says (`protocols/node-channel.yaml`): a session opens (`session-welcomed`); a refusal ends the agent with a failure (`session-refused`, the node
 //!    closes); a lost connection, no answer at all, is dialed again after the redial delay,
 //!    3000 ms (`lose-transport-dialing`, `redial`).
@@ -61,11 +62,14 @@ pub struct Options {
     /// given, the agent runs workloads of isolation `None` as the daemon's host processes when
     /// the daemon serves them; absent, it runs exec-only.
     pub host_processes: Option<PathBuf>,
+    /// The node's fact file (`--facts`, `story:slot-node-single-rules`): given, its named facts
+    /// are read when the agent says `hello` and sent in the frame ([`crate::facts`]).
+    pub facts: Option<PathBuf>,
 }
 
 /// The usage line.
 pub const USAGE: &str =
-    "usage: weft-agent --control http://<host>:<port> --node-id <id> --join-token <token> --substrate <socket> --report <path> [--host-processes <cgroup root>]";
+    "usage: weft-agent --control http://<host>:<port> --node-id <id> --join-token <token> --substrate <socket> --report <path> [--host-processes <cgroup root>] [--facts <fact file>]";
 
 impl Options {
     /// The options `args` (without the program name) give.
@@ -77,6 +81,7 @@ impl Options {
         let (mut control, mut node_id, mut join_token, mut substrate, mut report) =
             (None, None, None, None, None);
         let mut host_processes = None;
+        let mut facts = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -87,6 +92,7 @@ impl Options {
                 "--substrate" => substrate = Some(PathBuf::from(value()?)),
                 "--report" => report = Some(PathBuf::from(value()?)),
                 "--host-processes" => host_processes = Some(PathBuf::from(value()?)),
+                "--facts" => facts = Some(PathBuf::from(value()?)),
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -98,6 +104,7 @@ impl Options {
             substrate: substrate.ok_or_else(|| missing("--substrate"))?,
             report: report.ok_or_else(|| missing("--report"))?,
             host_processes,
+            facts,
         })
     }
 }
@@ -192,6 +199,7 @@ pub fn run_with(
         "node_id": options.node_id,
         "agent_version": VERSION,
         "deployer": facts.deployer.as_ref().map(deployer),
+        "facts": named_facts(options.facts.as_deref()),
     });
     loop {
         match client.post("/node/hello", &hello) {
@@ -269,6 +277,22 @@ fn deployer(deployer: &Deployer) -> Value {
         "home": deployer.home.to_string_lossy(),
         "runtime_dir": deployer.runtime_dir.to_string_lossy(),
     })
+}
+
+/// The named facts of the fact file at `path` as the `hello` frame names them
+/// (`story:slot-node-single-rules`): `null` without a fact file, or when it cannot be read (logged;
+/// the node then matches no parity).
+fn named_facts(path: Option<&std::path::Path>) -> Value {
+    let Some(path) = path else {
+        return Value::Null;
+    };
+    match crate::facts::read(path) {
+        Ok(facts) => json!(facts),
+        Err(error) => {
+            eprintln!("weft-agent: {error}");
+            Value::Null
+        }
+    }
 }
 
 /// The isolation facts as `RecordNodeObservation` takes them (`weft.shared.IsolationFacts`).

@@ -11,9 +11,9 @@ use serde_json::Value;
 use weft_platform::local::host_process::{self, HostProcessClient};
 use weft_platform::local::workloads::{HostWorkloads, HostWorkloadsConfig};
 use weft_platform::node::{
-    IsolationLevel, KillScope, Observation, PrestartStep, ProcessExit, RestartMode, RestartRule,
-    StartFailure, StopEnd, StopRule, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
-    Workloads,
+    CpuPriority, IsolationLevel, KillScope, Observation, PrestartStep, ProcessExit, ProcessLimits,
+    RestartMode, RestartRule, StartFailure, StopEnd, StopRule, WorkloadError, WorkloadKey,
+    WorkloadSpec, WorkloadState, Workloads,
 };
 use weft_platform::Refusal;
 
@@ -542,6 +542,133 @@ fn every_process_refusal_of_the_bundle_is_mapped_by_its_code() {
     assert!(matches!(
         host_process::named_refusal("process.limit-exceeded", "m"),
         Some(Refusal::Unavailable { .. })
+    ));
+}
+
+/// `story:slot-node-single-rules`, acceptance 4: a spec with a CPU and a memory ceiling and the
+/// priority `Background` starts, and right after the start the adapter writes `cpu.max` (500
+/// millis: a quota of 50 000 of each 100 000 µs), `memory.max` (256 MiB in bytes) and `cpu.weight`
+/// (20) into the record's cgroup, `<delegated root>/substrate-hp_<id>`.
+#[test]
+fn limits_and_priority_are_written_into_the_records_cgroup_after_the_start() {
+    let fake = FakeProcesses::start();
+    let host = adapter(&fake);
+    let port: &dyn Workloads = &host;
+    let spec = spec(["/usr/bin/daemon"])
+        .limits(ProcessLimits {
+            cpu_millis: Some(500),
+            memory_mib: Some(256),
+            open_files: None,
+        })
+        .priority(CpuPriority::Background);
+
+    port.start(&key(), &spec).expect("the start is accepted");
+
+    let records = fake.records();
+    assert_eq!(records.len(), 1, "{records:?}");
+    let cgroup = fake
+        .cgroup_root()
+        .join(format!("substrate-hp_{}", records[0].id));
+    let read = |file: &str| {
+        std::fs::read_to_string(cgroup.join(file))
+            .unwrap_or_else(|error| panic!("{file} of {}: {error}", cgroup.display()))
+    };
+    assert_eq!(read("cpu.max").trim(), "50000 100000");
+    assert_eq!(read("memory.max").trim(), "268435456");
+    assert_eq!(read("cpu.weight").trim(), "20");
+}
+
+/// Acceptance 4: the weights of the three priorities are 20, 100 and 200, and a spec without
+/// limits and priority writes none of the three files.
+#[test]
+fn each_priority_has_its_weight_and_no_limit_writes_no_file() {
+    for (priority, weight) in [
+        (CpuPriority::Background, "20"),
+        (CpuPriority::Normal, "100"),
+        (CpuPriority::Interactive, "200"),
+    ] {
+        let fake = FakeProcesses::start();
+        let host = adapter(&fake);
+        host.start(&key(), &spec(["/usr/bin/daemon"]).priority(priority))
+            .expect("the start is accepted");
+        let cgroup = fake
+            .cgroup_root()
+            .join(format!("substrate-hp_{}", fake.records()[0].id));
+        let written = std::fs::read_to_string(cgroup.join("cpu.weight")).unwrap_or_default();
+        assert_eq!(written.trim(), weight, "{priority:?}");
+        assert!(!cgroup.join("cpu.max").exists(), "{priority:?}");
+        assert!(!cgroup.join("memory.max").exists(), "{priority:?}");
+    }
+    let fake = FakeProcesses::start();
+    let host = adapter(&fake);
+    host.start(&key(), &spec(["/usr/bin/daemon"]))
+        .expect("the start is accepted");
+    let cgroup = fake
+        .cgroup_root()
+        .join(format!("substrate-hp_{}", fake.records()[0].id));
+    for file in ["cpu.max", "memory.max", "cpu.weight"] {
+        assert!(
+            !cgroup.join(file).exists(),
+            "{file} written without a limit"
+        );
+    }
+}
+
+/// Acceptance 4: `open_files` must be set before the program runs, and substrate's start takes
+/// no open-file limit yet, so a spec that names one is refused `NotServed` with the field
+/// `limits.open_files` and nothing is started.
+#[test]
+fn an_open_file_limit_is_refused_by_name_and_nothing_starts() {
+    let fake = FakeProcesses::start();
+    let host = adapter(&fake);
+    let refused = host.start(
+        &key(),
+        &spec(["/usr/bin/daemon"]).limits(ProcessLimits {
+            cpu_millis: Some(500),
+            memory_mib: None,
+            open_files: Some(4096),
+        }),
+    );
+    assert_eq!(
+        refused,
+        Err(WorkloadError::Shared(Refusal::NotServed {
+            operation: "limits.open_files".to_owned()
+        }))
+    );
+    assert_eq!(fake.started(), Vec::<Vec<String>>::new());
+}
+
+/// `story:slot-node-single-rules`, outcome 4: a signal reaches the leader of the record's cgroup
+/// (the first of `processes`, a `sleep` child of this test, of the same uid), which ends by it;
+/// the workload is not restarted.
+#[test]
+fn a_signal_reaches_the_leader_of_the_records_cgroup() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let fake = FakeProcesses::start();
+    let mut child = Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("sleep starts");
+    fake.pids(&[child.id()]);
+    let host = adapter(&fake);
+    let port: &dyn Workloads = &host;
+    port.start(&key(), &spec(["/usr/bin/daemon"]))
+        .expect("the start is accepted");
+
+    let signalled = port.signal(&key(), "HUP").expect("the signal is sent");
+    let status = child.wait().expect("the sleep ends");
+
+    assert_eq!(status.signal(), Some(1), "{status:?}");
+    assert_eq!(signalled.restarts, 0, "{signalled:?}");
+    assert_eq!(fake.started().len(), 1);
+    assert!(matches!(
+        port.signal(&key(), "NOSUCH"),
+        Err(WorkloadError::Shared(Refusal::Invalid { field, .. })) if field == "signal"
+    ));
+    assert!(matches!(
+        port.signal(&WorkloadKey::new("other", "main"), "HUP"),
+        Err(WorkloadError::UnknownWorkload(_))
     ));
 }
 

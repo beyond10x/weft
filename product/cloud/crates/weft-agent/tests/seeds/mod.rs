@@ -256,6 +256,7 @@ pub fn assigned(
             last_seen_at: now.clone(),
             ended_at: None,
             end_reason: None,
+            facts: None,
             deployer: None,
         },
     }));
@@ -288,6 +289,7 @@ pub fn assigned(
             run_as: workload.run_as.clone(),
             volumes: workload.volumes.clone(),
             ports: workload.ports.clone(),
+            environment_files: None,
             port_observations: None,
             restarts: 0,
             restarts_in_window: 0,

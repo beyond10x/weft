@@ -4,6 +4,7 @@ mod follow_adversary;
 mod follow_bookkeeping;
 mod process;
 mod seeds;
+mod single_rules;
 
 /// `join` (`story:skeleton-node-join-session`): `weft-agent` joins the node `ProvisionPoolNode`
 /// made with its token, reports what it observed, and opens its session with a `hello` frame on

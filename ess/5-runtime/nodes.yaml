@@ -89,6 +89,13 @@ entities:
       # instance there (weft.workloads.CreateInstance, `no-deployer`).
       - name: deployer
         type: Optional<weft.nodes.Deployer>
+      # story:slot-node-single-rules: the named facts the node reported when it opened this
+      # session (a fact file of the node: a toolchain's commit, its targets), beside its capacity;
+      # absent: none. An instance of a workload whose scope a parity names is placed on the node
+      # only when each fact the parity names equals the other scopes' nodes' (decided by the
+      # Scheduler's step, weft-controllers placement.rs).
+      - name: facts
+        type: Optional<Map<String, String>>
     relations:
       # references: the node (9. Cluster) is the cluster domain's and outlives every session.
       - name: node
@@ -833,6 +840,8 @@ commands:
       - {name: received_at, type: weft.shared.StampedAt}
       # story:slot-node-host-paths: the deployer the hello frame names, as the node observed it.
       - {name: deployer, type: Optional<weft.nodes.Deployer>}
+      # story:slot-node-single-rules: the named facts the hello frame names, as the node read them.
+      - {name: facts, type: "Optional<Map<String, String>>"}
     outcomes:
       - name: received-in-future
         when: received_at > now
@@ -865,6 +874,7 @@ commands:
           opened_at: {generated: true}
           last_seen_at: input.received_at
           deployer: input.deployer
+          facts: input.facts
         emits: [weft.nodes.NodeSessionOpened]
         payload:
           weft.nodes.NodeSessionOpened:

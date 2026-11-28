@@ -554,6 +554,70 @@ impl HostVolume {
     }
 }
 
+/// The ceilings a host enforces on a long-lived workload (`weft.workloads.Limits`,
+/// `story:slot-node-single-rules`), beside its claims: `cpu_millis` (1000 is one core),
+/// `memory_mib`, and `open_files`, the file descriptors it may hold open. Each absent: no ceiling.
+/// An adapter that cannot set one refuses the start `NotServed` with the field
+/// `limits.<name>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ProcessLimits {
+    pub cpu_millis: Option<u64>,
+    pub memory_mib: Option<u64>,
+    pub open_files: Option<u64>,
+}
+
+/// The share of the CPU a workload gets while the host is busy (`weft.workloads.CpuPriority`):
+/// `Background` yields, `Interactive` goes first. No ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CpuPriority {
+    Background,
+    Normal,
+    Interactive,
+}
+
+impl CpuPriority {
+    /// The cgroup v2 `cpu.weight` of the priority: 20, 100 (the kernel's default) and 200.
+    pub const fn weight(self) -> u32 {
+        match self {
+            Self::Background => 20,
+            Self::Normal => 100,
+            Self::Interactive => 200,
+        }
+    }
+
+    /// The variant the specification names `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "Background" => Some(Self::Background),
+            "Normal" => Some(Self::Normal),
+            "Interactive" => Some(Self::Interactive),
+            _ => None,
+        }
+    }
+}
+
+/// The signals a workload may be sent by name, without the `SIG` prefix ([`Workloads::signal`]),
+/// with their numbers on Linux.
+pub const SIGNALS: [(&str, i32); 8] = [
+    ("HUP", 1),
+    ("INT", 2),
+    ("QUIT", 3),
+    ("KILL", 9),
+    ("USR1", 10),
+    ("USR2", 12),
+    ("TERM", 15),
+    ("WINCH", 28),
+];
+
+/// The number of the signal named `name` (`HUP` or `SIGHUP`), from [`SIGNALS`].
+pub fn signal_number(name: &str) -> Option<i32> {
+    let bare = name.strip_prefix("SIG").unwrap_or(name);
+    SIGNALS
+        .iter()
+        .find(|(known, _)| *known == bare)
+        .map(|(_, number)| *number)
+}
+
 /// One long-lived workload: its command line, environment, working directory and host user, the
 /// host directories it uses, the prestart steps run before each start of the command, how it is
 /// stopped and whether the place starts it again after an exit.
@@ -575,6 +639,10 @@ pub struct WorkloadSpec {
     pub prestart: Vec<PrestartStep>,
     pub stop: StopRule,
     pub restart: RestartRule,
+    /// The ceilings (`story:slot-node-single-rules`); none by default.
+    pub limits: ProcessLimits,
+    /// The CPU share; absent: the place's default.
+    pub priority: Option<CpuPriority>,
 }
 
 impl WorkloadSpec {
@@ -593,11 +661,27 @@ impl WorkloadSpec {
             prestart: Vec::new(),
             stop: StopRule::default(),
             restart: RestartRule::default(),
+            limits: ProcessLimits {
+                cpu_millis: None,
+                memory_mib: None,
+                open_files: None,
+            },
+            priority: None,
         }
     }
 
     pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.insert(name.into(), value.into());
+        self
+    }
+
+    pub const fn limits(mut self, limits: ProcessLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub const fn priority(mut self, priority: CpuPriority) -> Self {
+        self.priority = Some(priority);
         self
     }
 
@@ -795,6 +879,23 @@ pub trait Workloads {
         let _ = key;
         Err(WorkloadError::Shared(Refusal::NotServed {
             operation: "processes".to_owned(),
+        }))
+    }
+
+    /// Sends the signal `name` (without the `SIG` prefix, as `weft.workloads.Upgrade.signal`
+    /// names it: `HUP`, `USR2`) to the workload's running command, and starts nothing again
+    /// (`story:slot-node-single-rules`: a new version of a workload whose `upgrade` is `Reload`).
+    /// An adapter that cannot refuses `NotServed` with the operation `signal`, the default.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkloadError::UnknownWorkload`], [`WorkloadError::Shared`] (`Invalid` on the field
+    /// `signal` for a name not in [`SIGNALS`], or for a workload whose command does not run;
+    /// `NotServed`, `Unavailable`).
+    fn signal(&self, key: &WorkloadKey, name: &str) -> Result<Observation, WorkloadError> {
+        let _ = (key, name);
+        Err(WorkloadError::Shared(Refusal::NotServed {
+            operation: "signal".to_owned(),
         }))
     }
 }

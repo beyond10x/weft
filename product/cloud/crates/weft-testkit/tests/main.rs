@@ -14,6 +14,7 @@ mod plan_apply;
 mod plan_from_source;
 mod ratchet;
 mod release_steps;
+mod single_rules;
 mod workload_inputs;
 
 mod trivial {

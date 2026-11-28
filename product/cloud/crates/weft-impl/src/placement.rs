@@ -19,14 +19,23 @@
 //!   [`Placed::run_node`], [`deployer_of`]): the user its open session reports
 //!   (`weft.nodes.NodeSession.deployer`). A workload that runs as [`DEPLOYER`] or names
 //!   [`HOME_WORD`] or [`RUNTIME_DIR_WORD`] ([`names_deployer`]) gets its instance there with that
-//!   user and its two directories written in ([`with_deployer`]).
+//!   user and its two directories written in ([`with_deployer`]). The paths of its environment
+//!   files count too (`story:slot-node-single-rules`, [`files_name_deployer`],
+//!   [`files_with_deployer`]).
+//! - The parity of a workload's scope (`story:slot-node-single-rules`, [`Parity`]): the named
+//!   facts and the other scopes' placements, under [`PARITY`] keys of the selector. A node matches
+//!   when it reports each fact with the value the other scopes' nodes report
+//!   ([`parity_mismatch`], [`facts_of`]: the facts of its open session); the Scheduler's step
+//!   offers no other node and keeps each refusal ([`refuse_parity`], [`parity_refusals`]).
 
 use std::collections::BTreeMap;
 
 use weft_types::behaviour::NodeSessionStorage;
-use weft_types::nodes::{Deployer, NodeSessionState};
-use weft_types::shared::{NodeId, NodePoolId};
-use weft_types::workloads::{HostPathMount, Process, RunAs, ServedPort, ShapeSettings};
+use weft_types::nodes::{Deployer, NodeSessionSnapshot, NodeSessionState};
+use weft_types::shared::{InstanceId, NodeId, NodePoolId};
+use weft_types::workloads::{
+    EnvironmentFile, HostPathMount, Process, RunAs, ServedPort, ShapeSettings,
+};
 
 use crate::Ports;
 
@@ -245,14 +254,232 @@ pub fn ports_with_deployer(
     })
 }
 
-/// The deployer of `node`: the one its open session reports (the latest opened, where several
-/// read `Open`); `None` without an open session or with one that reports none.
-pub fn deployer_of(ports: &Ports, node: &NodeId) -> Option<Deployer> {
+/// Whether a path of `files` names [`HOME_WORD`] or [`RUNTIME_DIR_WORD`]
+/// (`story:slot-node-single-rules`): the instance then needs its node's deployer, as for
+/// [`names_deployer`].
+pub fn files_name_deployer(files: Option<&[EnvironmentFile]>) -> bool {
+    files
+        .into_iter()
+        .flatten()
+        .any(|file| file.path.contains(HOME_WORD) || file.path.contains(RUNTIME_DIR_WORD))
+}
+
+/// `files` with each [`HOME_WORD`] and [`RUNTIME_DIR_WORD`] of a path replaced by `deployer`'s
+/// home and runtime directory (`story:slot-node-single-rules`).
+pub fn files_with_deployer(
+    files: Option<Vec<EnvironmentFile>>,
+    deployer: &Deployer,
+) -> Option<Vec<EnvironmentFile>> {
+    files.map(|files| {
+        files
+            .into_iter()
+            .map(|file| EnvironmentFile {
+                path: file
+                    .path
+                    .replace(HOME_WORD, &deployer.home)
+                    .replace(RUNTIME_DIR_WORD, &deployer.runtime_dir),
+                ..file
+            })
+            .collect()
+    })
+}
+
+/// The open session of `node` (the latest opened, where several read `Open`).
+fn open_session(ports: &Ports, node: &NodeId) -> Option<NodeSessionSnapshot> {
     NodeSessionStorage::list(ports)
         .into_iter()
         .filter(|session| &session.data.node_id == node && session.state == NodeSessionState::Open)
         .max_by(|a, b| a.data.opened_at.0.cmp(&b.data.opened_at.0))
-        .and_then(|session| session.data.deployer)
+}
+
+/// The deployer of `node`: the one its open session reports (the latest opened, where several
+/// read `Open`); `None` without an open session or with one that reports none.
+pub fn deployer_of(ports: &Ports, node: &NodeId) -> Option<Deployer> {
+    open_session(ports, node).and_then(|session| session.data.deployer)
+}
+
+/// The named facts of `node` (`story:slot-node-single-rules`): those its open session reports
+/// (the latest opened); `None` without an open session or with one that reports none.
+pub fn facts_of(ports: &Ports, node: &NodeId) -> Option<BTreeMap<String, String>> {
+    open_session(ports, node).and_then(|session| session.data.facts)
+}
+
+/// The selector key prefix of a parity a workload's scope is named in
+/// (`story:slot-node-single-rules`): `weft.parity/<n>`, one per parity, from 0, whose value is
+/// the JSON text `{"facts": [<name>, ...], "peers": [{"pool": <id>} | {"host": <id>}, ...]}`, the
+/// facts the parity names and the placements of its other scopes. The apply route writes it
+/// beside the placement keys ([`Parity::entry`]).
+pub const PARITY: &str = "weft.parity/";
+
+/// One parity a workload is held to: the named facts, and the nodes of each other scope of the
+/// parity (a scope without a placement has none, and holds nothing).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parity {
+    pub facts: Vec<String>,
+    pub peers: Vec<Nodes>,
+}
+
+/// Why a node does not match a workload's parity: the first named fact, in the parity's order,
+/// whose value on the node (`value`, absent when the node reports none) differs from the value a
+/// node of another scope reports (`expected`, of the node `peer`; absent with no such node, when
+/// the node reports none).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mismatch {
+    pub fact: String,
+    pub value: Option<String>,
+    pub expected: Option<String>,
+    pub peer: Option<NodeId>,
+}
+
+impl Parity {
+    /// The selector entry of the parity at `index` with `facts` and the other scopes' placements
+    /// `peers`.
+    pub fn entry(index: usize, facts: &[String], peers: &[Nodes]) -> (String, String) {
+        let peers: Vec<serde_json::Value> = peers
+            .iter()
+            .map(|nodes| match nodes {
+                Nodes::Pool(pool) => serde_json::json!({"pool": pool.0 .0}),
+                Nodes::Host(node) => serde_json::json!({"host": node.0 .0}),
+            })
+            .collect();
+        (
+            format!("{PARITY}{index}"),
+            serde_json::json!({"facts": facts, "peers": peers}).to_string(),
+        )
+    }
+
+    /// The parities `settings` record, in the order of their keys; none for a shape other than
+    /// `Daemon`. An entry that does not read is left out.
+    pub fn of(settings: &ShapeSettings) -> Vec<Self> {
+        let ShapeSettings::Daemon(daemon) = settings else {
+            return Vec::new();
+        };
+        daemon
+            .node_selector
+            .iter()
+            .filter(|(key, _)| key.starts_with(PARITY))
+            .filter_map(|(_, text)| {
+                let value: serde_json::Value = serde_json::from_str(text).ok()?;
+                let facts = value["facts"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|fact| fact.as_str().map(str::to_owned))
+                    .collect();
+                let id = |text: &str| weft_types::primitives::Uuid(text.to_owned());
+                let peers = value["peers"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(
+                        |peer| match (peer["pool"].as_str(), peer["host"].as_str()) {
+                            (Some(pool), _) => Some(Nodes::Pool(NodePoolId(id(pool)))),
+                            (None, Some(host)) => Some(Nodes::Host(NodeId(id(host)))),
+                            _ => None,
+                        },
+                    )
+                    .collect();
+                Some(Self { facts, peers })
+            })
+            .collect()
+    }
+}
+
+/// Whether the node `candidate` matches every one of `parities`: `None` when it does, else the
+/// first [`Mismatch`]. For each named fact, the candidate must report it (a node that reports none
+/// does not match) and its value must equal the value each node of each other scope reports
+/// (`peers_of` names the nodes of a placement, `facts` the facts a node reports); a node of
+/// another scope that reports none of the fact sets no value to equal.
+pub fn parity_mismatch(
+    parities: &[Parity],
+    candidate: &NodeId,
+    peers_of: impl Fn(&Nodes) -> Vec<NodeId>,
+    facts: impl Fn(&NodeId) -> Option<BTreeMap<String, String>>,
+) -> Option<Mismatch> {
+    let own = facts(candidate).unwrap_or_default();
+    for parity in parities {
+        let peers: Vec<(NodeId, BTreeMap<String, String>)> = parity
+            .peers
+            .iter()
+            .flat_map(&peers_of)
+            .filter(|node| node != candidate)
+            .map(|node| {
+                let reported = facts(&node).unwrap_or_default();
+                (node, reported)
+            })
+            .collect();
+        for fact in &parity.facts {
+            let value = own.get(fact);
+            let differing = peers.iter().find_map(|(node, reported)| {
+                let expected = reported.get(fact)?;
+                (Some(expected) != value).then(|| (node.clone(), expected.clone()))
+            });
+            let first_peer = || {
+                peers
+                    .iter()
+                    .find_map(|(node, reported)| Some((node.clone(), reported.get(fact)?.clone())))
+            };
+            let found = match (value, differing) {
+                (None, _) => Some(first_peer()),
+                (Some(_), Some(differing)) => Some(Some(differing)),
+                (Some(_), None) => None,
+            };
+            if let Some(peer) = found {
+                return Some(Mismatch {
+                    fact: fact.clone(),
+                    value: value.cloned(),
+                    expected: peer.as_ref().map(|(_, expected)| expected.clone()),
+                    peer: peer.map(|(node, _)| node),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// The table of the parity refusals (`story:slot-node-single-rules`), by instance identity: the
+/// last [`Mismatch`] the Scheduler's step found for the instance on each node it could run on,
+/// kept beside the rows as [`crate::links`] keeps the links. No generated record names a
+/// placement that was not made.
+pub const PARITY_REFUSALS: &str = "weft.impl.ParityRefusal";
+
+/// A row of [`PARITY_REFUSALS`]: the refusal as JSON.
+struct Refusal(serde_json::Value);
+
+impl crate::storage::codec::Codec for Refusal {
+    fn encode(&self) -> serde_json::Value {
+        self.0.clone()
+    }
+
+    fn decode(value: &serde_json::Value) -> Result<Self, String> {
+        Ok(Self(value.clone()))
+    }
+}
+
+/// Keeps the refusal of placing `instance` on `node` because of `mismatch`, replacing an earlier
+/// one of the instance, in the open transaction if any: `{"refusal": "ParityMismatch",
+/// "instance_id", "node_id", "fact", "value", "expected", "peer_node_id"}`.
+pub fn refuse_parity(ports: &Ports, instance: &InstanceId, node: &NodeId, mismatch: &Mismatch) {
+    let row = serde_json::json!({
+        "refusal": "ParityMismatch",
+        "instance_id": instance.0 .0,
+        "node_id": node.0 .0,
+        "fact": mismatch.fact,
+        "value": mismatch.value,
+        "expected": mismatch.expected,
+        "peer_node_id": mismatch.peer.as_ref().map(|peer| peer.0 .0.clone()),
+    });
+    ports
+        .store()
+        .put(PARITY_REFUSALS, &instance.0 .0.clone(), &Refusal(row));
+}
+
+/// Every parity refusal kept, in the order of their instances' identities.
+pub fn parity_refusals(ports: &Ports) -> Vec<serde_json::Value> {
+    ports
+        .store()
+        .list::<Refusal>(PARITY_REFUSALS)
+        .into_iter()
+        .map(|row| row.0)
+        .collect()
 }
 
 /// What an instance holds with `deployer` written in: `processes` with each [`HOME_WORD`] and

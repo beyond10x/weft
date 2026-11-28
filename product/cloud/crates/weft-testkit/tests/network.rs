@@ -39,8 +39,11 @@ use weft_types::workloads::{
     RestartMode, ServedPort,
 };
 
-use crate::host_paths::{follow, lines, operator, text_of, wait_until, workload_of, World};
+use crate::host_paths::{
+    follow, follow_with, lines, operator, text_of, wait_until, workload_of, World,
+};
 use crate::node_records::instance_row;
+use crate::single_rules::Checks;
 
 /// slot's architecture as cloudspec reads it.
 const SLOT: &str = include_str!("network/slot.architecture.yaml");
@@ -260,7 +263,8 @@ fn short_dir() -> PathBuf {
 /// are directories of this test: through the stub `workloads` port it reaches `Running`, the
 /// follower reads the ports of the test's own process, and the control host records the three
 /// observed on the instance, the web port with its address, the socket and the FIFO with their
-/// paths in the deployer's directories; the instance reads `Ready` once they are.
+/// paths in the deployer's directories; the instance reads `Ready` once they are and its `ready`
+/// check (`slot status`, through an `exec` port that passes it) ran.
 #[test]
 fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed() {
     let dir = short_dir();
@@ -306,7 +310,10 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     stub.serve_as(std::process::id());
     let report = dir.join("report.jsonl");
-    follow(&w, &workstation, stub, &report);
+    // story:slot-node-single-rules: the part's `ready` check (`slot status`) runs through the
+    // `exec` port; this one passes it.
+    let checks = Checks::passing("slot");
+    follow_with(&w, &workstation, stub, checks, &report);
     let observed = |rows: &[Value]| {
         rows.iter()
             .find(|row| row["state"] == "Running" && row["port_observations"].is_array())
@@ -316,6 +323,12 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
         "the slot-daemon instance records no port observations",
         || format!("{:?} {:?}", w.instances_of(&slot_daemon), lines(&report)),
         || observed(&w.instances_of(&slot_daemon)).is_some(),
+    );
+    // The check's result reaches the control host after the observations, in a pass of its own.
+    wait_until(
+        "the slot-daemon instance does not read Ready",
+        || format!("{:?} {:?}", w.instances_of(&slot_daemon), lines(&report)),
+        || observed(&w.instances_of(&slot_daemon)).is_some_and(|row| row["health"] == "Ready"),
     );
     let row = observed(&w.instances_of(&slot_daemon)).expect("the instance");
     let _ = OPERATOR;
@@ -329,6 +342,10 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
         "{row}"
     );
     assert_eq!(row["health"], json!("Ready"), "{row}");
+    assert!(
+        checks.ran(&["slot", "status"]),
+        "Ready without its check having run"
+    );
     drop(tcp);
     let _ = std::fs::remove_dir_all(&dir);
 }
