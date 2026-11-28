@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T22:23:53Z",
+  "actor": "human:operator",
+  "artifact": "story:console-ux-loop",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner started the UI iteration loop in this session (2026-11-28, typed /uxui:ui-iteration-loop); target the console, which has no ratchet"
+  }
+}

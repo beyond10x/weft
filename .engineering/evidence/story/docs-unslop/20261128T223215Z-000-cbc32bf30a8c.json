@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T22:32:15Z",
+  "actor": "human:operator",
+  "artifact": "story:docs-unslop",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner asked for the unslop-docs pass in this session (2026-11-28)"
+  }
+}
