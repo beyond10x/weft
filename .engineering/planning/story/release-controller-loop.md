@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:release-controller-loop
 kind: story
-status: active
+status: implemented
 title: A release controller completes rollout steps and marks releases live
 relations:
 - decomposes: epic:slot-node-daemon
@@ -14,10 +14,11 @@ scope:
   path: product/cloud/crates/weft-controllers/tests/
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T20:37:10Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T20:37:10Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:17:28Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
