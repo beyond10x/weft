@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T19:51:49Z",
+  "actor": "human:operator",
+  "artifact": "story:slot-node-single-rules",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator: body by the slot repository; limits decision taken on default A"
+  }
+}
