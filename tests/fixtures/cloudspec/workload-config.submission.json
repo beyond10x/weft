@@ -1,0 +1,201 @@
+{
+  "architecture": {
+    "architecture": "workload-config",
+    "format": "cloudspec-architecture/1",
+    "parts": {
+      "api": {
+        "args": [
+          "--log-format",
+          "json"
+        ],
+        "block": "workloads",
+        "claims": {
+          "cpu_millis": 250,
+          "memory_mib": 256
+        },
+        "environment": {
+          "ALLOWED_HOSTS": "api.shop.svc,localhost",
+          "API_TOKEN": {
+            "secret": "api-token"
+          },
+          "DATABASE_URL": {
+            "key": "url",
+            "secret": "database"
+          },
+          "DEBUG": false,
+          "PORT": 8080
+        },
+        "image": "registry.example/api@sha256:0000000000000000000000000000000000000000000000000000000000000004",
+        "in": "shop",
+        "isolation": "container",
+        "kind": "service",
+        "ports": [
+          8080
+        ],
+        "replicas": 1,
+        "secret_files": [
+          {
+            "path": "/etc/api/tls",
+            "secret": "tls"
+          },
+          {
+            "key": "private.pem",
+            "path": "/etc/api/signing/private.pem",
+            "secret": "signing"
+          }
+        ]
+      },
+      "assistant": {
+        "args": [
+          "--once"
+        ],
+        "block": "workloads",
+        "claims": {
+          "cpu_millis": 250,
+          "memory_mib": 256
+        },
+        "environment": {
+          "LOG_LEVEL": "info",
+          "MODEL_KEY": {
+            "key": "token",
+            "secret": "model-api-key"
+          }
+        },
+        "in": "shop",
+        "isolation": "container",
+        "kind": "agent",
+        "package": {
+          "agent": {
+            "content_base64": "Zm9ybWF0OiBsb29tLmFnZW50LzEKYWdlbnQ6CiAgaWQ6IGFzc2lzdGFudAogIG5hbWU6IEFzc2lzdGFudAogIGJyaWVmOiBBbnN3ZXIgZWFjaCByZXF1ZXN0IGZyb20gdGhlIGRvY3VtZW50cyB5b3UgYXJlIGdpdmVuLCBhbmQgc2F5IHdoZW4gdGhleSBkbyBub3QgaG9sZCB0aGUgYW5zd2VyLgptb2RlbDoKICByb2xlczoKICAtIHJvbGU6IGFnZW50CiAgICBtb2RlbDogZGVmYXVsdAo=",
+            "digest": "sha256:b184e49e5b48b8b7be4fd81f831eb374cfc373795c034d1cb8dc2bc3b0ad258e"
+          },
+          "runtime": {
+            "image": "registry.example/agent-runtime@sha256:0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "replicas": 1,
+        "secret_files": [
+          {
+            "key": "token",
+            "path": "/run/secrets/model-token",
+            "secret": "model-api-key"
+          }
+        ],
+        "shape": "job"
+      },
+      "shop": {
+        "block": "scope"
+      }
+    },
+    "summary": "A service and an agent with each form of environment, arguments and secret files; a secret is named, never given a value."
+  },
+  "binding": null,
+  "coverage": {
+    "format": "cloudspec-coverage/1",
+    "steps": [
+      {
+        "counts": {
+          "mapped": 5,
+          "mapped_with_loss": 0,
+          "refused": 9
+        },
+        "entries": [
+          {
+            "note": "a scope: the containment of its parts, nothing runs of it (shop)",
+            "object": "parts.shop",
+            "status": "mapped"
+          },
+          {
+            "note": "weft does not run this yet: a long-lived service (api, workload kind service)",
+            "object": "parts.api",
+            "rule": "weft_service_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: an inbound endpoint (port 8080)",
+            "object": "parts.api.ports[0]",
+            "rule": "weft_network_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "the text variables of a container workload's environment (service, agent) (ALLOWED_HOSTS, PORT, DEBUG)",
+            "object": "parts.api.environment",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.environment"
+          },
+          {
+            "note": "the arguments of a container workload (service, agent), its command after the program (2 words)",
+            "object": "parts.api.args",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "weft does not run this yet: a variable of the environment from a secret (API_TOKEN from secret api-token, key API_TOKEN)",
+            "object": "parts.api.environment.API_TOKEN",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: a variable of the environment from a secret (DATABASE_URL from secret database, key url)",
+            "object": "parts.api.environment.DATABASE_URL",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: a secret mounted as a file (secret tls at /etc/api/tls)",
+            "object": "parts.api.secret_files[0]",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: a secret mounted as a file (secret signing at /etc/api/signing/private.pem)",
+            "object": "parts.api.secret_files[1]",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: an agent (assistant, workload kind agent, shape job)",
+            "object": "parts.assistant",
+            "rule": "weft_kind_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "the text variables of a container workload's environment (service, agent) (LOG_LEVEL)",
+            "object": "parts.assistant.environment",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.environment"
+          },
+          {
+            "note": "the arguments of a container workload (service, agent), its command after the program (1 words)",
+            "object": "parts.assistant.args",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "weft does not run this yet: a variable of the environment from a secret (MODEL_KEY from secret model-api-key, key token)",
+            "object": "parts.assistant.environment.MODEL_KEY",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "weft does not run this yet: a secret mounted as a file (secret model-api-key at /run/secrets/model-token)",
+            "object": "parts.assistant.secret_files[0]",
+            "rule": "weft_secret_unsupported",
+            "status": "refused"
+          }
+        ],
+        "source": {
+          "digest": "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee",
+          "format": "cloudspec-architecture/1"
+        },
+        "status": "refused",
+        "step": "generate weft"
+      }
+    ]
+  },
+  "digests": {
+    "architecture": "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee",
+    "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  },
+  "format": "cloudspec-weft-submission/1"
+}

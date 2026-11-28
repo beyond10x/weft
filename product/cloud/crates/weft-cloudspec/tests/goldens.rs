@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "59129ebfcdbef65bbde498b749fb91c6ff5563b2";
+const COMMIT: &str = "4510b4a84028cf428b28ef1f9cd3c8deea9b3d8b";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -55,10 +55,21 @@ fn pin(root: &Path) -> String {
         .to_owned()
 }
 
-/// `Err` naming both commits when the lock of `dir` names another commit than `rev`.
+/// The one pin the goldens may be ahead of, and the commit they are at then
+/// (`story:cloudspec-goldens-env-process`): cloudspec 4510b4a maps environment, arguments,
+/// process workloads and their placement in its weft target, while the vendored blocks stay at
+/// 59129eb (the operator's decision; a separate story moves the pin). A pin move
+/// ends the exception: the goldens follow the new pin, and this pair is removed.
+const AHEAD_OF_PIN: (&str, &str) = (
+    "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
+    "4510b4a84028cf428b28ef1f9cd3c8deea9b3d8b",
+);
+
+/// `Err` naming both commits when the lock of `dir` names another commit than `rev`, except the
+/// goldens' commit of [`AHEAD_OF_PIN`] while `rev` is its pin.
 fn lock_at_pin(dir: &Path, rev: &str) -> Result<(), String> {
     let (commit, _) = lock(dir);
-    if commit == rev {
+    if commit == rev || (rev, commit.as_str()) == AHEAD_OF_PIN {
         Ok(())
     } else {
         Err(format!(
@@ -83,7 +94,9 @@ fn the_lock_names_cloudspecs_commit_and_each_golden_once() {
         [
             "snippet.submission.json",
             "workstation.submission.json",
-            "host-daemon.submission.json"
+            "host-daemon.submission.json",
+            "process.submission.json",
+            "workload-config.submission.json"
         ]
     );
     for (hex, file) in &files {
@@ -112,7 +125,9 @@ fn each_golden_matches_its_lock_line() {
     let expected = [
         "d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead",
         "ee10ee247b875d03f2d6ec520f833abe3cc0657aa3dbe3e53af372f0154e5245",
-        "25303268d8346b841fe1f97a8a30a5b996d006e8dae0dbf9426d86bcaa5201c4",
+        "dcc9094382e1632b6d4dea64977ae6a41907ab4f3d6cfb86a8c7223c3b6207de",
+        "f108204adff67e6842a2865659f49e9f0f02b4f7a52654eb8577abd9baa478f2",
+        "bb92833358e73bec3e12aea389c0e395f328c37d7f6e42bc42ec811397916a78",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();
     assert_eq!(hexes, expected);
@@ -135,7 +150,8 @@ fn one_changed_byte_of_a_copy_in_target_is_a_mismatch() {
 }
 
 /// The goldens and the vendored blocks come from one cloudspec commit: the lock names
-/// `CLOUDSPEC_REV`, so a pin move that leaves the goldens behind fails here.
+/// `CLOUDSPEC_REV` (or the goldens' commit of [`AHEAD_OF_PIN`] while the pin is its pin), so a
+/// pin move that leaves the goldens behind fails here.
 #[test]
 fn the_lock_names_the_cloudspec_rev_of_the_taskfile() {
     let rev = pin(&root());
@@ -161,4 +177,24 @@ fn a_lock_naming_another_commit_than_the_pin_is_refused() {
         ))
     );
     assert_eq!(lock_at_pin(&dir, other), Ok(()));
+    // The exception holds for its own pair only: the goldens' commit under another pin, or
+    // another commit under its pin, is refused.
+    let (behind, ahead) = AHEAD_OF_PIN;
+    std::fs::write(dir.join("goldens.lock"), format!("commit {ahead}\n{rest}"))
+        .expect("the lock ahead of the pin");
+    assert_eq!(lock_at_pin(&dir, behind), Ok(()));
+    assert_eq!(
+        lock_at_pin(&dir, other),
+        Err(format!(
+            "goldens.lock names {ahead}, CLOUDSPEC_REV is {other}"
+        ))
+    );
+    std::fs::write(dir.join("goldens.lock"), format!("commit {other}\n{rest}"))
+        .expect("the changed lock");
+    assert_eq!(
+        lock_at_pin(&dir, behind),
+        Err(format!(
+            "goldens.lock names {other}, CLOUDSPEC_REV is {behind}"
+        ))
+    );
 }
