@@ -19,7 +19,9 @@ Contract of a hook:
 - Passes a value to the tests through the environment the root `.cargo/config.toml` sets
   (`[env]`, a path with `relative = true`): a hook runs in a process of its own and cannot export
   a variable to the test processes. The hook reads the same variable, with that value as its
-  default. `20-substrate.sh`: `WEFT_SUBSTRATE_SOCKET`, default `target/substrate/sock`.
+  default. `20-substrate.sh`: `WEFT_SUBSTRATE_SOCKET`, default `target/substrate/sock`, a link to
+  the socket in a short directory outside the checkout (a Unix socket path holds at most 107
+  bytes); the tests connect to its target.
 - What a hook starts lives only inside the test step: `slot task test` (or `slot task check`)
   runs the hooks around the tests. A bare `cargo nextest run -p weft-agent` gets the variable
   but no daemon behind it, and its tests fail on the missing socket.
