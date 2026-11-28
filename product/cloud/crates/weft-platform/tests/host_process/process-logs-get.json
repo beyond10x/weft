@@ -1,0 +1,29 @@
+{
+  "api_version": "v1",
+  "request_id": "req_process_logs",
+  "result": {
+    "confinement": "none",
+    "discarded_bytes": 0,
+    "lines": [
+      {
+        "full_bytes": 23,
+        "lossy": false,
+        "stream": "stdout",
+        "text": "VITE ready on port 5173",
+        "truncated": false
+      },
+      {
+        "full_bytes": 6,
+        "lossy": true,
+        "stream": "stderr",
+        "text": "warn �",
+        "truncated": false
+      }
+    ],
+    "observed_at": "2026-08-13T12:00:00Z",
+    "process": "proc_01JPROCVECTOR000000000001",
+    "profile": "host",
+    "retained_bytes": 31,
+    "stream": "both"
+  }
+}

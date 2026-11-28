@@ -486,6 +486,38 @@ mod join_adversary {
     use weft_client::Client;
     use weft_testkit::ControlHost;
 
+    /// `story:ports-node-workloads-local`, outcome 4: `--host-processes` names the substrate
+    /// daemon's delegated cgroup root, the agent's way to run workloads of isolation `None` as
+    /// the daemon's host processes; without it the agent runs exec-only, as before.
+    #[test]
+    fn host_processes_names_the_daemons_cgroup_root_and_is_optional() {
+        let base = [
+            "--control",
+            "http://127.0.0.1:1",
+            "--node-id",
+            "n",
+            "--join-token",
+            "t",
+            "--substrate",
+            "s",
+            "--report",
+            "r",
+        ];
+        let without = Options::parse(base.map(str::to_owned)).expect("the arguments parse");
+        assert_eq!(without.host_processes, None);
+        let with = Options::parse(
+            base.iter()
+                .chain(&["--host-processes", "/sys/fs/cgroup/daemon-root"])
+                .map(|arg| (*arg).to_owned()),
+        )
+        .expect("the arguments parse");
+        assert_eq!(
+            with.host_processes.as_deref(),
+            Some(std::path::Path::new("/sys/fs/cgroup/daemon-root"))
+        );
+        assert!(weft_agent::agent::USAGE.contains("--host-processes"));
+    }
+
     /// The usage line names the control URL `http://<host>:<port>`. Where `localhost` resolves
     /// to `::1` first (`getent ahosts localhost`), a control host on its default `--listen
     /// 127.0.0.1` is reached through `--control http://localhost:<port>` only when the agent

@@ -1,5 +1,7 @@
 //! The one integration-test binary of weft-platform.
 
+mod fake_processes;
+mod host_workloads;
 mod port_observation;
 
 /// `exec`: one process of an instance runs through the `Exec` port of the local adapter as one

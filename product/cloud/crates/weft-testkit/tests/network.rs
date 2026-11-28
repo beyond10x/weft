@@ -320,3 +320,117 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
     drop(tcp);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The fake `/v1/processes` server of weft-platform's tests (`story:ports-node-workloads-local`).
+#[allow(dead_code, reason = "this binary uses part of the stand-in's hooks")]
+#[path = "../../weft-platform/tests/fake_processes.rs"]
+mod fake_processes;
+
+/// `story:ports-node-workloads-local`, acceptance 1, first case, through the node agent: the same
+/// `slot-daemon` part (its stop moved to one substrate keeps: a grace of 5 s, kill `group`) runs
+/// through `HostWorkloads` against the fake `/v1/processes` server, not the stub. Its instance's
+/// minimum isolation `None` and its host user (the deployer's, the daemon's user) are served;
+/// the record's `cgroup.procs` lists the test's own process, which holds the three ports, so
+/// `processes` names it, the node reads the ports from `/proc` and the instance records the three
+/// observed while it reads `Running`: what `HostWorkloads` guarantees for `Ready`. Its `health` is
+/// not asserted: at this base `RecordPortObservations` may arrive before
+/// `RecordInstanceRunning` and leave three observed ports with health `Starting`, which
+/// `story:ports-ready-either-order` fixes; the stub test above fails on it as well.
+#[test]
+fn a_process_part_runs_through_host_workloads_and_its_ports_are_observed() {
+    let dir = short_dir();
+    let home = dir.join("h");
+    let runtime = dir.join("r");
+    let state = home.join(".local/state/slot");
+    std::fs::create_dir_all(&state).expect("the state directory is made");
+    std::fs::create_dir_all(&runtime).expect("the runtime directory is made");
+    let tcp = TcpListener::bind("127.0.0.1:0").expect("a loopback listener binds");
+    let port = tcp.local_addr().expect("an address").port();
+    let socket = runtime.join("slot.sock");
+    let _unix = UnixListener::bind(&socket).expect("a unix listener binds");
+    let fifo = state.join("jobserver.fifo");
+    let made = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "mkfifo: {made}");
+    let _held = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&fifo)
+        .expect("the FIFO opens");
+
+    let w = World::new();
+    let deployer = json!({"user": "u", "home": text_of(&home), "runtime_dir": text_of(&runtime)});
+    let workstation = w.node(&w.hosts, &deployer);
+    let full = slot_architecture(&workstation);
+    let mut daemon = full["parts"]["slot-daemon"].clone();
+    daemon["ports"][0]["port"] = json!(port);
+    daemon["egress"] = json!([]);
+    daemon["stop"] = json!({"grace": "5s", "kill": "group"});
+    let architecture = json!({
+        "format": full["format"],
+        "architecture": "slot",
+        "parts": {"workstation": full["parts"]["workstation"], "slot-daemon": daemon},
+        "links": [],
+        "border": [],
+    });
+    let answer = apply(&w, &architecture);
+    assert_eq!(answer.status, 202, "{}", answer.body);
+    let slot_daemon = workload_of(&answer.body, "slot-daemon");
+
+    let fake = fake_processes::FakeProcesses::start();
+    fake.pids(&[std::process::id()]);
+    let config = weft_platform::local::workloads::HostWorkloadsConfig::new(
+        fake.socket(),
+        fake.cgroup_root(),
+        "u",
+        format!("weft-agent-{workstation}"),
+    )
+    .poll(std::time::Duration::from_millis(10));
+    let host: &'static weft_platform::local::workloads::HostWorkloads = Box::leak(Box::new(
+        weft_platform::local::workloads::HostWorkloads::connect(config)
+            .expect("the fake daemon serves host processes"),
+    ));
+    let report = dir.join("report.jsonl");
+    follow(&w, &workstation, host, &report);
+    let observed = |rows: &[Value]| {
+        rows.iter()
+            .find(|row| row["state"] == "Running" && row["port_observations"].is_array())
+            .cloned()
+    };
+    wait_until(
+        "the slot-daemon instance records no port observations",
+        || {
+            format!(
+                "{:?} {:?} {:?}",
+                w.instances_of(&slot_daemon),
+                lines(&report),
+                fake.requests()
+            )
+        },
+        || observed(&w.instances_of(&slot_daemon)).is_some(),
+    );
+    let row = observed(&w.instances_of(&slot_daemon)).expect("the instance");
+    assert_eq!(
+        row["port_observations"],
+        json!([
+            {"name": "web", "outcome": "Observed", "address": format!("127.0.0.1:{port}")},
+            {"name": "jobs", "outcome": "Observed", "address": text_of(&socket)},
+            {"name": "jobserver", "outcome": "Observed", "address": text_of(&fifo)},
+        ]),
+        "{row}"
+    );
+    let started = fake.started();
+    assert_eq!(
+        started,
+        vec![vec![
+            format!("{}/.local/bin/slot", text_of(&home)),
+            "serve".to_owned()
+        ]],
+        "the command ran as one host process: {:?}",
+        fake.requests()
+    );
+    drop(tcp);
+    let _ = std::fs::remove_dir_all(&dir);
+}

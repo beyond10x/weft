@@ -83,8 +83,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use weft_client::{Answer, Client};
 use weft_platform::node::{
-    Exec, ExecError, ExecState, Limits, Observation, Process, WorkloadError, WorkloadKey,
-    WorkloadSpec, WorkloadState, Workloads,
+    Exec, ExecError, ExecState, IsolationLevel, Limits, Observation, Process, WorkloadError,
+    WorkloadKey, WorkloadSpec, WorkloadState, Workloads,
 };
 use weft_platform::Refusal;
 
@@ -910,18 +910,26 @@ fn processes(instance: &Value) -> Vec<Process> {
 }
 
 /// The processes of an instance row as workloads of the `workloads` port: each under the key of
-/// the instance's assignment and the process's name, with its command and environment, and what
-/// `run` (the instance's row of `weft.workloads.NodeInstanceRuns`) names of its workload: the
-/// host user, the stop, and for the `Main` process the prestart steps
-/// ([`supervise::run_spec`]). The port's defaults for what `run` does not name; never a restart
-/// by the place (the agent decides restarts, `follow::supervise`).
+/// the instance's assignment and the process's name, with its command and environment, the
+/// instance's `minimum_isolation` (an adapter that runs only some levels refuses the others,
+/// `story:ports-node-workloads-local`), and what `run` (the instance's row of
+/// `weft.workloads.NodeInstanceRuns`) names of its workload: the host user, the stop, and for
+/// the `Main` process the prestart steps ([`supervise::run_spec`]). The port's defaults for what
+/// `run` does not name; never a restart by the place (the agent decides restarts,
+/// `follow::supervise`).
 fn workload_specs(instance: &Value, run: &Value) -> Vec<(WorkloadKey, WorkloadSpec)> {
     let assignment = instance["assignment_id"].as_str().unwrap_or_default();
+    let isolation = instance["minimum_isolation"]
+        .as_str()
+        .and_then(IsolationLevel::from_name);
     process_rows(instance)
         .iter()
         .map(|process| {
             let key = WorkloadKey::new(assignment, process["name"].as_str().unwrap_or_default());
             let mut spec = WorkloadSpec::new(command(process));
+            if let Some(level) = isolation {
+                spec = spec.isolation(level);
+            }
             for (name, value) in environment(process) {
                 spec = spec.env(name, value);
             }
