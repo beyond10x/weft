@@ -6,7 +6,11 @@
 //! The control host defines one workload per part with a fixed profile per part kind: the
 //! snippet's ([`SNIPPET`]) and the host process's ([`PROCESS`], `story:slot-node-process`: shape
 //! `Daemon`, isolation `None`, and the part's `run_as`, `prestart`, `stop`, `restart` and
-//! `volumes`). In one unit ([`Host::unit`]):
+//! `volumes`); the `Main` process runs the part's `command` words followed by its `args`
+//! (`story:cloudspec-apply-args`). Every part, link and border entry is read as the submission's
+//! coverage maps it: what the coverage marks `refused` (`parts.<key>`, `parts.<key>.volumes[0]`,
+//! `parts.<key>.ports[0]`, `links[4]`, `border.<part>`, ...) is neither checked nor applied
+//! ([`Refused`]). In one unit ([`Host::unit`]):
 //!
 //! - the plan must name a source, else `422` `{"refusal": "PlanNotFromCloudspec"}` and no
 //!   command runs (a plan the caller's scope does not hold is left to `ApplyPlan`'s refusal);
@@ -36,8 +40,9 @@
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
 //!   plan's revision and environment; then, as `weft.actors.ReleaseController` of the plan's
 //!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica);
-//! - each link, with `weft.architecture.AddLink` as the caller on the port that carries it, its
-//!   ends added as components where the formation has none of that name ([`record_links`],
+//! - each link the coverage does not refuse, with `weft.architecture.AddLink` as the caller on
+//!   the port that carries it, its ends added as components where the formation has none of
+//!   that name ([`record_links`],
 //!   `story:slot-node-host-paths` for the data links, `story:slot-node-network`; a link carried by
 //!   a unix or FIFO port is kept by hand, which `AddLink` cannot take): recorded only, weft moves
 //!   no data (the parts move it over the carrier);
@@ -413,29 +418,30 @@ fn link_name(link: &Value) -> String {
     )
 }
 
-/// The links of `submission`'s architecture, in its order.
+/// The links of `submission`'s architecture, in its order, as its coverage maps them
+/// ([`Refused::applied`]): a link it marks `refused` (`links[<n>]`) is left out, so it is
+/// neither checked for a carrier nor recorded.
 fn links(submission: &Submission) -> Vec<Value> {
+    let refused = Refused::of(submission);
     submission
         .architecture()
         .get("links")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(n, link)| refused.applied(&format!("links[{n}]"), link))
+        .collect()
 }
 
-/// The ports the part `key` serves: the `ports` of a part with `block: workloads` that its
-/// coverage does not mark `refused`; none for any other part (an actor serves nothing).
+/// The ports the part `key` serves: the `ports` of a part with `block: workloads`, as its
+/// coverage maps them (a refused part serves none, a refused `parts.<key>.ports[<n>]` is not
+/// served); none for any other part (an actor serves nothing).
 fn served(submission: &Submission, key: &str) -> Vec<Value> {
-    let refused = refused_parts(submission);
-    submission
-        .architecture()
-        .get("parts")
-        .and_then(|parts| parts.get(key))
+    Refused::of(submission)
+        .part(submission, key)
         .filter(|part| part.get("block").and_then(Value::as_str) == Some("workloads"))
-        .filter(|_| !refused.contains(format!("parts.{key}").as_str()))
-        .and_then(|part| part.get("ports"))
-        .and_then(Value::as_array)
-        .cloned()
+        .and_then(|part| part.get("ports").and_then(Value::as_array).cloned())
         .unwrap_or_default()
 }
 
@@ -462,7 +468,8 @@ fn carrier_of(port: &Value) -> Carrier {
     }
 }
 
-/// The port that carries each link of `submission`, in its order (`story:slot-node-network`):
+/// The port that carries each link of `submission` the coverage does not refuse ([`links`]), in
+/// its order (`story:slot-node-network`):
 ///
 /// - `to_port: <name>` names a port of the target part;
 /// - otherwise the serving end (the target; the caller of a link with `data: pull`, which the
@@ -546,7 +553,8 @@ fn activations(submission: &Submission) -> Result<(), Response> {
 /// The egress destinations of each process part (`story:slot-node-network`), in key order:
 ///
 /// - an entry with `link:` names a link of the architecture (its `<from> -> <to> carries
-///   <carries>`), which is admitted with the links; an entry whose `link` names none, or that
+///   <carries>`), which is admitted with the links (one the coverage refuses is named, so the
+///   entry is not refused, and is not recorded); an entry whose `link` names none, or that
 ///   names a part (`to:`) without a link, is the route's `422` `{"refusal": "EgressLinkMissing",
 ///   "part", "egress"}`;
 /// - an entry named `<host>:<port>` is a destination, declared as an `egress` claim of the part;
@@ -554,7 +562,14 @@ fn activations(submission: &Submission) -> Result<(), Response> {
 ///
 /// Both before any command runs.
 fn egress(submission: &Submission) -> Result<Vec<Egress>, Response> {
-    let names: BTreeSet<String> = links(submission).iter().map(link_name).collect();
+    let names: BTreeSet<String> = submission
+        .architecture()
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(link_name)
+        .collect();
     let mut destinations = Vec::new();
     for (key, part) in parts(submission, &PROCESS) {
         for entry in part
@@ -692,13 +707,16 @@ fn record_links(
 /// Puts each part of the architecture's `border` on the formation's border with
 /// `weft.architecture.AddToBorder`, as the caller (`story:slot-node-network`), its component
 /// added where the formation has none of that name. No route is added: an edge endpoint would
-/// name one. The parts put on the border, in the architecture's order.
+/// name one. An entry the coverage refuses (`border.<part>`, as cloudspec names a border entry;
+/// `border` refuses them all) is left out. The parts put on the border, in the architecture's
+/// order.
 fn record_border(
     sender: &mut Sender<'_, '_, '_>,
     submission: &Submission,
     formation_id: &str,
     scope_id: &str,
 ) -> Result<Vec<String>, Response> {
+    let refused = Refused::of(submission);
     let names: Vec<String> = submission
         .architecture()
         .get("border")
@@ -706,6 +724,7 @@ fn record_border(
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .filter(|name| !refused.contains("border") && !refused.contains(&format!("border.{name}")))
         .map(str::to_owned)
         .collect();
     for name in &names {
@@ -902,37 +921,92 @@ fn source_file(ports: &Ports, plan: &PlanSnapshot) -> Result<Submission, Respons
     Submission::read(&bytes).map_err(|_| unreadable())
 }
 
-/// The objects `submission`'s coverage marks `refused` (`parts.<key>` for a part).
-fn refused_parts(submission: &Submission) -> BTreeSet<&str> {
-    submission
-        .coverage()
-        .get("steps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|step| step.get("entries").and_then(Value::as_array))
-        .flatten()
-        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("refused"))
-        .filter_map(|entry| entry.get("object").and_then(Value::as_str))
-        .collect()
+/// What the coverage of a submission marks `refused` (`story:cloudspec-apply-args`): the `object`
+/// of each entry with status `refused`, the path of a construct of the architecture, such as
+/// `parts.<key>`, `parts.<key>.volumes[0]`, `parts.<key>.ports[0]`,
+/// `parts.<key>.environment.<NAME>`, `links[4]` or `border.<part>`. The apply applies none of
+/// them: it reads every part and link through [`Refused::applied`] and every border entry through
+/// [`Refused::contains`].
+struct Refused(BTreeSet<String>);
+
+impl Refused {
+    fn of(submission: &Submission) -> Self {
+        Refused(
+            submission
+                .coverage()
+                .get("steps")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step.get("entries").and_then(Value::as_array))
+                .flatten()
+                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("refused"))
+                .filter_map(|entry| entry.get("object").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// Whether the coverage refuses `path`.
+    fn contains(&self, path: &str) -> bool {
+        self.0.contains(path)
+    }
+
+    /// `value`, found at `path`, without what the coverage refuses: `None` when it refuses
+    /// `path` itself; else each member `name` of an object (path `<path>.<name>`) and each
+    /// element `n` of a list (path `<path>[<n>]`, `n` its place in the submission) is kept as
+    /// this answers for it, and a list that loses all its elements so is dropped from its
+    /// object, as if the submission had not named it.
+    fn applied(&self, path: &str, value: &Value) -> Option<Value> {
+        if self.contains(path) {
+            return None;
+        }
+        Some(match value {
+            Value::Object(members) => members
+                .iter()
+                .filter_map(|(name, member)| {
+                    let kept = self.applied(&format!("{path}.{name}"), member)?;
+                    let emptied = matches!(
+                        (member, &kept),
+                        (Value::Array(before), Value::Array(after))
+                            if after.is_empty() && !before.is_empty()
+                    );
+                    (!emptied).then(|| (name.clone(), kept))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            Value::Array(elements) => elements
+                .iter()
+                .enumerate()
+                .filter_map(|(n, element)| self.applied(&format!("{path}[{n}]"), element))
+                .collect(),
+            scalar => scalar.clone(),
+        })
+    }
+
+    /// The part `key` of `submission` as [`Refused::applied`] answers for `parts.<key>`.
+    fn part(&self, submission: &Submission, key: &str) -> Option<Value> {
+        let part = submission.architecture().get("parts")?.get(key)?;
+        self.applied(&format!("parts.{key}"), part)
+    }
 }
 
-/// The parts of `profile`'s kind in `submission`, by key, without those its coverage marks
-/// `refused` (an entry `parts.<key>` with status `refused`).
+/// The parts of `profile`'s kind in `submission`, by key, as its coverage maps them
+/// ([`Refused::applied`]): a part it marks `refused` (`parts.<key>`) is left out, and so is
+/// whatever it refuses inside a part it maps (`parts.<key>.volumes[0]`, ...).
 fn parts(submission: &Submission, profile: &Profile) -> Vec<(String, Value)> {
-    let refused = refused_parts(submission);
+    let refused = Refused::of(submission);
     let mut parts: Vec<(String, Value)> = submission
         .architecture()
         .get("parts")
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .filter(|(key, part)| {
+        .filter(|(_, part)| {
             part.get("block").and_then(Value::as_str) == Some("workloads")
                 && part.get("kind").and_then(Value::as_str) == Some(profile.part_kind)
-                && !refused.contains(format!("parts.{key}").as_str())
         })
-        .map(|(key, part)| (key.clone(), part.clone()))
+        .filter_map(|(key, _)| Some((key.clone(), refused.part(submission, key)?)))
         .collect();
     parts.sort_by(|a, b| a.0.cmp(&b.0));
     parts
@@ -1069,7 +1143,7 @@ fn define_workload(
         "processes": [{
             "name": profile.process,
             "role": "Main",
-            "command": part.get("command").cloned().unwrap_or_else(|| json!([])),
+            "command": command(part),
             "environment": environment(part.get("environment")),
             "checks": [],
         }],
@@ -1085,6 +1159,18 @@ fn define_workload(
         input["ports"] = served_ports(part.get("ports"));
     }
     input
+}
+
+/// The command of a part's `Main` process (`story:cloudspec-apply-args`): its `command` words
+/// followed by its `args` (cloudspec maps both to `cloud.workloads.Process.command`); `[]` for a
+/// part that names neither. A `command` that is not a list is passed unchanged, for
+/// `DefineWorkload` to refuse.
+fn command(part: &Value) -> Value {
+    let mut command = part.get("command").cloned().unwrap_or_else(|| json!([]));
+    if let (Value::Array(words), Some(Value::Array(args))) = (&mut command, part.get("args")) {
+        words.extend(args.iter().cloned());
+    }
+    command
 }
 
 /// A part's `ports` as `weft.workloads.ServedPort`s, in list order (`story:slot-node-network`):
