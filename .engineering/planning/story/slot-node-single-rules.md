@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slot-node-single-rules
 kind: story
-status: active
+status: implemented
 title: Limits, priority, environment files, reload and the exec ready check of an architecture run on the node
 relations:
 - decomposes: epic:slot-node-daemon
@@ -19,10 +19,11 @@ scope:
   path: product/cloud/crates/weft-controllers/src
 - confidence: inferred
   path: product/cloud/crates/weft-impl/src/behaviours
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T19:17:58Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-28T19:51:49Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:01:08Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 

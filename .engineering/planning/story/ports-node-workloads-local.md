@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ports-node-workloads-local
 kind: story
-status: active
+status: implemented
 title: The workloads port on substrate's host processes for isolation None
 relations:
 - decomposes: epic:platform-ports
@@ -33,10 +33,11 @@ scope:
   path: product/cloud/crates/weft-platform/tests/
 - confidence: cited
   path: tools/slow.d/
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T19:17:57Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-28T19:17:57Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:01:08Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
