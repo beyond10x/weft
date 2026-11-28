@@ -514,8 +514,10 @@
           {
             "note": "packed in unit worker: runs inside its workload; the part's block has no construct of its own",
             "object": "architecture.document.parts.box",
+            "placement": "packed_in",
             "status": "mapped_with_loss",
-            "to": "parts.worker"
+            "to": "parts.worker",
+            "unit": "worker"
           },
           {
             "note": "a part field this translator does not read",
@@ -586,14 +588,17 @@
           {
             "note": "the part its unit is named after: a workload",
             "object": "architecture.document.parts.builds",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.builds"
           },
           {
             "note": "packed in unit core: runs inside its workload; the part's block has no construct of its own",
             "object": "architecture.document.parts.chat",
+            "placement": "packed_in",
             "status": "mapped_with_loss",
-            "to": "parts.core"
+            "to": "parts.core",
+            "unit": "core"
           },
           {
             "note": "a part field this translator does not read",
@@ -662,6 +667,7 @@
           {
             "note": "the part its unit is named after: a workload",
             "object": "architecture.document.parts.gateway",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.gateway"
           },
@@ -673,6 +679,7 @@
           {
             "note": "an external dependency: never deployed, keeps its block",
             "object": "architecture.document.parts.model",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.model"
           },
@@ -786,12 +793,14 @@
           {
             "note": "the part its unit is named after: a workload",
             "object": "architecture.document.parts.operator",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.operator"
           },
           {
             "note": "an external principal: an actor",
             "object": "architecture.document.parts.owner",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.owner"
           },
@@ -810,6 +819,7 @@
           {
             "note": "a volume, one per instance of its unit",
             "object": "architecture.document.parts.tree",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.tree"
           },
@@ -926,6 +936,7 @@
           {
             "note": "the part its unit is named after: a workload",
             "object": "architecture.document.parts.worker",
+            "placement": "kept",
             "status": "mapped",
             "to": "parts.worker"
           },
@@ -1173,9 +1184,9 @@
       },
       {
         "counts": {
-          "mapped": 3,
+          "mapped": 4,
           "mapped_with_loss": 0,
-          "refused": 23
+          "refused": 22
         },
         "entries": [
           {
@@ -1196,7 +1207,7 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an egress destination (models.example:443)",
+            "note": "weft does not run this yet: an egress destination of a container workload (service, agent) (models.example:443)",
             "object": "parts.gateway.egress[0]",
             "rule": "weft_network_unsupported",
             "status": "refused"
@@ -1219,13 +1230,13 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an egress destination (chat-relay)",
+            "note": "weft does not run this yet: an egress destination of a container workload (service, agent) (chat-relay)",
             "object": "parts.operator.egress[0]",
             "rule": "weft_network_unsupported",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an egress destination (owner)",
+            "note": "weft does not run this yet: an egress destination of a container workload (service, agent) (owner)",
             "object": "parts.operator.egress[1]",
             "rule": "weft_network_unsupported",
             "status": "refused"
@@ -1254,7 +1265,7 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an egress destination (docs-mirror)",
+            "note": "weft does not run this yet: an egress destination of a container workload (service, agent) (docs-mirror)",
             "object": "parts.worker.egress[0]",
             "rule": "weft_network_unsupported",
             "status": "refused"
@@ -1266,70 +1277,70 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an inbound endpoint (metrics_scrape, port 9090)",
+            "note": "weft does not run this yet: an inbound endpoint weft does not serve (a bare port number, a UDP port or range, a published number, a port of a container workload) (metrics_scrape, port 9090)",
             "object": "parts.core.ports[0]",
             "rule": "weft_network_unsupported",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an inbound endpoint (operator, port 8080)",
+            "note": "weft does not run this yet: an inbound endpoint weft does not serve (a bare port number, a UDP port or range, a published number, a port of a container workload) (operator, port 8080)",
             "object": "parts.core.ports[1]",
             "rule": "weft_network_unsupported",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (owner->operator:prompt)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (owner->operator:prompt; operator serves no port on weft, being no host process)",
             "object": "links[0]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (operator->owner:question)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (operator->owner:question; owner serves no port on weft, being no host process)",
             "object": "links[1]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (worker->operator:question)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (worker->operator:question; operator serves no port on weft, being no host process)",
             "object": "links[2]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (operator->worker:order)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (operator->worker:order; worker serves no port on weft, being no host process)",
             "object": "links[3]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (operator->gateway:model_call)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (operator->gateway:model_call; gateway serves no port on weft, being no host process)",
             "object": "links[4]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (worker->gateway:model_call)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (worker->gateway:model_call; gateway serves no port on weft, being no host process)",
             "object": "links[5]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (gateway->model:model_call)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (gateway->model:model_call; model serves no port on weft, being no host process)",
             "object": "links[6]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (worker->builds:claim)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (worker->builds:claim; builds serves no port on weft, being no host process)",
             "object": "links[7]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an ingress on the border (operator)",
+            "note": "an ingress on the border: weft puts the part on the formation's border (AddToBorder) and adds no route (operator)",
             "object": "border.operator",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.architecture.Formation border (AddToBorder)"
           }
         ],
         "source": {

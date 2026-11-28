@@ -10,11 +10,11 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 use weft_impl::Ports;
 use weft_testkit::cloudspec::{self, ProcessWorld};
-use weft_testkit::steps::OPERATOR;
 use weft_testkit::ControlHost;
 use weft_types::behaviour::{ClaimStorage, ComponentStorage, WorkloadStorage};
 use weft_types::workloads::WorkloadData;
 
+use crate::cloudspec_goldens::{seed_placement, served};
 use crate::host_paths::World;
 
 /// The workloads of the state file of a stopped control host, by component name.
@@ -26,7 +26,7 @@ fn workloads(ports: &Ports) -> BTreeMap<String, WorkloadData> {
 }
 
 /// The volumes of `workload`, `(host_path, mount, mode)` each: none for none.
-fn volumes(workload: &WorkloadData) -> Vec<(String, String, String)> {
+pub(crate) fn volumes(workload: &WorkloadData) -> Vec<(String, String, String)> {
     workload
         .volumes
         .iter()
@@ -69,30 +69,23 @@ fn refusing(bytes: &[u8], objects: &[&str]) -> Vec<u8> {
     serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
 }
 
-/// Acceptance 0: the `host-daemon` golden (cloudspec 4510b4a), with pool `build` for its scope
-/// `build-node`, applies its one mapped workload part `node-daemon` with its command and run-as
-/// user, but not its volume `/srv/pool/work` (`parts.node-daemon.volumes[0]`,
-/// `weft_host_path_unsupported`), and records none of its links: links[4] and links[5] move data
-/// and the coverage refuses them (`weft_data_link_unsupported`), so no component is added for
-/// their end `pool-daemon` either (a part refused whole). links[0] to links[3] are refused too
-/// (`weft_network_unsupported`), and so is node-daemon's port `ssh` (`ports[0]`): no link is
-/// checked for a carrier, and the workload serves no port.
+/// Acceptance 0 (`story:cloudspec-apply-args`), following the coverage of cloudspec a76f807
+/// (`story:cloudspec-goldens-host-paths`, acceptance 2). The `host-daemon` golden, with pool
+/// `build` and a `Ready` node `workstation` for its scopes, applies its one mapped workload part
+/// `pool-daemon` (in scope `workstation`, run as the deploying user) with its command, its text
+/// environment, its two host-path volumes under `${home}` and the three ports it serves: the unix
+/// socket `jobs`, the FIFO `jobserver` and TCP `web` 9090. It records the three links the coverage
+/// maps, each on its carrier port: `session -> pool-daemon` on `jobs` and `build-job ->
+/// pool-daemon` on `jobserver` (paths: port 0), `operator -> pool-daemon` on `web` (9090).
+/// What the coverage refuses is applied nowhere: `node-daemon` (`weft_run_as_not_deployer`) and
+/// `build-job` (`weft_process_shape_unsupported`) get no workload (build-job is a link end only),
+/// and links[3] to links[5] (to node-daemon) are not recorded.
 #[test]
-fn the_host_daemon_golden_applies_no_refused_volume_and_records_no_refused_data_link() {
-    let mut host = ControlHost::start();
-    let client = host.client();
-    let world = ProcessWorld::new(&client);
-    let pool = client
-        .command(
-            "weft.infrastructure.CreateNodePool",
-            OPERATOR,
-            json!({}),
-            json!({"name": "build", "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8}),
-        )
-        .expect("the control host answers");
-    assert_eq!(pool.body["outcome"], json!("created"), "{}", pool.body);
-
-    let answer = world.apply(&client, &cloudspec::golden("host-daemon"));
+fn the_host_daemon_golden_applies_its_mapped_part_with_volumes_ports_and_links_on_their_carriers() {
+    let host = ControlHost::start();
+    let world = ProcessWorld::new(&host.client());
+    let (mut host, _) = seed_placement(host);
+    let answer = world.apply(&host.client(), &cloudspec::golden("host-daemon"));
     assert_eq!(answer.status, 202, "{}", answer.body);
     let parts: Vec<&str> = answer.body["parts"]
         .as_array()
@@ -100,31 +93,126 @@ fn the_host_daemon_golden_applies_no_refused_volume_and_records_no_refused_data_
         .iter()
         .filter_map(|part| part["part"].as_str())
         .collect();
-    assert_eq!(parts, ["node-daemon"], "{}", answer.body);
-    assert_eq!(answer.body["links"], json!([]), "{}", answer.body);
+    assert_eq!(parts, ["pool-daemon"], "{}", answer.body);
+    let links: Vec<Value> = answer.body["links"]
+        .as_array()
+        .expect("links")
+        .iter()
+        .map(|link| {
+            json!({
+                "from": link["from"],
+                "to": link["to"],
+                "data": link["data"],
+                "port": link["port"],
+                "to_port": link["to_port"],
+            })
+        })
+        .collect();
+    assert_eq!(
+        links,
+        [
+            json!({"from": "session", "to": "pool-daemon", "data": null, "port": 0, "to_port": "jobs"}),
+            json!({"from": "build-job", "to": "pool-daemon", "data": null, "port": 0, "to_port": "jobserver"}),
+            json!({"from": "operator", "to": "pool-daemon", "data": null, "port": 9090, "to_port": "web"}),
+        ],
+        "{}",
+        answer.body
+    );
 
     host.stop();
     let ports = Ports::open(&host.state_path()).expect("the state file opens");
     let workloads = workloads(&ports);
     assert_eq!(
         workloads.keys().collect::<Vec<_>>(),
-        ["node-daemon"],
+        ["pool-daemon"],
         "{workloads:?}"
     );
-    let daemon = &workloads["node-daemon"];
-    assert_eq!(daemon.processes[0].command, vec!["poold", "node"]);
+    let daemon = &workloads["pool-daemon"];
+    let process = &daemon.processes[0];
+    assert_eq!(
+        process.command,
+        vec!["poold", "serve", "--web", "127.0.0.1:9090"]
+    );
+    assert_eq!(
+        process.environment,
+        BTreeMap::from([
+            ("POOLD_LOG".to_owned(), "info".to_owned()),
+            ("POOLD_SLOTS".to_owned(), "8".to_owned()),
+        ])
+    );
     assert_eq!(
         daemon.run_as.as_ref().map(|run_as| run_as.user.as_str()),
-        Some("builder")
+        Some("deployer")
     );
-    assert_eq!(volumes(daemon), Vec::new(), "{daemon:?}");
-    assert_eq!(port_names(daemon), Vec::<String>::new(), "{daemon:?}");
-    assert_eq!(weft_impl::links::list(&ports), Vec::new(), "a link");
-    let components: Vec<String> = ComponentStorage::list(&ports)
+    let rw = |path: &str| (path.to_owned(), "same".to_owned(), "Rw".to_owned());
+    assert_eq!(
+        volumes(daemon),
+        vec![rw("${home}/checkouts"), rw("${home}/.local/state/poold")],
+        "{daemon:?}"
+    );
+    assert_eq!(
+        served(daemon),
+        vec![
+            (
+                "jobs".to_owned(),
+                None,
+                Some("${runtime_dir}/poold/jobs.sock".to_owned()),
+                None
+            ),
+            (
+                "jobserver".to_owned(),
+                None,
+                None,
+                Some("${home}/.local/state/poold/jobserver.fifo".to_owned())
+            ),
+            ("web".to_owned(), Some(9090), None, None),
+        ],
+        "{daemon:?}"
+    );
+    let names: BTreeMap<String, String> = ComponentStorage::list(&ports)
         .into_iter()
-        .map(|row| row.data.name.0)
+        .map(|row| (row.data.component_id.0 .0, row.data.name.0))
         .collect();
-    assert_eq!(components, ["node-daemon"]);
+    let mut components: Vec<&String> = names.values().collect();
+    components.sort();
+    assert_eq!(
+        components,
+        ["build-job", "operator", "pool-daemon", "session"]
+    );
+    let mut recorded: Vec<(String, String, String, i64, String, Option<String>)> =
+        weft_impl::links::carried(&ports)
+            .into_iter()
+            .map(|(row, to_port)| {
+                (
+                    names[&row.data.caller_component_id.0 .0].clone(),
+                    names[&row.data.target_component_id.0 .0].clone(),
+                    format!("{:?}", row.data.protocol),
+                    row.data.port.0,
+                    format!("{:?}", row.data.data),
+                    to_port,
+                )
+            })
+            .collect();
+    recorded.sort();
+    let link = |from: &str, protocol: &str, port: i64, to_port: &str| {
+        (
+            from.to_owned(),
+            "pool-daemon".to_owned(),
+            protocol.to_owned(),
+            port,
+            "None".to_owned(),
+            Some(to_port.to_owned()),
+        )
+    };
+    assert_eq!(
+        recorded,
+        vec![
+            link("build-job", "Tcp", 0, "jobserver"),
+            link("operator", "Http", 9090, "web"),
+            link("session", "Tcp", 0, "jobs"),
+        ]
+    );
+    assert_eq!(ClaimStorage::list(&ports), Vec::new(), "a claim");
 }
 
 /// Acceptance 1: a process part with `command` and `args` defines a workload whose `Main`

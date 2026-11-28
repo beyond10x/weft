@@ -112,7 +112,7 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an inbound endpoint (port 8080)",
+            "note": "weft does not run this yet: an inbound endpoint weft does not serve (a bare port number, a UDP port or range, a published number, a port of a container workload) (port 8080)",
             "object": "parts.api.ports[0]",
             "rule": "weft_network_unsupported",
             "status": "refused"
