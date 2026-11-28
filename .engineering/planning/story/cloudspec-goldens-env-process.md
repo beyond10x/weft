@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-goldens-env-process
 kind: story
-status: active
+status: implemented
 title: 'goldens.lock moves to cloudspec 73bb2b4: host-daemon changed, process and workload-config goldens added'
 relations:
 - decomposes: epic:cloudspec-submission
@@ -14,10 +14,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/cloudspec_goldens.rs
 - confidence: cited
   path: tests/fixtures/cloudspec/
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:36:14Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:36:14Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T20:16:11Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 

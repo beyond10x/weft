@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T20:12:58Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-goldens-host-paths",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator: cloudspec main 90e1939 sent its goldens"
+  }
+}
