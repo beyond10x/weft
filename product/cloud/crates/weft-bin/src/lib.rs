@@ -87,7 +87,7 @@ impl Host {
             ports,
             log,
             operations: operations(),
-            contract: Contract::new().map_err(Error)?,
+            contract: Contract::new(),
             notes,
         })
     }
