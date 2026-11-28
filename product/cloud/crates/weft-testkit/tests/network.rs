@@ -493,8 +493,9 @@ fn ports_observed_and_running_make_the_instance_ready_in_either_order() {
 mod fake_processes;
 
 /// `story:ports-node-workloads-local`, acceptance 1, first case, through the node agent: the same
-/// `slot-daemon` part (its stop moved to one substrate keeps: a grace of 5 s, kill `group`) runs
-/// through `HostWorkloads` against the fake `/v1/processes` server, not the stub. Its instance's
+/// `slot-daemon` part, with its own stop (`grace: 2h`, `kill: mixed`, which `HostWorkloads` keeps
+/// since `story:host-stop-grace`; nothing stops it here), runs through `HostWorkloads` against the
+/// fake `/v1/processes` server, not the stub. Its instance's
 /// minimum isolation `None` and its host user (the deployer's, the daemon's user) are served;
 /// the record's `cgroup.procs` lists the test's own process, which holds the three ports, so
 /// `processes` names it, the node reads the ports from `/proc` and the instance records the three
@@ -533,7 +534,6 @@ fn a_process_part_runs_through_host_workloads_and_its_ports_are_observed() {
     let mut daemon = full["parts"]["slot-daemon"].clone();
     daemon["ports"][0]["port"] = json!(port);
     daemon["egress"] = json!([]);
-    daemon["stop"] = json!({"grace": "5s", "kill": "group"});
     let architecture = json!({
         "format": full["format"],
         "architecture": "slot",

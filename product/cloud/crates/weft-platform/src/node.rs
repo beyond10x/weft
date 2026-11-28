@@ -845,7 +845,8 @@ pub trait Workloads {
     fn start(&self, key: &WorkloadKey, spec: &WorkloadSpec) -> Result<Observation, WorkloadError>;
 
     /// Stops the workload with `rule`: the stop signal, the kill of its scope after the grace. A
-    /// workload that waits for a restart stays down.
+    /// workload that waits for a restart stays down. The call answers once the workload ended,
+    /// so it may take the whole grace: a caller that tends other workloads calls it off its loop.
     ///
     /// # Errors
     ///
