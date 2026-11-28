@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-submission-docs
 kind: story
-status: active
+status: implemented
 title: One docs page says how a cloudspec architecture reaches weft, linked from the deploy page
 relations:
 - decomposes: epic:cloudspec-submission
@@ -15,10 +15,11 @@ scope:
   path: website/docs/run/deploy-a-workload.md
 - confidence: cited
   path: website/sidebars.ts
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T15:29:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T15:29:47Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T18:16:00Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
