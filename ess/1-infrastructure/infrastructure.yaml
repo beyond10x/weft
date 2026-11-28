@@ -147,14 +147,18 @@ commands:
       - name: no-such-cluster
         unknown_instance: true
         error: weft.infrastructure.NotFound
-      # ConfigureCloud refuses a cloud that does not exist and nothing deletes one, so this
-      # answers only a row written outside the commands.
-      - name: unknown-cloud
-        when_related: {via: input.cloud_id, exists: false}
-        error: weft.infrastructure.UnknownCloud
+      # A cloud is local exactly when its CloudRuntime row is single-user: ConfigureCloud refuses
+      # SingleUser outside Local (single-user-outside-local) and Federated on Local
+      # (local-needs-single-user), the Cloud's placement is fixed at creation and the access mode
+      # is set once. So the row's own access mode tells the placement, and this command reads no
+      # Cloud row. Until 2026-11-28 it read the Cloud's placement by `when_related:` and had an
+      # `unknown-cloud` refusal, which answered only a row written outside the commands
+      # (ConfigureCloud refuses a cloud that does not exist and nothing deletes one); ess 0.99.2
+      # synthesized no scenario for a command selected by that guard (ESS-SYNTH-008, story
+      # cloud-blocks-cloudruntime-scenarios).
       - name: local-has-one-replica
         when: {control_plane.replicas: 3}
-        when_related: {via: input.cloud_id, predicate: placement == Local}
+        when_subject: {predicate: access_mode == SingleUser}
         error: weft.infrastructure.LocalHasOneReplica
       - name: scaled
         updates: weft.infrastructure.CloudRuntime
