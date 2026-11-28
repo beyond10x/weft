@@ -2,15 +2,16 @@
 format: aep.planning-md/3
 id: story:release-assignment-closes-sessions
 kind: story
-status: active
+status: implemented
 title: 'ReleaseAssignment answers without an unmet obligation: CloseAssignmentEndpointSessions has a behaviour'
 relations:
 - decomposes: epic:slot-node-daemon
 - serves: vision:weft
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:16:23Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:16:23Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T19:14:20Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
