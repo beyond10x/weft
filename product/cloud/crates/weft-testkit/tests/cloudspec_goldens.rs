@@ -17,7 +17,7 @@ use weft_types::behaviour::{
     ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
 };
 use weft_types::claims::ClaimHolder;
-use weft_types::deployments::ReleaseState;
+use weft_types::deployments::{ReleaseState, ReleaseStepState};
 use weft_types::infrastructure::{NodeData, NodeRole, NodeSnapshot, NodeState};
 use weft_types::primitives::Uuid;
 use weft_types::shared::{CloudId, IsolationLevel, NodeId, NodePoolId, PlanId, ZoneName};
@@ -92,6 +92,10 @@ fn selector(workload: &WorkloadData) -> BTreeMap<String, String> {
 
 /// One port a workload serves: `(name, tcp, unix, fifo)`.
 pub(crate) type Served = (String, Option<i64>, Option<String>, Option<String>);
+
+/// One release step as the `process` golden test reads it: position, component, workload, state
+/// and whether it has a start time.
+type Step = (i64, Option<String>, Option<String>, ReleaseStepState, bool);
 
 /// The ports `workload` serves, in list order: none for none.
 pub(crate) fn served(workload: &WorkloadData) -> Vec<Served> {
@@ -380,29 +384,47 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
     assert_eq!(allowed, vec![("crates.io".to_owned(), 443)]);
 
     assert_eq!(ComponentWorkloadStorage::list(&ports).len(), 3);
-    // One rollout step per part in key order; the first is started with its workload, the
-    // others stay `Pending` without one (the apply route starts position 1 only).
-    let mut steps: Vec<(i64, Option<String>, Option<String>)> = ReleaseStepStorage::list(&ports)
+    // One rollout step per part in key order, each naming its workload (`story:release-later-steps`:
+    // the row records it, so the ReleaseController starts a later step from it); the first is
+    // started, the others stay `Pending` and unstarted (the apply route starts position 1 only,
+    // and no node runs agentd's instance, so the first step never completes here).
+    let mut steps: Vec<Step> = ReleaseStepStorage::list(&ports)
         .into_iter()
         .map(|row| {
             (
                 row.data.position,
                 row.data.component.map(|name| name.0),
                 row.data.workload_id.map(|id| id.0 .0),
+                row.state,
+                row.data.started_at.is_some(),
             )
         })
         .collect();
-    steps.sort();
+    steps.sort_by_key(|step| step.0);
     assert_eq!(
         steps,
         vec![
             (
                 1,
                 Some("agentd".to_owned()),
-                Some(agentd.workload_id.0 .0.clone())
+                Some(agentd.workload_id.0 .0.clone()),
+                ReleaseStepState::Running,
+                true
             ),
-            (2, Some("poold".to_owned()), None),
-            (3, Some("sweeper".to_owned()), None),
+            (
+                2,
+                Some("poold".to_owned()),
+                Some(poold.workload_id.0 .0.clone()),
+                ReleaseStepState::Pending,
+                false
+            ),
+            (
+                3,
+                Some("sweeper".to_owned()),
+                Some(sweeper.workload_id.0 .0.clone()),
+                ReleaseStepState::Pending,
+                false
+            ),
         ]
     );
 }
