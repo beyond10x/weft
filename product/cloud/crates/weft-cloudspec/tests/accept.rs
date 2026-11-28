@@ -97,8 +97,11 @@ fn weft_objects<'a>(s: &'a Submission, status: &str) -> Vec<&'a str> {
 /// `node-daemon` is refused as a whole part (`weft_run_as_not_deployer`: it runs as `builder`), so
 /// the links to it are refused too: `links[3]` (`weft_link_port_not_served`) and the data links
 /// `links[4]`, `links[5]` (`weft_data_link_port`); `build-job` stays refused (shape job).
+/// Since cloudspec 0319367 (`story:cloudspec-goldens-single-rules`) the parity of the two scopes
+/// and pool-daemon's reload by `HUP` (`parts.pool-daemon.upgrade`) map; pool-daemon maps with loss,
+/// without its `http` ready check (`parts.pool-daemon.checks.ready`, `weft_check_unsupported`).
 #[test]
-fn host_daemon_is_accepted_with_31_mapped_1_with_loss_and_7_refused_in_the_weft_step() {
+fn host_daemon_is_accepted_with_32_mapped_2_with_loss_and_7_refused_in_the_weft_step() {
     let s = accepted("host-daemon");
     assert_eq!(
         s.architecture_digest(),
@@ -108,13 +111,12 @@ fn host_daemon_is_accepted_with_31_mapped_1_with_loss_and_7_refused_in_the_weft_
     assert_eq!(s.binding(), None);
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 31, "mapped_with_loss": 1, "refused": 7})
+        &json!({"mapped": 32, "mapped_with_loss": 2, "refused": 7})
     );
     let mapped = weft_objects(&s, "mapped");
     for object in [
         "parts.workstation.placement",
         "parts.build-node.placement",
-        "parts.pool-daemon",
         "parts.pool-daemon.ports[0]",
         "parts.pool-daemon.ports[1]",
         "parts.pool-daemon.ports[2]",
@@ -122,10 +124,12 @@ fn host_daemon_is_accepted_with_31_mapped_1_with_loss_and_7_refused_in_the_weft_
         "parts.pool-daemon.volumes[1]",
         "parts.pool-daemon.command",
         "parts.pool-daemon.run_as",
+        "parts.pool-daemon.upgrade",
         "parts.pool-daemon.environment",
         "links[0]",
         "links[1]",
         "links[2]",
+        "parity",
     ] {
         assert!(
             mapped.contains(&object),
@@ -134,23 +138,23 @@ fn host_daemon_is_accepted_with_31_mapped_1_with_loss_and_7_refused_in_the_weft_
     }
     assert_eq!(
         weft_objects(&s, "mapped_with_loss"),
-        ["parts.build-node.placement.lease"]
+        ["parts.build-node.placement.lease", "parts.pool-daemon"]
     );
     assert_eq!(
         weft_objects(&s, "refused"),
         [
+            "parts.pool-daemon.checks.ready",
             "parts.build-job",
             "parts.node-daemon",
             "parts.node-daemon.run_as",
             "links[3]",
             "links[4]",
-            "links[5]",
-            "parity"
+            "links[5]"
         ]
     );
     assert_eq!(
         s.source_digest(),
-        "sha256:cf973f34bf5adc3ca2c5ced83934e62142313a9ad4a0da0ff353a0f8beecbca7"
+        "sha256:1d4d7187594ceec9295915723853fca98080045380048c0cb512a87bdd6c7996"
     );
 }
 
@@ -160,20 +164,24 @@ fn host_daemon_is_accepted_with_31_mapped_1_with_loss_and_7_refused_in_the_weft_
 /// port `ssh` 2222, an egress `crates.io:443` and a place on the border, and `agentd` on
 /// `workstation` with `${home}` and `${runtime_dir}` in its command, environment, volume and
 /// socket paths. The data link `agentd -> poold` (`links[0]`) maps with loss on poold's ssh
-/// port, `sweeper -> agentd` (`links[1]`) on agentd's socket; nothing is refused.
+/// port, `sweeper -> agentd` (`links[1]`) on agentd's socket. Since cloudspec 0319367
+/// (`story:cloudspec-goldens-single-rules`) agentd also has limits, a CPU priority, a required and an
+/// optional environment file (the optional one under `${home}`), a reload by `HUP` and an exec ready
+/// check, and the scopes `workstation` and `node` hold a parity of `rustc_commit`; each maps.
+/// Nothing is refused.
 #[test]
 fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     let s = accepted("process");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:a56a8a69ebd22ed3a561de3080d4556e8b864c71287bd8af2ee8857dc82eb2fb"
+        "sha256:f935385da3ee6824b84e0a028f231904f316f6a1ef1fae3c146ac347c95761bb"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
     assert_eq!(s.architecture()["architecture"], "process");
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 37, "mapped_with_loss": 2, "refused": 0})
+        &json!({"mapped": 45, "mapped_with_loss": 2, "refused": 0})
     );
     assert_eq!(
         weft_objects(&s, "mapped_with_loss"),
@@ -216,6 +224,14 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
         "parts.agentd.volumes[0].host_path",
         "parts.agentd.command[0]",
         "parts.agentd.environment.AGENTD_SOCKET",
+        "parts.agentd.limits",
+        "parts.agentd.priority",
+        "parts.agentd.environment_files[0]",
+        "parts.agentd.environment_files[1]",
+        "parts.agentd.environment_files[1].path",
+        "parts.agentd.upgrade",
+        "parts.agentd.checks.ready",
+        "parity",
         "links[1]",
         "border.poold",
     ] {
@@ -226,7 +242,7 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     }
     assert_eq!(
         s.source_digest(),
-        "sha256:f0b5c1149c175a8ba5d5b4508029382e7fe90d9385e59dd76ff1b13a65d51b1e"
+        "sha256:c4151d81ac4979778db5c5b6f568d82c6983fe1afdc1509334eef9545bf65ac6"
     );
 }
 

@@ -1,5 +1,6 @@
-//! cloudspec's `process` and `workload-config` goldens (cloudspec a76f807,
-//! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`) through
+//! cloudspec's `process` and `workload-config` goldens (cloudspec 0319367,
+//! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths` and
+//! `story:cloudspec-goldens-single-rules`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -22,8 +23,9 @@ use weft_types::infrastructure::{NodeData, NodeRole, NodeSnapshot, NodeState};
 use weft_types::primitives::Uuid;
 use weft_types::shared::{CloudId, IsolationLevel, NodeId, NodePoolId, PlanId, ZoneName};
 use weft_types::workloads::{
-    KillScope, PackageKind, PrestartStep, ProcessRestart, ProcessRole, RestartMode, RunAs,
-    ShapeKind, ShapeSettings, Stop, WorkloadData,
+    Check, CheckKind, CheckRole, CpuPriority, EnvironmentFile, KillScope, Limits, PackageKind,
+    PrestartStep, ProcessPriority, ProcessRestart, ProcessRole, RestartMode, RunAs, ShapeKind,
+    ShapeSettings, Stop, Upgrade, UpgradeKind, WorkloadData,
 };
 
 use crate::cloudspec_apply_args::volumes;
@@ -90,6 +92,40 @@ fn selector(workload: &WorkloadData) -> BTreeMap<String, String> {
     }
 }
 
+/// The node selector of a `Daemon` workload with each entry's value read as JSON where it is
+/// JSON (a parity entry, `weft.parity/<n>`) and as a JSON string otherwise.
+pub(crate) fn selector_values(workload: &WorkloadData) -> BTreeMap<String, serde_json::Value> {
+    selector(workload)
+        .into_iter()
+        .map(|(key, text)| {
+            let value = if key.starts_with(weft_impl::placement::PARITY) {
+                serde_json::from_str(&text).expect("a parity entry is JSON")
+            } else {
+                serde_json::Value::String(text)
+            };
+            (key, value)
+        })
+        .collect()
+}
+
+/// A `Ready` check of kind `Command` running `command`, with the defaults of a check that names
+/// no timing (first run at once, every 10 s, 1 s each, 3 failures, 1 success).
+pub(crate) fn ready_command(command: &[&str]) -> Check {
+    Check {
+        role: CheckRole::Ready,
+        kind: CheckKind::Command,
+        port: None,
+        path: None,
+        command: Some(command.iter().map(|word| (*word).to_owned()).collect()),
+        service: None,
+        initial_delay_seconds: 0,
+        period_seconds: 10,
+        timeout_seconds: 1,
+        failure_threshold: 3,
+        success_threshold: 1,
+    }
+}
+
 /// One port a workload serves: `(name, tcp, unix, fifo)`.
 pub(crate) type Served = (String, Option<i64>, Option<String>, Option<String>);
 
@@ -114,18 +150,26 @@ pub(crate) fn served(workload: &WorkloadData) -> Vec<Served> {
         .collect()
 }
 
-/// The applied plan of the `process` golden (cloudspec a76f807) defines three `Daemon` workloads
+/// The applied plan of the `process` golden (cloudspec 0319367) defines three `Daemon` workloads
 /// of package kind `Process`, isolation `None`, run as the deploying user, in key order:
 /// - `agentd`, on host `workstation`, its command, environment and host directory naming
 ///   `${home}` and `${runtime_dir}` (written at instance creation), serving the unix socket
-///   `control` and the FIFO `jobs`, with no prestart, stop or restart;
+///   `control` and the FIFO `jobs`, with no prestart, stop or restart; since cloudspec 0319367
+///   (`story:cloudspec-goldens-single-rules`) with limits of 2000 millis and 4096 MiB, the CPU
+///   priority `Background`, the environment files `/etc/agentd/env` (required) and
+///   `${home}/.config/agentd/env` (optional), the reload by `HUP`, the `Ready` check of kind
+///   `Command` `agentd status`, and the parity of `rustc_commit` with the nodes of pool `build`
+///   (`weft.parity/0`);
 /// - `poold`, placed on pool `build` (node selector `weft.placement/pool`), with one `Main`
 ///   process of the part's command and environment (the number and the Boolean as their text),
 ///   its prestart step, the stop (10 s, the group killed), the restart, the host directory
-///   `/srv/pool/work` and TCP port `ssh` 2222;
+///   `/srv/pool/work` and TCP port `ssh` 2222, and the parity of `rustc_commit` with the node
+///   `workstation`;
 /// - `sweeper`, on host `workstation` once per node of pool `build` (`weft.placement/host` and
 ///   `weft.placement/per-pool`), its command and environment keeping `${instance}` for the
-///   instance to write, with no restart.
+///   instance to write, with no restart and no parity (a part `per` another scope gets none).
+///
+/// poold and sweeper name no limits, priority, environment file, upgrade or check, and get none.
 ///
 /// Its two links are recorded on their carriers: the data link `agentd -> poold` (`Push`) on
 /// poold's ssh port 2222, `sweeper -> agentd` on agentd's socket `control` (a path: port 0).
@@ -194,9 +238,68 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
 
     let agentd = &workloads["agentd"];
     assert_eq!(
-        selector(agentd),
-        BTreeMap::from([("weft.placement/host".to_owned(), HOST.to_owned())])
+        selector_values(agentd),
+        BTreeMap::from([
+            ("weft.placement/host".to_owned(), json!(HOST)),
+            (
+                "weft.parity/0".to_owned(),
+                json!({"facts": ["rustc_commit"], "peers": [{"pool": pool_id}]})
+            ),
+        ])
     );
+    assert_eq!(
+        agentd.limits,
+        Some(Limits {
+            cpu_millis: Some(2000),
+            memory_mib: Some(4096),
+            open_files: None,
+        })
+    );
+    assert_eq!(
+        agentd.process_priority,
+        Some(ProcessPriority {
+            cpu: Some(CpuPriority::Background),
+        })
+    );
+    assert_eq!(
+        agentd.environment_files,
+        Some(vec![
+            EnvironmentFile {
+                path: "/etc/agentd/env".to_owned(),
+                optional: None,
+            },
+            EnvironmentFile {
+                path: "${home}/.config/agentd/env".to_owned(),
+                optional: Some(true),
+            },
+        ])
+    );
+    assert_eq!(
+        agentd.upgrade,
+        Some(Upgrade {
+            kind: UpgradeKind::Reload,
+            signal: Some("HUP".to_owned()),
+            new_pid: None,
+        })
+    );
+    assert_eq!(
+        agentd.processes[0].checks,
+        vec![ready_command(&["agentd", "status"])]
+    );
+    for name in ["poold", "sweeper"] {
+        let workload = &workloads[name];
+        assert_eq!(
+            (
+                &workload.limits,
+                &workload.process_priority,
+                &workload.environment_files,
+                &workload.upgrade,
+            ),
+            (&None, &None, &None, &None),
+            "{name}"
+        );
+        assert_eq!(workload.processes[0].checks, Vec::new(), "{name}");
+    }
     let process = &agentd.processes[0];
     assert_eq!(process.command, vec!["${home}/.local/bin/agentd", "serve"]);
     assert_eq!(
@@ -238,8 +341,14 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
 
     let poold = &workloads["poold"];
     assert_eq!(
-        selector(poold),
-        BTreeMap::from([("weft.placement/pool".to_owned(), pool_id.clone())])
+        selector_values(poold),
+        BTreeMap::from([
+            ("weft.placement/pool".to_owned(), json!(pool_id)),
+            (
+                "weft.parity/0".to_owned(),
+                json!({"facts": ["rustc_commit"], "peers": [{"host": HOST}]})
+            ),
+        ])
     );
     let process = &poold.processes[0];
     assert_eq!(process.command, vec!["poold", "serve", "--slots", "8"]);
