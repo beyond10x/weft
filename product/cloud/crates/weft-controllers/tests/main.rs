@@ -551,6 +551,45 @@ mod replicas {
             ]
         );
     }
+
+    /// `story:replica-index-across-workloads`: a service repointed at workload B while replica 0
+    /// of workload A is live. The tick requests index 1, the lowest free across the whole
+    /// service, and `CreateInstance` creates it; index 0 would answer `replica-live` and leave
+    /// the raised count waiting for a replica that is never made.
+    #[test]
+    fn a_tick_after_a_workload_change_requests_an_index_free_across_the_service() {
+        let w = World::new();
+        w.process.host().tick();
+        let mut ports = w.ports();
+        let old = WorkloadId(Uuid(w.ids.workload_id.clone()));
+        let mut workload = WorkloadStorage::get(&ports, &old).expect("the workload row");
+        let new = WorkloadId(Uuid(weft_impl::context::mint()));
+        workload.data.workload_id = new.clone();
+        WorkloadStorage::put(&mut ports, workload);
+        let key = ServiceId(Uuid(w.ids.service_id.clone()));
+        let mut service = ServiceStorage::get(&ports, &key).expect("the service row");
+        service.data.workload_id = new.clone();
+        service.data.replicas = 2;
+        ServiceStorage::put(&mut ports, service);
+
+        let seq = w.process.last_seq();
+        w.process.host().tick();
+        let after = w.process.log_after(seq);
+        let lines = binding_lines(&after, CREATE_REPLICA);
+        assert_eq!(lines.len(), 1, "{after:?}");
+        assert_eq!(lines[0]["result"], json!("applied"), "{after:?}");
+        assert_eq!(lines[0].get("refusal"), None, "{after:?}");
+        let made: Vec<Value> = instances(w.process.client(), &new.0 .0)
+            .iter()
+            .map(|row| row["replica_index"].clone())
+            .collect();
+        assert_eq!(made, [json!(1)], "{after:?}");
+        let kept: Vec<Value> = instances(w.process.client(), &old.0 .0)
+            .iter()
+            .map(|row| json!([row["replica_index"], row["state"]]))
+            .collect();
+        assert_eq!(kept, [json!([0, "Pending"])]);
+    }
 }
 
 /// `weft.workloads.CreateInstance` and `weft.scheduling.SubmitSchedulingRequest` called on the
