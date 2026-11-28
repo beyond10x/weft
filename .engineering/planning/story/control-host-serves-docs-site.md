@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-host-serves-docs-site
 kind: story
-status: active
+status: implemented
 title: A deployed control host serves the whole documentation site under /docs
 relations:
 - decomposes: epic:docs-fidelity
@@ -16,10 +16,11 @@ scope:
   path: product/cloud/crates/weft-bin/tests/
 - confidence: cited
   path: website/docusaurus.config.ts
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:21:05Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T21:21:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T22:04:45Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

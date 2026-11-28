@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T22:04:15Z",
+  "actor": "human:operator",
+  "artifact": "story:docs-deploy-pages-current",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#45, merged a936ba8; main Gate run 46194373101 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46194373101"
+  }
+}

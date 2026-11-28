@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:docs-deploy-pages-current
 kind: story
-status: active
+status: implemented
 title: The run pages of the documentation site say what builds and runs today
 relations:
 - decomposes: epic:docs-fidelity
@@ -14,10 +14,11 @@ scope:
   path: docs/
 - confidence: cited
   path: website/docs/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T21:21:05Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T21:21:06Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T22:04:45Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
