@@ -212,8 +212,8 @@ impl Follower<'_> {
     }
 
     /// One pass over the held processes: each whose assignment is no longer held, or is ordered
-    /// stopped, is stopped and dropped; every other one is observed. `assignments` are this
-    /// node's `Active` assignments.
+    /// stopped, is dropped and stopped on a thread of `scope` (its grace does not hold up the
+    /// pass); every other one is observed. `assignments` are this node's `Active` assignments.
     pub(super) fn tend<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
@@ -226,9 +226,15 @@ impl Follower<'_> {
                 .iter()
                 .find(|row| row["assignment_id"] == process.follows.as_str());
             if assignment.is_none_or(|row| row["desired"] == "Stop") {
-                if !self.stopped(&process)? {
-                    kept.push(process);
-                }
+                // A stop waits out the workload's grace (hours for a part that drains,
+                // `story:host-stop-grace`), so it runs on a thread of its own and the passes go
+                // on. The process is not held meanwhile, so no second stop of it begins; one
+                // that is not stopped is held again, to stop in a later pass.
+                scope.spawn(move || match self.stopped(&process) {
+                    Ok(true) => {}
+                    Ok(false) => lock(&self.supervised).push(process),
+                    Err(error) => eprintln!("weft-agent: stop {}: {error}", process.key),
+                });
                 continue;
             }
             self.probe(scope, &mut process);

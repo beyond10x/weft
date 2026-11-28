@@ -412,3 +412,37 @@ pub fn process_on_one_node(host: HostProcess, mode: RestartMode) -> (Vec<Row>, P
     );
     (rows, placed)
 }
+
+/// One node with two `Scheduled` instances of one process workload of [`process_workload`] on
+/// it, each with an `Active` assignment of its own under the node's one session.
+pub fn two_processes_on_one_node(
+    host: HostProcess,
+    mode: RestartMode,
+) -> (Vec<Row>, Placed, Placed) {
+    let (mut rows, first) = process_on_one_node(host, mode);
+    let second = Placed {
+        node_id: first.node_id.clone(),
+        instance_id: mint(),
+        assignment_id: mint(),
+    };
+    let mut added = Vec::new();
+    for row in &rows {
+        match row {
+            Row::Instance(instance) => {
+                let mut instance = instance.clone();
+                instance.data.instance_id = id(InstanceId, &second.instance_id);
+                added.push(Row::Instance(instance));
+            }
+            Row::Assignment(assignment) => {
+                let mut assignment = assignment.clone();
+                assignment.data.assignment_id = id(AssignmentId, &second.assignment_id);
+                assignment.data.instance_id = id(InstanceId, &second.instance_id);
+                assignment.data.placement_decision_id = PlacementDecisionId(Uuid(mint()));
+                added.push(Row::Assignment(assignment));
+            }
+            _ => {}
+        }
+    }
+    rows.extend(added);
+    (rows, first, second)
+}

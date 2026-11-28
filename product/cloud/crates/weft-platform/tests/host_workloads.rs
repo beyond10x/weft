@@ -37,7 +37,7 @@ fn adapter(fake: &FakeProcesses) -> HostWorkloads {
     HostWorkloads::new(config(fake))
 }
 
-/// A spec this adapter runs: isolation `None`, as the daemon's user, a stop substrate keeps.
+/// A spec this adapter runs: isolation `None`, as the daemon's user, a grace of 5 s, kill `Group`.
 fn spec<I, S>(argv: I) -> WorkloadSpec
 where
     I: IntoIterator<Item = S>,
@@ -315,8 +315,10 @@ fn a_refused_renewal_is_reported_as_an_end() {
 
 /// Acceptance 1: each field substrate's host processes cannot keep is refused `NotServed` by its
 /// name before anything runs, and the fake server records no start: a host user other than the
-/// daemon's, a privileged prestart step, a grace over substrate's 10 s, a kill other than `Group`,
-/// and an isolation other than `None` (or none named).
+/// daemon's, a privileged prestart step, a kill of the main process only (`Main`: substrate's
+/// stop ends the whole cgroup), and an isolation other than `None` (or none named). A grace over
+/// substrate's 10 s and the kill `Mixed` are served (`story:host-stop-grace`): the adapter keeps
+/// the grace itself.
 #[test]
 fn each_field_substrate_cannot_keep_is_refused_by_name_and_nothing_starts() {
     let fake = FakeProcesses::start();
@@ -332,20 +334,15 @@ fn each_field_substrate_cannot_keep_is_refused_by_name_and_nothing_starts() {
             "prestart.privileged",
         ),
         (
-            base.clone().stop(StopRule::new(
-                Duration::from_secs(2 * 60 * 60),
-                KillScope::Group,
-            )),
-            "stop.grace",
-        ),
-        (
             base.clone()
-                .stop(StopRule::new(Duration::from_secs(5), KillScope::Mixed)),
+                .stop(StopRule::new(Duration::from_secs(5), KillScope::Main)),
             "stop.kill",
         ),
         (
-            base.clone()
-                .stop(StopRule::new(Duration::from_secs(5), KillScope::Main)),
+            base.clone().stop(StopRule::new(
+                Duration::from_secs(2 * 60 * 60),
+                KillScope::Main,
+            )),
             "stop.kill",
         ),
         (
@@ -369,10 +366,39 @@ fn each_field_substrate_cannot_keep_is_refused_by_name_and_nothing_starts() {
         Err(WorkloadError::UnknownWorkload(key()))
     );
 
+    assert!(matches!(
+        host.stop(
+            &key(),
+            &StopRule::new(Duration::from_secs(5), KillScope::Main)
+        ),
+        Err(WorkloadError::Shared(Refusal::NotServed { operation })) if operation == "stop.kill"
+    ));
+
     let own = base.clone();
     host.start(&key(), &own)
         .expect("the daemon's own user, a grace of 5 s and Group are served");
-    assert_eq!(fake.started().len(), 1);
+    let served = [
+        (
+            "drain",
+            StopRule::new(Duration::from_secs(2 * 60 * 60), KillScope::Mixed),
+        ),
+        (
+            "long",
+            StopRule::new(Duration::from_secs(2 * 60 * 60), KillScope::Group),
+        ),
+        (
+            "short",
+            StopRule::new(Duration::from_secs(5), KillScope::Mixed),
+        ),
+    ];
+    for (name, rule) in served {
+        host.start(
+            &WorkloadKey::new("assignment-1", name),
+            &base.clone().stop(rule),
+        )
+        .unwrap_or_else(|error| panic!("{rule:?} is served: {error}"));
+    }
+    assert_eq!(fake.started().len(), 4);
 }
 
 /// A second start of a live key answers its observation and makes no second record.
@@ -672,6 +698,163 @@ fn a_signal_reaches_the_leader_of_the_records_cgroup() {
     ));
 }
 
+/// A shell child of this test that runs `trap` and then waits, its readiness read from its
+/// standard output: a stop signal sent before the trap is set would end it at once. It ends on
+/// its own after about 8 s, so a case that fails before it ends it leaves no process behind.
+fn trapped(trap: &str) -> std::process::Child {
+    use std::io::BufRead;
+
+    let script =
+        format!("{trap}; echo ready; n=0; while [ $n -lt 160 ]; do sleep 0.05; n=$((n + 1)); done");
+    let mut child = Command::new("/bin/sh")
+        .args(["-c", &script])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("sh starts");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().expect("its output is piped"))
+        .read_line(&mut line)
+        .expect("sh says it is ready");
+    assert_eq!(line.trim(), "ready");
+    child
+}
+
+fn stop_requests(fake: &FakeProcesses) -> Vec<String> {
+    fake.requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.target.ends_with("/stop"))
+        .map(|r| r.target)
+        .collect()
+}
+
+/// `story:host-stop-grace`, acceptance 1, first case: with `grace: 2s` and `kill: mixed`, a
+/// leader that exits 1 s after `SIGTERM` ends within the grace and no substrate stop is sent;
+/// only the leader got the signal: a `sleep` beside it in the cgroup still runs.
+#[test]
+fn a_leader_that_exits_on_sigterm_within_the_grace_ends_without_a_substrate_stop() {
+    let fake = FakeProcesses::start();
+    let leader = trapped("trap 'sleep 1; exit 0' TERM");
+    let mut beside = Command::new("sleep")
+        .arg("8")
+        .spawn()
+        .expect("sleep starts");
+    fake.pids(&[leader.id(), beside.id()]);
+    let host = adapter(&fake);
+    let port: &dyn Workloads = &host;
+    let rule = StopRule::new(Duration::from_secs(2), KillScope::Mixed);
+    port.start(&key(), &spec(["/usr/local/bin/slot", "serve"]).stop(rule))
+        .expect("a grace of 2 s and kill Mixed are served");
+    let ended = fake.ends_with(0, leader);
+
+    let start = Instant::now();
+    let stopped = port.stop(&key(), &rule).expect("the stop is accepted");
+    let took = start.elapsed();
+    let still = beside.try_wait().expect("the sleep is read");
+    let _ = beside.kill();
+    let _ = beside.wait();
+
+    assert_eq!(stopped.state, WorkloadState::Stopped, "{stopped:?}");
+    assert_eq!(stopped.stopped, Some(StopEnd::WithinGrace), "{stopped:?}");
+    assert!(
+        took >= Duration::from_millis(900) && took < Duration::from_secs(2),
+        "the stop took {took:?}"
+    );
+    assert_eq!(
+        ended.join().expect("the leader's waiter").code(),
+        Some(0),
+        "the leader ran its trap"
+    );
+    assert_eq!(stop_requests(&fake), Vec::<String>::new());
+    assert_eq!(fake.records()[0].ended_by.as_deref(), Some("exit"));
+    assert_eq!(still, None, "the process beside the leader got a signal");
+}
+
+/// Acceptance 1, second case: a leader that ignores `SIGTERM` is stopped through substrate's stop
+/// once the grace of 2 s ran out, and the stop answers the kill of the rule's scope; only the
+/// leader got the signal.
+#[test]
+fn a_leader_that_ignores_sigterm_is_stopped_through_substrate_after_the_grace() {
+    let fake = FakeProcesses::start();
+    let mut leader = trapped("trap '' TERM");
+    let mut beside = Command::new("sleep")
+        .arg("8")
+        .spawn()
+        .expect("sleep starts");
+    fake.pids(&[leader.id(), beside.id()]);
+    let host = adapter(&fake);
+    let port: &dyn Workloads = &host;
+    let rule = StopRule::new(Duration::from_secs(2), KillScope::Mixed);
+    port.start(&key(), &spec(["/usr/local/bin/slot", "serve"]).stop(rule))
+        .expect("a grace of 2 s and kill Mixed are served");
+    let id = fake.records()[0].id.clone();
+
+    let start = Instant::now();
+    let stopped = port.stop(&key(), &rule).expect("the stop is accepted");
+    let took = start.elapsed();
+    let leader_ran = leader.try_wait().expect("the leader is read");
+    let beside_ran = beside.try_wait().expect("the sleep is read");
+    for child in [&mut leader, &mut beside] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    assert_eq!(stopped.state, WorkloadState::Stopped, "{stopped:?}");
+    assert_eq!(
+        stopped.stopped,
+        Some(StopEnd::Killed(KillScope::Mixed)),
+        "{stopped:?}"
+    );
+    assert!(
+        took >= Duration::from_secs(2) && took < Duration::from_secs(4),
+        "the stop took {took:?}"
+    );
+    assert_eq!(
+        stop_requests(&fake),
+        vec![format!("/v1/processes/{id}/stop")]
+    );
+    assert_eq!(fake.records()[0].ended_by.as_deref(), Some("stop"));
+    assert_eq!(leader_ran, None, "the leader ignores SIGTERM");
+    assert_eq!(
+        beside_ran, None,
+        "the process beside the leader got a signal"
+    );
+}
+
+/// With `kill: group` the stop signal reaches every process of the cgroup: two `sleep`s both end
+/// by `SIGTERM`, the record ends within the grace and no substrate stop is sent.
+#[test]
+fn with_kill_group_every_process_of_the_cgroup_gets_the_stop_signal() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let fake = FakeProcesses::start();
+    let leader = Command::new("sleep")
+        .arg("8")
+        .spawn()
+        .expect("sleep starts");
+    let mut beside = Command::new("sleep")
+        .arg("8")
+        .spawn()
+        .expect("sleep starts");
+    fake.pids(&[leader.id(), beside.id()]);
+    let host = adapter(&fake);
+    let port: &dyn Workloads = &host;
+    let rule = StopRule::new(Duration::from_secs(2), KillScope::Group);
+    port.start(&key(), &spec(["/usr/local/bin/slot", "serve"]).stop(rule))
+        .expect("the start is accepted");
+    let ended = fake.ends_with(0, leader);
+
+    let stopped = port.stop(&key(), &rule).expect("the stop is accepted");
+    let beside_status = beside.wait().expect("the sleep ends");
+
+    assert_eq!(stopped.stopped, Some(StopEnd::WithinGrace), "{stopped:?}");
+    assert_eq!(
+        ended.join().expect("the leader's waiter").signal(),
+        Some(15)
+    );
+    assert_eq!(beside_status.signal(), Some(15), "{beside_status:?}");
+    assert_eq!(stop_requests(&fake), Vec::<String>::new());
+}
+
 /// Acceptance 2, the slow lane only (`tools/slow.d/40-host-processes.sh`, never `task check`):
 /// against a real `substrate-daemon` that serves host processes, started by the lane in a
 /// delegated cgroup, whose socket and cgroup root the lane passes in `WEFT_HOST_PROCESS_SOCKET`
@@ -680,6 +863,9 @@ mod slow_lane {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use weft_platform::local::host_process::{
+        EndedBy, HostProcessClient, ProcessRecord, RecordExit, RecordState,
+    };
     use weft_platform::local::workloads::{HostWorkloads, HostWorkloadsConfig};
     use weft_platform::node::{
         IsolationLevel, KillScope, StopEnd, StopRule, WorkloadKey, WorkloadSpec, WorkloadState,
@@ -705,18 +891,53 @@ mod slow_lane {
             .unwrap_or_else(|| panic!("no {name} on PATH"))
     }
 
+    /// The adapter on the lane's daemon, its records under the owner session `session`, and the
+    /// daemon's user.
+    fn connect(session: &str) -> (HostWorkloads, String) {
+        let socket = variable("WEFT_HOST_PROCESS_SOCKET");
+        let root = variable("WEFT_HOST_PROCESS_CGROUP_ROOT");
+        let user = HostWorkloadsConfig::daemon_user(&socket).expect("the daemon's user is known");
+        let config = HostWorkloadsConfig::new(&socket, &root, user.clone(), session)
+            .lease(Duration::from_secs(5))
+            .poll(Duration::from_millis(50));
+        let host = HostWorkloads::connect(config).expect("the daemon serves host processes");
+        (host, user)
+    }
+
+    /// Observes `key` until it runs, at most 10 s.
+    fn running(port: &dyn Workloads, key: &WorkloadKey) {
+        let start = Instant::now();
+        let mut observation = port.observe(key).expect("known");
+        while observation.state != WorkloadState::Running {
+            assert!(start.elapsed() < Duration::from_secs(10), "{observation:?}");
+            std::thread::sleep(Duration::from_millis(50));
+            observation = port.observe(key).expect("known");
+        }
+    }
+
+    /// The daemon's record of the first start of `key` under `session`.
+    fn record_of(session: &str, key: &WorkloadKey) -> ProcessRecord {
+        let client = HostProcessClient::new(variable("WEFT_HOST_PROCESS_SOCKET"));
+        let records = client.list(Some(session)).expect("the records are listed");
+        let name = format!("{key}#1");
+        records
+            .iter()
+            .find(|record| {
+                record
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| owner.name == name)
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("no record {name} of {session}: {records:?}"))
+    }
+
     /// A `sleep` starts as a host process, is observed `Running` with its pid in `processes`,
     /// and ends `Stopped` after `stop`, its cgroup's processes gone.
     #[test]
     #[ignore = "slow lane: tools/slow.d/40-host-processes.sh starts the substrate-daemon"]
     fn a_sleep_runs_on_a_real_daemon_and_ends_stopped() {
-        let socket = variable("WEFT_HOST_PROCESS_SOCKET");
-        let root = variable("WEFT_HOST_PROCESS_CGROUP_ROOT");
-        let user = HostWorkloadsConfig::daemon_user(&socket).expect("the daemon's user is known");
-        let config = HostWorkloadsConfig::new(&socket, &root, user.clone(), "weft-slow-lane")
-            .lease(Duration::from_secs(5))
-            .poll(Duration::from_millis(50));
-        let host = HostWorkloads::connect(config).expect("the daemon serves host processes");
+        let (host, user) = connect("weft-slow-lane");
         let port: &dyn Workloads = &host;
         let key = WorkloadKey::new("slow-lane", "sleep");
         let spec = WorkloadSpec::new([program("sleep"), "30".to_owned()])
@@ -725,13 +946,7 @@ mod slow_lane {
             .stop(StopRule::new(Duration::from_secs(5), KillScope::Group));
 
         port.start(&key, &spec).expect("the start is accepted");
-        let start = Instant::now();
-        let mut observation = port.observe(&key).expect("known");
-        while observation.state != WorkloadState::Running {
-            assert!(start.elapsed() < Duration::from_secs(10), "{observation:?}");
-            std::thread::sleep(Duration::from_millis(50));
-            observation = port.observe(&key).expect("known");
-        }
+        running(port, &key);
         let processes = port.processes(&key).expect("the processes are named");
         let leader = *processes.first().expect("the cgroup has a member");
         let command = std::fs::read_to_string(format!("/proc/{leader}/comm")).unwrap_or_default();
@@ -748,5 +963,102 @@ mod slow_lane {
                     .is_ok_and(|comm| comm.trim() != "sleep"),
             "the sleep {leader} still runs"
         );
+    }
+
+    /// `story:host-stop-grace`, acceptance 2: a `sleep` with slot-daemon's stop rule, a grace of
+    /// 2 h (over substrate's 10 s) and kill `Mixed`, starts, and its stop ends it by the adapter's
+    /// own `SIGTERM` to the leader, within the grace: the daemon's record ended without its stop.
+    #[test]
+    #[ignore = "slow lane: tools/slow.d/40-host-processes.sh starts the substrate-daemon"]
+    fn a_sleep_with_a_grace_over_ten_seconds_is_stopped_by_the_adapters_signal() {
+        let session = "weft-slow-lane-grace";
+        let (host, user) = connect(session);
+        let port: &dyn Workloads = &host;
+        let key = WorkloadKey::new("slow-lane", "drain");
+        let rule = StopRule::new(Duration::from_secs(2 * 60 * 60), KillScope::Mixed);
+        let spec = WorkloadSpec::new([program("sleep"), "30".to_owned()])
+            .isolation(IsolationLevel::None)
+            .run_as(user)
+            .stop(rule);
+
+        port.start(&key, &spec)
+            .expect("a grace of 2 h and kill Mixed are served");
+        running(port, &key);
+        let leader = *port
+            .processes(&key)
+            .expect("the processes are named")
+            .first()
+            .expect("the cgroup has a member");
+
+        let start = Instant::now();
+        let stopped = port.stop(&key, &rule).expect("the stop is accepted");
+        let took = start.elapsed();
+        assert_eq!(stopped.state, WorkloadState::Stopped, "{stopped:?}");
+        assert_eq!(stopped.stopped, Some(StopEnd::WithinGrace), "{stopped:?}");
+        assert!(took < Duration::from_secs(5), "the stop took {took:?}");
+        assert_eq!(port.processes(&key), Ok(Vec::new()));
+        let record = record_of(session, &key);
+        assert_eq!(record.state, RecordState::Ended, "{record:?}");
+        assert_ne!(record.ended_by, Some(EndedBy::Stop), "{record:?}");
+        assert!(
+            !std::path::Path::new(&format!("/proc/{leader}")).exists()
+                || std::fs::read_to_string(format!("/proc/{leader}/comm"))
+                    .is_ok_and(|comm| comm.trim() != "sleep"),
+            "the sleep {leader} still runs"
+        );
+    }
+
+    /// Acceptance 2: a grace over substrate's 10 s is kept, not cut to substrate's: a shell that
+    /// ends 11 s after `SIGTERM` (its trap runs `sleep 11`) ends with code 0 under a grace of 15 s
+    /// and kill `Mixed`, past the 10 s at which substrate's own stop would have killed it.
+    #[test]
+    #[ignore = "slow lane: tools/slow.d/40-host-processes.sh starts the substrate-daemon"]
+    fn a_process_that_ends_eleven_seconds_after_sigterm_ends_within_a_grace_of_fifteen() {
+        let session = "weft-slow-lane-eleven";
+        let (host, user) = connect(session);
+        let port: &dyn Workloads = &host;
+        let key = WorkloadKey::new("slow-lane", "eleven");
+        let rule = StopRule::new(Duration::from_secs(15), KillScope::Mixed);
+        let sleep = program("sleep");
+        let script = format!(
+            "trap '{sleep} 11; exit 0' TERM; echo ready; n=0; \
+             while [ $n -lt 600 ]; do {sleep} 0.1; n=$((n + 1)); done"
+        );
+        let spec = WorkloadSpec::new([program("sh"), "-c".to_owned(), script])
+            .isolation(IsolationLevel::None)
+            .run_as(user)
+            .stop(rule);
+
+        port.start(&key, &spec).expect("the start is accepted");
+        running(port, &key);
+        let id = record_of(session, &key).id;
+        let client = HostProcessClient::new(variable("WEFT_HOST_PROCESS_SOCKET"));
+        let start = Instant::now();
+        while !client
+            .logs(&id)
+            .expect("the log answers")
+            .lines
+            .iter()
+            .any(|line| line.text.trim() == "ready")
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the shell set no trap"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let start = Instant::now();
+        let stopped = port.stop(&key, &rule).expect("the stop is accepted");
+        let took = start.elapsed();
+        assert_eq!(stopped.stopped, Some(StopEnd::WithinGrace), "{stopped:?}");
+        assert!(
+            took >= Duration::from_secs(10) && took < Duration::from_secs(15),
+            "the stop took {took:?}"
+        );
+        let record = record_of(session, &key);
+        assert_eq!(record.state, RecordState::Ended, "{record:?}");
+        assert_ne!(record.ended_by, Some(EndedBy::Stop), "{record:?}");
+        assert_eq!(record.exit, Some(RecordExit::Code(0)), "{record:?}");
     }
 }

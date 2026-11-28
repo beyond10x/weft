@@ -17,8 +17,12 @@
 //!   and `restarting`. substrate restarts nothing, so the adapter does: once the rule's delay
 //!   passed, an observe starts the prestart steps and the command again as new records under the
 //!   same key, and `restarts` counts them.
-//! - [`Workloads::stop`] sends the record's stop and waits for its end (substrate's grace of
-//!   10 s, then `cgroup.kill`); a waiting restart is dropped.
+//! - [`Workloads::stop`] keeps the rule's grace itself (`story:host-stop-grace`): `SIGTERM` to
+//!   the leader of the record's cgroup (kill `Mixed`) or to every process of it (kill `Group`),
+//!   a wait of at most the grace for the record's end, then substrate's stop (its own `SIGTERM`
+//!   and grace of 10 s, then `cgroup.kill`) for a record that still runs. The kill `Main` is
+//!   refused `NotServed` with the field `stop.kill`: substrate's stop ends the whole cgroup. A
+//!   waiting restart is dropped.
 //! - [`Workloads::processes`] reads `cgroup.procs` of the record's cgroup beneath the daemon's
 //!   delegated cgroup root ([`HostWorkloadsConfig::cgroup_root`]), the root of the tree first.
 //! - Limits and priority (`story:slot-node-single-rules`, decision A): right after the command's
@@ -68,7 +72,8 @@ pub struct HostWorkloadsConfig {
     pub working_dir: PathBuf,
     /// The longest a prestart step runs; substrate ends it then (`timeout_ms`).
     pub prestart_timeout: Duration,
-    /// The longest a stop waits for the record's end: substrate's grace and a margin.
+    /// The longest a stop waits for the record's end after substrate's stop, past the rule's own
+    /// grace: substrate's grace and a margin.
     pub stop_wait: Duration,
 }
 
@@ -314,14 +319,38 @@ fn killed(signal: &str) -> bool {
     matches!(signal, "SIGKILL" | "KILL" | "9")
 }
 
-/// A stop rule substrate keeps: its stop is `SIGTERM` to every member, at most [`STOP_GRACE`],
-/// then `cgroup.kill`, so a longer grace or a kill of another scope is not served.
+/// A stop rule the adapter keeps (`story:host-stop-grace`): it sends the stop signal itself and
+/// waits out any grace, then ends the record with substrate's stop, which ends every member of the
+/// cgroup (`cgroup.kill` at the latest). So the kill reaches the whole cgroup: `Group` and `Mixed`
+/// are served, `Main` (the kill of the main process only) is not.
 fn check_stop(rule: &StopRule) -> Result<(), WorkloadError> {
-    if rule.grace > STOP_GRACE {
-        return Err(not_served("stop.grace"));
-    }
-    if rule.kill != KillScope::Group {
+    if rule.kill == KillScope::Main {
         return Err(not_served("stop.kill"));
+    }
+    Ok(())
+}
+
+/// `SIGTERM`, the stop signal of every stop rule.
+const STOP_SIGNAL: &str = "TERM";
+
+/// Sends the signal `name` to `pid`, a process of the daemon's uid, which is this agent's.
+fn send(pid: u32, name: &str) -> Result<(), WorkloadError> {
+    let invalid = |reason: String| {
+        WorkloadError::Shared(Refusal::Invalid {
+            field: "signal".to_owned(),
+            reason,
+        })
+    };
+    let number =
+        crate::node::signal_number(name).ok_or_else(|| invalid(format!("no signal {name}")))?;
+    let process = libc::pid_t::try_from(pid)
+        .map_err(|_| invalid(format!("the process {pid} has no pid of this host")))?;
+    // SAFETY: kill(2) takes two integers and touches no memory of this process.
+    if unsafe { libc::kill(process, number) } != 0 {
+        let error = std::io::Error::last_os_error();
+        return Err(WorkloadError::Shared(Refusal::Unavailable {
+            detail: format!("kill -{name} {pid}: {error}"),
+        }));
     }
     Ok(())
 }
@@ -386,7 +415,7 @@ impl HostWorkloads {
 
     /// What substrate's host processes cannot keep, refused by its field before anything runs:
     /// an isolation other than `None` (or none named), a host user other than the daemon's, a
-    /// privileged prestart step, a stop rule substrate does not keep ([`check_stop`]).
+    /// privileged prestart step, a stop rule the adapter cannot keep ([`check_stop`]).
     ///
     /// # Errors
     ///
@@ -669,13 +698,84 @@ impl HostWorkloads {
         }
     }
 
-    /// Stops the record `id` and waits for its end, at most [`HostWorkloadsConfig::stop_wait`].
-    fn stop_record(&self, id: &str) -> Result<StopEnd, WorkloadError> {
+    /// The processes of the record's cgroup `cgroup` (its `cgroup.procs`), the root of the tree
+    /// first; none when the cgroup is gone.
+    fn members(&self, cgroup: &str) -> Result<Vec<u32>, WorkloadError> {
+        let path = self.config().cgroup_root.join(cgroup).join("cgroup.procs");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(root_first(
+                text.lines()
+                    .filter_map(|line| line.trim().parse().ok())
+                    .collect(),
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(WorkloadError::Shared(Refusal::Unavailable {
+                detail: format!("{}: {error}", path.display()),
+            })),
+        }
+    }
+
+    /// Stops the record `current` with `rule` (`story:host-stop-grace`): the stop signal to the
+    /// leader of its cgroup (kill `Mixed`) or to every process of it (kill `Group`), the leader the
+    /// first of [`Self::members`]; then it reads the record until it ends, at most the rule's
+    /// grace. A record that ended so ended within the grace and gets no substrate stop. Else, or
+    /// when no process of the cgroup got the signal, substrate's stop ends it
+    /// ([`Self::stop_by_substrate`]).
+    fn stop_record(&self, current: &Current, rule: &StopRule) -> Result<StopEnd, WorkloadError> {
+        let id = current.id.as_str();
+        // A cgroup that cannot be read gets no signal: substrate's stop still ends the record.
+        let members = self.members(&current.cgroup).unwrap_or_default();
+        let targets = match rule.kill {
+            KillScope::Mixed => &members[..members.len().min(1)],
+            KillScope::Group | KillScope::Main => &members[..],
+        };
+        // A process that ended since `cgroup.procs` was read cannot get the signal; the record's
+        // own end says what happened.
+        let signalled = targets
+            .iter()
+            .filter(|pid| send(**pid, STOP_SIGNAL).is_ok())
+            .count();
+        if signalled == 0 {
+            return self.stop_by_substrate(id, None);
+        }
+        let deadline = Instant::now() + rule.grace;
+        loop {
+            match self.shared.client.get(id) {
+                Ok(record) if record.state == RecordState::Ended => {
+                    self.shared.release(id);
+                    return Ok(StopEnd::WithinGrace);
+                }
+                Ok(_) => {}
+                Err(error) if not_found(&error) => {
+                    self.shared.release(id);
+                    return Ok(StopEnd::WithinGrace);
+                }
+                // No answer now: the grace may be long; the next read or substrate's stop tells.
+                Err(HostProcessError::Unavailable(_)) => {}
+                Err(error) => return Err(shared(&error)),
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return self.stop_by_substrate(id, Some(rule.kill));
+            }
+            std::thread::sleep(self.config().poll.min(deadline - now));
+        }
+    }
+
+    /// Sends substrate's stop for the record `id` (`SIGTERM` to every member, [`STOP_GRACE`], then
+    /// `cgroup.kill`) and waits for its end, at most [`HostWorkloadsConfig::stop_wait`]. `past`
+    /// names the rule's kill scope when the rule's own grace ran out before: a record the stop
+    /// ends is then `Killed` with that scope.
+    fn stop_by_substrate(
+        &self,
+        id: &str,
+        past: Option<KillScope>,
+    ) -> Result<StopEnd, WorkloadError> {
         let mut record = match self.shared.client.stop(id) {
             Ok(record) => record,
             Err(error) if not_found(&error) => {
                 self.shared.release(id);
-                return Ok(StopEnd::NotRunning);
+                return Ok(past.map_or(StopEnd::NotRunning, |_| StopEnd::WithinGrace));
             }
             Err(error) => return Err(shared(&error)),
         };
@@ -689,16 +789,21 @@ impl HostWorkloads {
             };
         }
         self.shared.release(id);
-        Ok(match (record.state, record.ended_by, &record.exit) {
-            (RecordState::Ended, Some(EndedBy::Stop), Some(RecordExit::Signal(signal)))
+        let ordered = record.state != RecordState::Ended || record.ended_by == Some(EndedBy::Stop);
+        Ok(match (past, record.state, record.ended_by, &record.exit) {
+            // The rule's grace ran out: substrate's stop is its kill.
+            (Some(scope), _, _, _) if ordered => StopEnd::Killed(scope),
+            // It ended on its own as the grace ran out.
+            (Some(_), _, _, _) => StopEnd::WithinGrace,
+            (None, RecordState::Ended, Some(EndedBy::Stop), Some(RecordExit::Signal(signal)))
                 if killed(signal) =>
             {
                 StopEnd::Killed(KillScope::Group)
             }
-            (RecordState::Ended, Some(EndedBy::Stop), _) => StopEnd::WithinGrace,
-            (RecordState::Ended, _, _) => StopEnd::NotRunning,
+            (None, RecordState::Ended, Some(EndedBy::Stop), _) => StopEnd::WithinGrace,
+            (None, RecordState::Ended, _, _) => StopEnd::NotRunning,
             // Not ended within the wait: substrate kills the cgroup once its grace ran out.
-            _ => StopEnd::Killed(KillScope::Group),
+            (None, _, _, _) => StopEnd::Killed(KillScope::Group),
         })
     }
 
@@ -768,7 +873,7 @@ impl Workloads for HostWorkloads {
     fn stop(&self, key: &WorkloadKey, rule: &StopRule) -> Result<Observation, WorkloadError> {
         check_stop(rule)?;
         let end = match self.live(key)? {
-            Some(current) => self.stop_record(&current.id)?,
+            Some(current) => self.stop_record(&current, rule)?,
             None => StopEnd::NotRunning,
         };
         let mut entries = self.entries();
@@ -789,7 +894,7 @@ impl Workloads for HostWorkloads {
                 .map(|entry| entry.spec.stop)
                 .unwrap_or_default();
             check_stop(&rule)?;
-            self.stop_record(&current.id)?;
+            self.stop_record(&current, &rule)?;
         }
         let mut entries = self.entries();
         let entry = entries
@@ -840,24 +945,9 @@ impl Workloads for HostWorkloads {
     }
 
     fn processes(&self, key: &WorkloadKey) -> Result<Vec<u32>, WorkloadError> {
-        let Some(current) = self.live(key)? else {
-            return Ok(Vec::new());
-        };
-        let path = self
-            .config()
-            .cgroup_root
-            .join(&current.cgroup)
-            .join("cgroup.procs");
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok(root_first(
-                text.lines()
-                    .filter_map(|line| line.trim().parse().ok())
-                    .collect(),
-            )),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(WorkloadError::Shared(Refusal::Unavailable {
-                detail: format!("{}: {error}", path.display()),
-            })),
+        match self.live(key)? {
+            Some(current) => self.members(&current.cgroup),
+            None => Ok(Vec::new()),
         }
     }
 
@@ -871,22 +961,15 @@ impl Workloads for HostWorkloads {
                 reason,
             })
         };
-        let number =
-            crate::node::signal_number(name).ok_or_else(|| invalid(format!("no signal {name}")))?;
+        if crate::node::signal_number(name).is_none() {
+            return Err(invalid(format!("no signal {name}")));
+        }
         let leader = self
             .processes(key)?
             .first()
             .copied()
             .ok_or_else(|| invalid(format!("the command of {key} does not run")))?;
-        let pid = libc::pid_t::try_from(leader)
-            .map_err(|_| invalid(format!("the process {leader} has no pid of this host")))?;
-        // SAFETY: kill(2) takes two integers and touches no memory of this process.
-        if unsafe { libc::kill(pid, number) } != 0 {
-            let error = std::io::Error::last_os_error();
-            return Err(WorkloadError::Shared(Refusal::Unavailable {
-                detail: format!("kill -{name} {leader}: {error}"),
-            }));
-        }
+        send(leader, name)?;
         self.observation(key)
     }
 }

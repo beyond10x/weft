@@ -154,17 +154,15 @@ fn vector(text: &str) -> Value {
 }
 
 impl FakeProcesses {
-    /// Binds the socket and serves it on a thread of its own. Every record's cgroup lists this
-    /// test process until [`FakeProcesses::pids`] says otherwise.
+    /// Binds the socket and serves it on a thread of its own. Every record's cgroup lists no
+    /// process until [`FakeProcesses::pids`] says otherwise: a stop signals the processes of the
+    /// cgroup, and a test names only processes it started for that.
     pub fn start() -> Self {
         let dir = short_dir();
         let socket = dir.join("s.sock");
         let cgroup_root = dir.join("cg");
         std::fs::create_dir_all(&cgroup_root).expect("the cgroup root is made");
-        let state = Arc::new(Mutex::new(State {
-            pids: vec![std::process::id()],
-            ..State::default()
-        }));
+        let state = Arc::new(Mutex::new(State::default()));
         let listener = UnixListener::bind(&socket)
             .unwrap_or_else(|error| panic!("the stand-in binds {}: {error}", socket.display()));
         let shared = Arc::clone(&state);
@@ -219,6 +217,34 @@ impl FakeProcesses {
             .unwrap_or_else(|| panic!("the stand-in holds no record {index}"));
         assert_ne!(held.record.state, "ended", "{:?}", held.record);
         end(&mut held.record, "exit", json!({"code": code}));
+    }
+
+    /// Hook: record `index` (from 0, in start order) ends on its own when `child` ends, with its
+    /// code or its signal, unless the record ended before (by a stop). The handle answers how the
+    /// child ended.
+    pub fn ends_with(
+        &self,
+        index: usize,
+        mut child: std::process::Child,
+    ) -> std::thread::JoinHandle<std::process::ExitStatus> {
+        use std::os::unix::process::ExitStatusExt;
+
+        let state = Arc::clone(&self.state);
+        std::thread::spawn(move || {
+            let status = child.wait().expect("the child is waited for");
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(held) = state.records.get_mut(index) {
+                if held.record.state != "ended" {
+                    let exit = match (status.code(), status.signal()) {
+                        (Some(code), _) => json!({"code": code}),
+                        (None, Some(15)) => json!({"signal": "SIGTERM"}),
+                        (None, signal) => json!({"signal": format!("{signal:?}")}),
+                    };
+                    end(&mut held.record, "exit", exit);
+                }
+            }
+            status
+        })
     }
 
     /// Hook: every renewal from now on is refused (`lease.expired`) and ends its record by
