@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T23:27:56Z",
+  "actor": "human:operator",
+  "artifact": "story:docs-unslop",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#48, merged b868b04; main Gate run 46201328084 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46201328084"
+  }
+}
