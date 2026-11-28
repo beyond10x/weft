@@ -442,8 +442,15 @@ fn strings(list: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A duration `<n>s`, `<n>m` or `<n>h` (`n` a whole number), as a workload states `stop.grace`
-/// and `restart.delay`.
+/// The longest duration a workload may state (`story:stop-grace-overflow`): a century. A longer
+/// `stop.grace`, `restart.delay` or check interval is refused at parse: it is not understood, as
+/// a text that is not `<n>s|m|h` or a number past `u64` is not, and the rule takes its default.
+/// The agent and the `workloads` port add these durations to the current `Instant`, which panics
+/// on overflow; a century is far below what an `Instant` can be advanced by.
+pub(super) const LONGEST: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+
+/// A duration `<n>s`, `<n>m` or `<n>h` (`n` a whole number) of at most [`LONGEST`], as a
+/// workload states `stop.grace` and `restart.delay`.
 fn duration(text: &str) -> Option<Duration> {
     let (number, scale) = if let Some(number) = text.strip_suffix('s') {
         (number, 1)
@@ -457,6 +464,7 @@ fn duration(text: &str) -> Option<Duration> {
         .ok()?
         .checked_mul(scale)
         .map(Duration::from_secs)
+        .filter(|duration| *duration <= LONGEST)
 }
 
 /// The stop rule of a workload's `stop` (`weft.workloads.Stop`): its grace and kill scope, each
