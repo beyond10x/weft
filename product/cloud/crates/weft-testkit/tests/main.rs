@@ -9,6 +9,7 @@ mod host_paths;
 mod job_run;
 mod network;
 mod node_records;
+mod parts_by_kind;
 mod placement;
 mod plan_apply;
 mod plan_from_source;

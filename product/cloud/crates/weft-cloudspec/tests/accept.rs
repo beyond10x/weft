@@ -1,9 +1,11 @@
 //! The five goldens are accepted, with the digests cloudspec wrote, recomputed here.
 
 use serde_json::{json, Value};
-use weft_cloudspec::{canonical, digest, Placement, Submission};
+use weft_cloudspec::{
+    canonical, digest, is_scope, is_workload, Placement, Submission, SCOPE_KIND, WORKLOAD_KINDS,
+};
 
-use crate::golden;
+use crate::{bytes, golden, golden_value};
 
 /// `sha256:` of the canonical JSON `null`: the binding digest of a submission without a binding.
 const NO_BINDING: &str = "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b";
@@ -334,4 +336,78 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(s.placement("node-daemon"), None);
     assert_eq!(s.placement("no-such-part"), None);
     assert_eq!(accepted("snippet").placement("jobs"), None);
+}
+
+/// `story:cloudspec-parts-by-kind`, outcome 2: weft's one list of workload kinds is cloudspec's
+/// block `workloads` (service, process, agent, frontend, snippet, ess_system). A part with no
+/// `block` is a workload part by one of them and a scope part by `kind: scope`; a part that names
+/// its `block` is told by it (`cloudspec-architecture/1`: an actor of kind `agent`, as the
+/// host-daemon golden's `session`, is no workload).
+#[test]
+fn a_part_is_told_by_its_block_or_else_by_its_kind() {
+    assert_eq!(
+        WORKLOAD_KINDS,
+        [
+            "service",
+            "process",
+            "agent",
+            "frontend",
+            "snippet",
+            "ess_system"
+        ]
+    );
+    for kind in WORKLOAD_KINDS {
+        let part = json!({"kind": kind});
+        assert!(is_workload(&part), "{part}");
+        assert!(!is_scope(&part), "{part}");
+        let part = json!({"block": "workloads", "kind": kind});
+        assert!(is_workload(&part), "{part}");
+    }
+    assert_eq!(SCOPE_KIND, "scope");
+    for part in [json!({"kind": "scope"}), json!({"block": "scope"})] {
+        assert!(is_scope(&part), "{part}");
+        assert!(!is_workload(&part), "{part}");
+    }
+    let session = &golden_value("host-daemon")["architecture"]["parts"]["session"];
+    assert_eq!(
+        (&session["block"], &session["kind"]),
+        (&json!("actors"), &json!("agent"))
+    );
+    for part in [
+        session.clone(),
+        json!({"kind": "human"}),
+        json!({"kind": "volume"}),
+        json!({}),
+    ] {
+        assert!(!is_workload(&part) && !is_scope(&part), "{part}");
+    }
+}
+
+/// `story:cloudspec-parts-by-kind`: the host-daemon golden with its parts told by `kind` alone
+/// (each `block` dropped, a scope part given `kind: scope`, as `cloudspec-architecture/2` writes
+/// parts) places its scopes as the golden does, and a workload part is still no scope.
+#[test]
+fn the_placement_of_a_scope_part_told_by_kind_alone_is_read_by_name() {
+    let mut doc = golden_value("host-daemon");
+    for part in doc["architecture"]["parts"]
+        .as_object_mut()
+        .expect("parts")
+        .values_mut()
+    {
+        let part = part.as_object_mut().expect("a part is an object");
+        if part.remove("block") == Some(json!("scope")) {
+            part.insert("kind".to_owned(), json!("scope"));
+        }
+    }
+    doc["digests"]["architecture"] = json!(digest(canonical(&doc["architecture"]).as_bytes()));
+    let s = Submission::read(&bytes(&doc)).unwrap_or_else(|r| panic!("refused: {r:?}"));
+    assert_eq!(
+        s.placement("workstation"),
+        Some(Placement::Host("workstation".to_owned()))
+    );
+    assert_eq!(
+        s.placement("build-node"),
+        Some(Placement::Pool("build".to_owned()))
+    );
+    assert_eq!(s.placement("node-daemon"), None);
 }
