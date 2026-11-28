@@ -2,16 +2,17 @@
 format: aep.planning-md/3
 id: story:node-records-on-control-host
 kind: story
-status: active
+status: implemented
 title: The control host serves the weft.node records the node agent sends (D-N1 = A)
 relations:
 - decomposes: epic:slot-node-daemon
 - serves: vision:weft
 - depends_on: story:slot-node-process
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T15:38:26Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T15:38:26Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T18:16:00Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
