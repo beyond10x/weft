@@ -5,8 +5,8 @@ description: weft's 28 domains sit in 10 layers of weft's own files over the ven
 
 weft's own domain files sit in 10 layers, one directory each under `ess/`. Below them sits the
 vendored layer `cloud`: the files under `ess/cloud/`, a copy of cloudspec's blocks. A file of
-weft's own names only its own layer, a lower one or the vendored layer; a vendored file names no
-file of weft's own. So no reference points to a higher layer. The layers of weft's own files were derived
+weft's own points only to its own layer, a lower one or the vendored layer. A vendored file points
+to no file of weft's own. So no reference points to a higher layer. The layers of weft's own files were derived
 from the references the domains make
 ([`docs/layers.md`](https://github.com/beyond10x/weft/blob/main/docs/layers.md)).
 
@@ -26,21 +26,23 @@ from the references the domains make
 
 A domain may be split over a vendored file and a file of weft's own: `weft.workloads` is
 cloudspec's workloads under `ess/cloud/5-workloads/` and weft's run-time records under
-`ess/4-applications/`. The vendored file sits in the vendored layer, so it may not name weft's
-part.
+`ess/4-applications/`. The vendored file sits in the vendored layer, so it may not point to
+weft's part.
 
-The files under `ess/cloud/` are vendored: nobody edits them. They change only by
+The files under `ess/cloud/` are vendored and not edited by hand. They change only by
 `task vendor-update REV=<commit>`, which copies cloudspec's blocks at that commit and pins it in
-`ess/cloud/cloud.lock`; the gate refuses a vendored file whose digest differs from the lock.
+`ess/cloud/cloud.lock`. The gate refuses a vendored file whose digest differs from the lock.
 
 ## The domain map
 
 One box per layer, one node per part of a domain one layer declares: `cloud.workloads` is the
 vendored part of `weft.workloads`, `workloads` in layer 4 weft's own. A part refers to another
 through an entity field or a declared relation. An arrow between two boxes means that a part of
-the upper layer refers to a part of the lower one; an arrow inside a box joins a part to another
-of that layer. The table after the figure names, for each part, every part it refers to. The map
-and the table are generated from `ess/` by `tools/gen-domain-map.sh`, and the gate fails when they
+the upper layer refers to a part of the lower one. An arrow inside a box joins a part to another
+of that layer.
+
+The table after the figure lists, for each part, every part it refers to. The map and the table
+are generated from `ess/` by `tools/gen-domain-map.sh`, and the gate fails when they
 differ from the specification.
 
 <!-- domain-map -->
@@ -224,11 +226,11 @@ flowchart TB
 
 A lower layer cannot read a higher one. Two examples from the specification:
 
-- A claim names a node and an instance, so `claims` sits in layer 5, above `resources` in layer 3.
-  Deleting a volume that a claim still binds is refused as an outcome the `resources` domain
-  cannot decide itself, because layer 3 cannot read claims.
-- An instance no longer records its placement decision; the placement decision names the instance
-  instead, so `workloads` (layer 4) does not refer upward to `scheduling` (layer 5).
+- A claim records a node and an instance, so `claims` sits in layer 5, above `resources` in
+  layer 3. Deleting a volume that a claim still binds is refused as an outcome the `resources`
+  domain cannot decide itself, because layer 3 cannot read claims.
+- An instance no longer records its placement decision. The placement decision records the
+  instance instead, so `workloads` (layer 4) does not refer upward to `scheduling` (layer 5).
 
 ## Check it
 

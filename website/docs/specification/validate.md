@@ -13,9 +13,9 @@ $ ess specify validate --path ess --strict-requires
 weft v1 — 25 file(s), valid
 ```
 
-`--strict-requires` refuses, rather than warns, where `ess/ess-inputs.yaml` `requires` an older
-`ess` release (the help text of `ess specify validate`). A finding prints its ESS code, the file
-and the line.
+Where `ess/ess-inputs.yaml` `requires` an older `ess` release, `ess` warns. With
+`--strict-requires` it refuses, as the help text of `ess specify validate` says. A finding prints
+its ESS code, the file and the line.
 
 To see the compiled model as JSON:
 
@@ -25,7 +25,7 @@ $ ess specify compile --path ess --format json > weft.json
 
 ## The checks beside ess
 
-ESS validates each document and the system as a whole. Three rules of weft go further; each is a
+ESS validates each document and the system as a whole. weft's own rules go further. Each is a
 POSIX sh script under `tools/` and a task of the gate.
 
 | Task | Script | Fails when |
@@ -47,11 +47,13 @@ stamped-time negative: a NodeAgent grant of weft.nodes.Heartbeat is refused
 
 ### Why stamped time
 
-A time the control plane decides on from its own clock (a receipt, a lease end) is an input of
-type `weft.shared.StampedAt`, and only the control plane's actors (`ControlPlane`, `Scheduler`,
-`ReleaseController`) may run such a command. A node or a user cannot name it: a node that could
-name its own receipt time could postpone its own loss. The negative run grants such a command to
-`NodeAgent` in a scratch copy and requires the check to refuse it.
+A time the control plane decides on from its own clock, such as a receipt or a lease end, is an
+input of type `weft.shared.StampedAt`. Only the control plane's actors may run such a command:
+`ControlPlane`, `Scheduler` and `ReleaseController`. A node or a user cannot set it: a node that
+could set its own receipt time could postpone its own loss.
+
+The negative run grants such a command to `NodeAgent` in a scratch copy and requires the check to
+refuse it.
 
 ## All of it at once
 

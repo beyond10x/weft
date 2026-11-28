@@ -22,7 +22,7 @@ what cloudspec translated from a source (a Helm chart, a Compose file, an agenti
 an ESS system) and has no translator of its own. The multi-tenant cloud described here is its first
 example.
 
-Status: specification first. No code exists yet.
+Status: no release exists. The control host and the node agent build from source and run on one machine; see [control host and node](website/docs/run/control-host-and-node.md).
 
 | Where | What |
 |---|---|

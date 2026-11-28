@@ -23,8 +23,8 @@ Two binaries build from
 
 This `weft` is the control host, not the planned CLI of the same name.
 
-Not built yet: a login, mutual TLS on the node channel (the agent dials plain HTTP), heartbeats,
-lease renewal, and the loss of a silent session.
+Not built yet: a login, mutual TLS on the node channel, heartbeats, lease renewal, and the loss of
+a silent session. The agent dials plain HTTP.
 
 ## Build
 
@@ -76,7 +76,7 @@ The routes, all on that one port:
 | `POST /node/hello` | The node channel: the node agent opens its session. |
 | `POST /cloudspec/submissions?formation_id=<id>`, `POST /cloudspec/plans/<plan_id>/apply` | A cloudspec submission and its apply ([Submit a cloudspec architecture](cloudspec-submission.md)). |
 
-In the test build, a request names its caller in the header
+In the test build, a request carries its caller in the header
 `X-Weft-Caller: {"actor": "<qualified actor>", "caller": {...}}`. The caller attributes read are
 `tenant_id`, `account_id`, `principal_id` and `scope_id`. A header that names no declared actor
 counts as no caller.
@@ -214,22 +214,16 @@ the slow lane, `tools/slow.d/40-host-processes.sh`.
 
 ## What the specification fixes
 
-These hold for any implementation, because the specification and its gate hold them today:
+The specification and its gate fix these for any implementation today:
 
-- **The node dials out.** A node agent opens one long-lived session to `weft-control` over mutual
-  TLS. A worker opens no inbound port. The session is specified in
-  [`protocols/node-channel.yaml`](https://github.com/beyond10x/weft/blob/main/protocols/node-channel.yaml).
-- **Joining.** The operator provisions a node from a node pool, which issues a join token; the
-  node agent presents it to join. The node is then `Ready` and takes instances
-  ([nodes and clusters](../concepts/nodes-and-clusters.md)).
-- **Observed, not told.** The node agent reports what it observed (heartbeats, instances, usage),
-  never what it was told. Times the control plane decides on are stamped by the control plane.
-- **Lost nodes.** When heartbeats stop, the session is lost, assignment leases end and the
-  instances are scheduled elsewhere.
-- **Access.** A cloud is created `SingleUser` (one implicit admin, a local socket, no login) or
-  `Federated` (browser login through an external identity provider), and keeps that mode.
-- **The node's records.** The node agent is no component of the specification. It sends its
-  records, the processes it runs and their restarts included (`weft.node`), to `weft-control`.
+| Rule | What the specification says |
+|---|---|
+| The node dials out | A node agent opens one long-lived session to `weft-control` over mutual TLS. A worker opens no inbound port. The session is specified in [`protocols/node-channel.yaml`](https://github.com/beyond10x/weft/blob/main/protocols/node-channel.yaml). |
+| Joining | The operator provisions a node from a node pool, which issues a join token. The node agent presents it to join. The node is then `Ready` and takes instances ([nodes and clusters](../concepts/nodes-and-clusters.md)). |
+| Observed state | The node agent reports what it observed (heartbeats, instances, usage), not what it was told. Times the control plane decides on are stamped by the control plane. |
+| Lost nodes | When heartbeats stop, the session is lost, assignment leases end and the instances are scheduled elsewhere. |
+| Access | A cloud is created `SingleUser` (one implicit admin, a local socket, no login) or `Federated` (browser login through an external identity provider), and keeps that mode. |
+| The node's records | The node agent is no component of the specification. It sends its records, the processes it runs and their restarts included (`weft.node`), to `weft-control`. |
 
 The setup steps a full cloud needs, in order, are written out as the setup of
 [`sim/experiments/full-setup.yaml`](https://github.com/beyond10x/weft/blob/main/sim/experiments/full-setup.yaml):
