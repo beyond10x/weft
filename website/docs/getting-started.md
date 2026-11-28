@@ -16,7 +16,7 @@ from source, see [control host and node](run/control-host-and-node.md).
 | [Task](https://taskfile.dev) | 3 | running the gate and the simulator tasks |
 | `cargo-nextest` | any recent | the tests in `task check` |
 
-The ESS install page shows the release archive for any version; set `version=0.99.2`.
+Set `version=0.99.2` on the ESS install page, which shows the release archive for any version.
 
 ## Clone
 
@@ -42,11 +42,11 @@ checks of the gate.
 $ task sim-install
 ```
 
-This runs `cargo install` of
+The task runs `cargo install` of
 [cloudspec-sim](https://github.com/beyond10x/cloudspec/tree/2ed72c2866bbd165da2de75250b2bfcb340a96ae/crates/cloudspec-sim)
 at the cloudspec revision weft pins (`CLOUDSPEC_REV` in `Taskfile.yml`). The first install fetches
 cloudspec and the ESS crates it uses from GitHub and compiles them. The binary is
-`target/cloudspec-sim/bin/cloudspec-sim`; its `--spec` defaults to `blocks`, so pass `--spec ess`.
+`target/cloudspec-sim/bin/cloudspec-sim`. Its `--spec` defaults to `blocks`, so pass `--spec ess`.
 [Install cloudspec-sim](simulator/install.md) has the details.
 
 List what the specification declares:

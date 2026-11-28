@@ -5,10 +5,12 @@ description: How a cloudspec architecture reaches weft as one submission file, w
 ---
 
 A cloudspec architecture reaches weft as one file, a **submission**. weft reads it as it is and
-translates nothing. Runs today, in the control host's test build: weft checks the file offline,
-records it as a deployment source and plans it for an environment. The apply defines one Job
-workload per `snippet` part and one supervised `Daemon` workload per `process` part. A node agent
-runs the Job to `Succeeded`, and runs a process part as a host process when it was started with
+translates nothing.
+
+Runs today, in the control host's test build: weft checks the file offline, records it as a
+deployment source and plans it for an environment. The apply defines one Job workload per
+`snippet` part and one supervised `Daemon` workload per `process` part. A node agent runs the Job
+to `Succeeded`. It runs a process part as a host process when it was started with
 `--host-processes` ([control host and node](control-host-and-node.md)). The test
 [`cloudspec_snippet.rs`](https://github.com/beyond10x/weft/blob/main/product/cloud/crates/weft-testkit/tests/cloudspec_snippet.rs)
 runs the snippet path end to end.
@@ -53,12 +55,12 @@ cloudspec binary. It runs these checks in this order and answers the first refus
 3. the architecture digest, then the binding digest;
 4. when there is a binding: the architecture it names, then its roles.
 
-The reader does not judge the coverage. A file whose coverage refuses objects is accepted; the
-apply route skips the parts it refuses (see below).
+The reader does not judge the coverage. A file whose coverage refuses objects is accepted. The
+apply route skips the parts it refuses ([how a submission runs](#how-a-submission-runs)).
 
 ## What weft refuses
 
-Each refusal is named by its variant of `enum Refusal`. The submission route answers it as `422`
+Each refusal is a variant of `enum Refusal`. The submission route answers it as `422`
 with the body `{"refusal": "<name>"}` and writes nothing.
 
 | Refusal | The file |
@@ -77,10 +79,12 @@ weft runs two workload kinds of a cloudspec architecture:
   its end, as a Job;
 - `process`: a program run on its node's host, as a supervised `Daemon` with isolation `None`.
 
-A scope and an external part map with nothing to run. Every other construct arrives in the
-coverage of the `generate weft` step with the status `refused`, a rule that names it (such as
-`weft_service_unsupported`, `weft_run_as_not_deployer` or `weft_network_unsupported`) and the
-note "weft does not run this yet". The full table of rules is in cloudspec's
+A scope and an external part map with nothing to run. Any other construct arrives in the
+coverage of the `generate weft` step with the status `refused` and the note "weft does not run
+this yet". Its rule identifies the construct, such as `weft_service_unsupported`,
+`weft_run_as_not_deployer` or `weft_network_unsupported`.
+
+The full table of rules is in cloudspec's
 [`docs/layers.md` § 11](https://github.com/beyond10x/cloudspec/blob/a76f8073c33508da6dd5096560fd99e738a2cadd/docs/layers.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
@@ -88,11 +92,11 @@ exits 1 and still writes the file.
 ## The goldens
 
 [`tests/fixtures/cloudspec/`](https://github.com/beyond10x/weft/tree/main/tests/fixtures/cloudspec)
-holds five submissions written by cloudspec. `goldens.lock` names the cloudspec commit they come
-from and the sha256 of each file. A test fails when a file differs from its line, or when the
-lock names another commit than `CLOUDSPEC_REV`. One exception holds today: the goldens are at
-cloudspec `a76f807`, which maps process workloads, while `CLOUDSPEC_REV` and the vendored blocks
-stay at `59129eb`. The test names that pair; a move of the pin ends it.
+holds five submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
+come from and the sha256 of each file. A test fails when a file differs from its line, or when
+the lock records another commit than `CLOUDSPEC_REV`. One exception holds today: the goldens are
+at cloudspec `a76f807`, which maps process workloads, while `CLOUDSPEC_REV` and the vendored
+blocks stay at `59129eb`. The test allows that pair only. Moving the pin ends the exception.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
@@ -109,27 +113,31 @@ beside the command routes `/weft/commands/<name>`. Each request is sent by a cal
 scope.
 
 1. **Submit.** `POST /cloudspec/submissions?formation_id=<id>` with the bytes of the file as the
-   body. The reader checks the file ([what weft refuses](#what-weft-refuses)). An accepted file
-   runs `weft.deployments.SubmitDeploymentSource` in the caller's scope with kind `Cloudspec`,
-   format version `cloudspec-weft-submission/1`, the source digest and the two member digests,
-   and no translator. When the command answers `submitted`, the file's bytes are kept under the
-   source digest in the same transaction. The route answers what the command answers; its
-   event carries the `source_id`.
+   body. The reader checks the file ([what weft refuses](#what-weft-refuses)).
+
+   An accepted file runs `weft.deployments.SubmitDeploymentSource` in the caller's scope with
+   kind `Cloudspec`, format version `cloudspec-weft-submission/1`, the source digest and the two
+   member digests, and no translator. When the command answers `submitted`, the file's bytes are
+   kept under the source digest in the same transaction. The route answers what the command
+   answers. Its event carries the `source_id`.
 2. **Plan.** `weft.deployments.PlanFromSource` with `{source_id, scope_id, environment_id}`
    reads the kept file, checks it again with the reader, and records a new revision of the
-   source's formation whose document digest is the architecture digest, and a plan that names the
-   source and no translation. It answers `planned` with the `plan_id`.
+   source's formation whose document digest is the architecture digest. It also records a plan
+   with the source and no translation. It answers `planned` with the `plan_id`.
 3. **Record the plan's result.** `weft.deployments.RecordPlanResult`, sent as
    `weft.actors.ReleaseController` with the plan's diff and simulation, makes a plan without
-   violations `Ready`. Nothing in the control host simulates a plan yet; the caller records the
+   violations `Ready`. The control host does not simulate a plan yet. The caller records the
    result.
 4. **Apply.** `POST /cloudspec/plans/<plan_id>/apply` with `{"strategy": "Replace"}` (any rollout
    strategy). In one transaction the route reads the kept file and runs its checks (see the
-   table below). Then it runs `weft.deployments.ApplyPlan` and, for each `snippet` or `process`
-   part the coverage does not refuse, in key order: a component named after the part (an
-   existing one of that name is reused), one workload (`weft.workloads.DefineWorkload`), its
-   assignment to the plan's revision and environment, and a rollout step with 1 replica. It
-   records each link the coverage does not refuse on the port that carries it, puts the
+   table below). Then it runs `weft.deployments.ApplyPlan`. For each `snippet` or `process` part
+   the coverage does not refuse, in key order, it adds:
+   - a component named after the part, or reuses an existing one of that name;
+   - one workload (`weft.workloads.DefineWorkload`);
+   - its assignment to the plan's revision and environment;
+   - a rollout step with 1 replica.
+
+   It records each link the coverage does not refuse on the port that carries it, puts the
    `border` parts on the border, and declares each egress destination `<host>:<port>` as an
    `egress` claim of its part. Then it starts the release and its first step. It answers `202`
    `{"outcome": "applied", "release_id", "parts": [...], "links": [...], "border": [...],
@@ -172,17 +180,17 @@ The routes' own answers:
 | `422` | apply | an `upgrade` by `reload` with `new_pid: true`: `ReloadNewPidUnsupported` |
 
 Each `422` of the apply comes before any command runs. A command that refuses inside the apply
-(such as `plan-not-ready`, or `no-runtime` when no runtime of the part's kind is registered) makes
-the transaction commit nothing, and the route answers that refusal.
+makes the transaction commit nothing, and the route answers that refusal. Examples are
+`plan-not-ready`, and `no-runtime` when no runtime of the part's kind is registered.
 
 Limits of what runs today:
 
 - Only the control host's test build reads the caller of a request. A build without its test
-  feature has no login and answers every request as one without a caller: it still refuses a
-  malformed file by name, and answers `403` to an accepted one.
+  feature has no login and answers every request as one without a caller. It still answers a
+  malformed file with its refusal, and an accepted one with `403`.
 - The apply starts only the first rollout step. The control host's release controller completes
-  a running step once its workload has as many ready instances as the step's replicas, and marks
-  the release live once every step succeeded. Nothing starts a step after the first yet, so a
+  a running step once its workload has as many ready instances as the step's replicas. It marks
+  the release live once every step succeeded. No step after the first is started yet, so a
   release of more than one step does not go live. A submission with no part to run leaves its
   release `Planned`.
 - weft moves no data over a data link: it records the link on the port that carries it.

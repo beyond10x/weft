@@ -3,8 +3,8 @@ title: Operate and troubleshoot
 description: What the gate and cloudspec-sim tell you today, how to read a failure of each, and what operating a running weft will look like (Planned).
 ---
 
-There is no running weft to operate yet. What you can operate today is the specification: the
-gate and cloudspec-sim. Operating a cloud is [planned](#operating-a-cloud-planned).
+No running weft exists to operate yet. Today you operate the specification: the gate and
+cloudspec-sim. Operating a cloud is [planned](#operating-a-cloud-planned).
 
 ## The gate
 
@@ -54,15 +54,11 @@ Nothing in this section exists yet. It lists what the specification provides for
 built with the control host and the node agent.
 :::
 
-- **Nodes**: cordon, uncordon and drain a node; a node with lost heartbeats loses its session and
-  its instances move when their leases end.
-- **Logs**: stdout and stderr of each process and weft's own events about each instance
-  (scheduled, started, check failed, restarted, evicted); `weft logs` reads a stream live.
-- **Metrics**: per instance and node (CPU, memory, disk I/O, network, restarts, check results), at
-  the edge and links (requests, errors, latency); alert rules that fire to a webhook, email or a
-  queue.
-- **Traces**: OTLP spans from instances through a node-local endpoint.
-- **Health**: `startup`, `ready` and `alive` checks per process; past N restarts in a window an
-  instance is `backing-off` and the event is named.
-- **Isolation of telemetry**: an account reads only its own telemetry; the cluster operator reads
-  node metrics and weft's own components, never tenant logs or spans.
+| Area | Specified |
+|---|---|
+| Nodes | Cordon, uncordon and drain a node. A node with lost heartbeats loses its session, and its instances move when their leases end. |
+| Logs | Stdout and stderr of each process, and weft's own events about each instance: scheduled, started, check failed, restarted, evicted. `weft logs` reads a stream live. |
+| Metrics | Per instance and node: CPU, memory, disk I/O, network, restarts, check results. At the edge and links: requests, errors, latency. Alert rules that fire to a webhook, email or a queue. |
+| Traces | OTLP spans from instances through a node-local endpoint. |
+| Health | `startup`, `ready` and `alive` checks per process. Past N restarts in a window an instance is `backing-off` and the event is named. |
+| Isolation of telemetry | An account reads only its own telemetry. The cluster operator reads node metrics and weft's own components, never tenant logs or spans. |
