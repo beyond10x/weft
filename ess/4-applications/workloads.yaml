@@ -922,7 +922,9 @@ commands:
   # declare no `ready` check is Ready as it runs (nothing else would make it ready); otherwise its
   # health stays Starting until the ready check reaches its threshold (RecordCheckResult).
   # story:slot-node-network: an instance that plans ports is not Ready until its node observed
-  # every one of them (RecordPortObservations).
+  # every one of them (RecordPortObservations). The node starts the process before it records it
+  # running, so the observations may come first, while the instance is Starting: then this command
+  # makes it Ready when none of them was `PortNotObserved` (story:ports-ready-either-order).
   - name: weft.workloads.RecordInstanceRunning
     naming:
       display: Record an instance running
@@ -942,7 +944,15 @@ commands:
             all:
               - state == Starting
               - health == Starting
-              - not defined(ports)
+              - any:
+                  - not defined(ports)
+                  - all:
+                      - defined(port_observations)
+                      - not:
+                          exists:
+                            in: port_observations
+                            as: o
+                            that: o.outcome == PortNotObserved
               - not:
                   exists:
                     in: processes
@@ -977,7 +987,11 @@ commands:
   # and reports one observation per port, the whole list each time. The list replaces the one
   # recorded before. A Running instance whose health is Starting, which declares no `ready` check
   # and none of whose ports was reported `PortNotObserved` becomes Ready (InstanceReady); every
-  # other report is recorded and changes no health. A port reported `BindWider` counts as served:
+  # other report is recorded and changes no health. The node starts the process before it records
+  # it running, so a report may reach a Starting instance: it is recorded, and
+  # RecordInstanceRunning then makes the instance Ready on the same terms (running-ready). Whichever
+  # of the two commands comes second makes it Ready (story:ports-ready-either-order). A port
+  # reported `BindWider` counts as served:
   # the report names the wider address, and nothing stops the process.
   # OPEN: whether a later report of a port not observed takes Ready back (as a failing ready check
   # does). Taken: no; the report is recorded and the instance stays Ready.

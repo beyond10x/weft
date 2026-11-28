@@ -390,7 +390,12 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
 
 /// An instance in `state` on `node_id`, of one `Main` process `main`, under the restart policy
 /// `mode` (initial backoff 1 s, at most 60 s, limit 2 in the window), health `Ready`.
-fn instance_row(instance_id: &str, node_id: &str, state: InstanceState, mode: RestartMode) -> Row {
+pub(crate) fn instance_row(
+    instance_id: &str,
+    node_id: &str,
+    state: InstanceState,
+    mode: RestartMode,
+) -> Row {
     Row::Instance(InstanceSnapshot {
         state,
         data: InstanceData {
