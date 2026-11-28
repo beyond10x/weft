@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T20:37:10Z",
+  "actor": "human:operator",
+  "artifact": "story:release-controller-loop",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator: found while building slot-node-single-rules; built by the slot repository"
+  }
+}
