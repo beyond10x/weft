@@ -168,20 +168,21 @@ fn host_daemon_is_accepted_with_32_mapped_2_with_loss_and_7_refused_in_the_weft_
 /// (`story:cloudspec-goldens-single-rules`) agentd also has limits, a CPU priority, a required and an
 /// optional environment file (the optional one under `${home}`), a reload by `HUP` and an exec ready
 /// check, and the scopes `workstation` and `node` hold a parity of `rustc_commit`; each maps.
-/// Nothing is refused.
+/// Since cloudspec 5aa070f (`story:cloudspec-goldens-stop-rule`) agentd also has a stop rule over
+/// what weft took before (a grace of 2 h, kill `mixed`), and it maps. Nothing is refused.
 #[test]
 fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     let s = accepted("process");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:f935385da3ee6824b84e0a028f231904f316f6a1ef1fae3c146ac347c95761bb"
+        "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
     assert_eq!(s.architecture()["architecture"], "process");
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 45, "mapped_with_loss": 2, "refused": 0})
+        &json!({"mapped": 46, "mapped_with_loss": 2, "refused": 0})
     );
     assert_eq!(
         weft_objects(&s, "mapped_with_loss"),
@@ -197,6 +198,13 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     assert_eq!(
         (&sweeper["kind"], &sweeper["in"], &sweeper["per"]),
         (&json!("process"), &json!("workstation"), &json!("node"))
+    );
+    assert_eq!(
+        (&poold["stop"], &parts["agentd"]["stop"]),
+        (
+            &json!({"grace": "10s", "kill": "group"}),
+            &json!({"grace": "2h", "kill": "mixed"})
+        )
     );
     assert_eq!(
         s.placement("node"),
@@ -231,6 +239,7 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
         "parts.agentd.environment_files[1].path",
         "parts.agentd.upgrade",
         "parts.agentd.checks.ready",
+        "parts.agentd.stop",
         "parity",
         "links[1]",
         "border.poold",
@@ -242,7 +251,7 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     }
     assert_eq!(
         s.source_digest(),
-        "sha256:c4151d81ac4979778db5c5b6f568d82c6983fe1afdc1509334eef9545bf65ac6"
+        "sha256:d68fdb46c768975cd89967016f1e98093b9aec94df0f435bfccddcd6400349a7"
     );
 }
 

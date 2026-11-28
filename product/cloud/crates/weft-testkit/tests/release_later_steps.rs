@@ -6,7 +6,7 @@
 //! instances are Ready, and marks the release live after the last.
 //!
 //! cloudspec's `process` golden (`tests/fixtures/cloudspec/process.submission.json`, cloudspec
-//! 0319367) makes a release of three rollout steps in key order: `agentd` and `sweeper` on the host
+//! 5aa070f) makes a release of three rollout steps in key order: `agentd` and `sweeper` on the host
 //! `workstation` (`sweeper` once per node of pool `build`) and `poold` on the nodes of that pool,
 //! each run as the deploying user; agentd with limits, a CPU priority, two environment files and
 //! an exec ready check, agentd and poold held to the parity of `rustc_commit` between the two
@@ -19,12 +19,13 @@ use std::net::TcpListener;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use weft_client::Expect;
 use weft_impl::context::instant;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
-use weft_platform::node::{CpuPriority, ProcessLimits};
+use weft_platform::node::{CpuPriority, KillScope, ProcessLimits, StopRule};
 use weft_testkit::cloudspec;
 use weft_types::primitives::Timestamp;
 
@@ -226,7 +227,9 @@ fn release_steps(w: &World, release_id: &str) -> Vec<StepRow> {
 ///
 /// Since cloudspec 0319367 (`story:cloudspec-goldens-single-rules`) agentd starts with its limits
 /// (2000 millis, 4096 MiB), the CPU priority `Background` and the value of its environment file,
-/// and its exec ready check `agentd status` runs on the node.
+/// and its exec ready check `agentd status` runs on the node. Since cloudspec 5aa070f
+/// (`story:cloudspec-goldens-stop-rule`) agentd starts with the golden's stop rule: a grace of
+/// 2 h and kill scope `Mixed`.
 #[test]
 fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_but_the_apply() {
     let dir = short_dir();
@@ -362,6 +365,10 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
         }
     );
     assert_eq!(spec.priority, Some(CpuPriority::Background));
+    assert_eq!(
+        spec.stop,
+        StopRule::new(Duration::from_secs(2 * 60 * 60), KillScope::Mixed)
+    );
     assert_eq!(
         spec.env.get("AGENTD_FROM_FILE").map(String::as_str),
         Some(FROM_FILE),
