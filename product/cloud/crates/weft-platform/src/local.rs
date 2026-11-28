@@ -83,6 +83,8 @@ pub mod stub {
         failures: BTreeMap<WorkloadKey, StartFailure>,
         past_grace: BTreeSet<WorkloadKey>,
         events: Vec<StubEvent>,
+        /// The process every workload's command is said to run as ([`StubWorkloads::serve_as`]).
+        process: Option<u32>,
     }
 
     impl Inner {
@@ -236,6 +238,13 @@ pub mod stub {
         pub fn events(&self) -> Vec<StubEvent> {
             self.lock().events.clone()
         }
+
+        /// Hook: the command of every workload that runs is the process `pid` (a test passes its
+        /// own, so the ports its test opened are the workload's): [`Workloads::processes`]
+        /// answers it. Without the hook, `processes` is refused `NotServed`.
+        pub fn serve_as(&self, pid: u32) {
+            self.lock().process = Some(pid);
+        }
     }
 
     impl Workloads for StubWorkloads {
@@ -330,6 +339,21 @@ pub mod stub {
                 _ => {}
             }
             Ok(inner.entry(key)?.observation())
+        }
+
+        fn processes(&self, key: &WorkloadKey) -> Result<Vec<u32>, WorkloadError> {
+            let mut inner = self.lock();
+            let running = matches!(
+                inner.entry(key)?.state,
+                WorkloadState::Starting | WorkloadState::Running
+            );
+            match inner.process {
+                Some(pid) if running => Ok(vec![pid]),
+                Some(_) => Ok(Vec::new()),
+                None => Err(WorkloadError::Shared(Refusal::NotServed {
+                    operation: "processes".to_owned(),
+                })),
+            }
         }
     }
 }

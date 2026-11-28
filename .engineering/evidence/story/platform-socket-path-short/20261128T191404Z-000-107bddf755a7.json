@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T19:14:04Z",
+  "actor": "human:operator",
+  "artifact": "story:platform-socket-path-short",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#40, merged a8157dd; main Gate run 46179581383 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46179581383"
+  }
+}

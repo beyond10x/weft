@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use weft_types::behaviour::NodeSessionStorage;
 use weft_types::nodes::{Deployer, NodeSessionState};
 use weft_types::shared::{NodeId, NodePoolId};
-use weft_types::workloads::{HostPathMount, Process, RunAs, ShapeSettings};
+use weft_types::workloads::{HostPathMount, Process, RunAs, ServedPort, ShapeSettings};
 
 use crate::Ports;
 
@@ -209,6 +209,40 @@ pub fn names_deployer(
             .into_iter()
             .flatten()
             .any(|volume| names(&volume.host_path) || names(&volume.mount))
+}
+
+/// Whether a unix or FIFO path of `ports` names [`HOME_WORD`] or [`RUNTIME_DIR_WORD`]
+/// (`story:slot-node-network`): the instance then needs its node's deployer, as for
+/// [`names_deployer`].
+pub fn ports_name_deployer(ports: Option<&[ServedPort]>) -> bool {
+    ports.into_iter().flatten().any(|port| {
+        [&port.unix, &port.fifo]
+            .into_iter()
+            .flatten()
+            .any(|path| path.contains(HOME_WORD) || path.contains(RUNTIME_DIR_WORD))
+    })
+}
+
+/// `ports` with each [`HOME_WORD`] and [`RUNTIME_DIR_WORD`] of a unix or FIFO path replaced by
+/// `deployer`'s home and runtime directory (`story:slot-node-network`).
+pub fn ports_with_deployer(
+    ports: Option<Vec<ServedPort>>,
+    deployer: &Deployer,
+) -> Option<Vec<ServedPort>> {
+    let write = |text: String| {
+        text.replace(HOME_WORD, &deployer.home)
+            .replace(RUNTIME_DIR_WORD, &deployer.runtime_dir)
+    };
+    ports.map(|ports| {
+        ports
+            .into_iter()
+            .map(|port| ServedPort {
+                unix: port.unix.map(write),
+                fifo: port.fifo.map(write),
+                ..port
+            })
+            .collect()
+    })
 }
 
 /// The deployer of `node`: the one its open session reports (the latest opened, where several

@@ -673,6 +673,7 @@ components:
         - weft.workloads.RecordInstanceResumed
         - weft.workloads.RecordInstanceRunning
         - weft.workloads.RecordInvocationStarted
+        - weft.workloads.RecordPortObservations
         - weft.workloads.RecordProcessRestarted
         - weft.workloads.RecordProcessStarted
         - weft.workloads.RecordReplicaEnded

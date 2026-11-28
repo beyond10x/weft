@@ -47,16 +47,16 @@ const USER: &str = "u";
 /// A control host with zone `z1`, the default cluster of minimum isolation `None`, pools
 /// `build-nodes` and `hosts`, the tenant path, formation `site` pinned to the cluster, its
 /// environment and the process artifact and runtime.
-struct World {
-    host: ControlHost,
-    client: Client,
-    process: ProcessWorld,
-    build_nodes: String,
-    hosts: String,
+pub(crate) struct World {
+    pub(crate) host: ControlHost,
+    pub(crate) client: Client,
+    pub(crate) process: ProcessWorld,
+    pub(crate) build_nodes: String,
+    pub(crate) hosts: String,
 }
 
 impl World {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let host = ControlHost::start();
         let client = host.client();
         let cloud_id = steps::create_cloud(&client);
@@ -108,7 +108,7 @@ impl World {
 
     /// A node of pool `pool`, joined, observed (isolation `None`), with 8 cpu and an open session
     /// that reports `deployer` (`null`: none): its identity.
-    fn node(&self, pool: &str, deployer: &Value) -> String {
+    pub(crate) fn node(&self, pool: &str, deployer: &Value) -> String {
         let node = steps::provision_pool_node(&self.client, pool);
         let joined = steps::join_node(&self.client, &node.node_id, &node.join_token);
         assert_eq!(joined["outcome"], json!("joined"), "{joined}");
@@ -163,7 +163,7 @@ impl World {
     }
 
     /// The rows of `weft.workloads.Instances` of the workload `workload_id`.
-    fn instances_of(&self, workload_id: &str) -> Vec<Value> {
+    pub(crate) fn instances_of(&self, workload_id: &str) -> Vec<Value> {
         let list = self
             .client
             .view(
@@ -204,7 +204,7 @@ fn deployer(dir: &Path) -> (Value, PathBuf) {
     )
 }
 
-fn text_of(path: &Path) -> String {
+pub(crate) fn text_of(path: &Path) -> String {
     path.to_str().expect("a UTF-8 path").to_owned()
 }
 
@@ -289,7 +289,7 @@ impl Exec for NoExec {
 
 /// Runs the follower of `node_id` on the control host of `world` on a thread of its own, with
 /// `stub` as its `workloads` port, writing its report to `report`.
-fn follow(world: &World, node_id: &str, stub: &'static StubWorkloads, report: &Path) {
+pub(crate) fn follow(world: &World, node_id: &str, stub: &'static StubWorkloads, report: &Path) {
     let client: &'static Client = Box::leak(Box::new(Client::new(world.host.address())));
     let node_id: &'static str = Box::leak(node_id.to_owned().into_boxed_str());
     let open: &'static Mutex<Report> = Box::leak(Box::new(Mutex::new(
@@ -304,7 +304,7 @@ fn follow(world: &World, node_id: &str, stub: &'static StubWorkloads, report: &P
 }
 
 /// The complete lines of the report file at `path`.
-fn lines(path: &Path) -> Vec<Value> {
+pub(crate) fn lines(path: &Path) -> Vec<Value> {
     let text = std::fs::read_to_string(path).unwrap_or_default();
     let complete = text.rfind('\n').map_or("", |end| &text[..end]);
     complete
@@ -314,7 +314,7 @@ fn lines(path: &Path) -> Vec<Value> {
 }
 
 /// Waits until `done` holds, at most [`LIMIT`]; `state` says what there was.
-fn wait_until(what: &str, state: impl Fn() -> String, done: impl Fn() -> bool) {
+pub(crate) fn wait_until(what: &str, state: impl Fn() -> String, done: impl Fn() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(
@@ -333,7 +333,7 @@ fn command(client: &Client, name: &str, actor: &str, input: Value) -> Value {
         .body
 }
 
-fn operator(client: &Client, name: &str, input: Value, outcome: &str) -> Value {
+pub(crate) fn operator(client: &Client, name: &str, input: Value, outcome: &str) -> Value {
     let body = command(client, name, OPERATOR, input);
     assert_eq!(body["outcome"], json!(outcome), "{name}: {body}");
     body
@@ -347,7 +347,7 @@ fn published(body: &Value, field: &str) -> String {
 }
 
 /// The workload of the part `part` in the apply answer `applied`.
-fn workload_of(applied: &Value, part: &str) -> String {
+pub(crate) fn workload_of(applied: &Value, part: &str) -> String {
     applied["parts"]
         .as_array()
         .expect("parts")

@@ -728,6 +728,8 @@ actors:
       - weft.workloads.RecordArtifactRejected
       - weft.workloads.RecordInstanceRunning
       - weft.workloads.RecordCheckResult
+      # story:slot-node-network: the ports an instance serves, as the node observed them.
+      - weft.workloads.RecordPortObservations
       # RecordProcessRestarted is no grant since design:components (2026-11-26): the node records a
       # restart in weft.node (RestartProcess), and the binding r9-record-process-restarted carries
       # it to workloads, so the restart has one source (§ 14 line 607).

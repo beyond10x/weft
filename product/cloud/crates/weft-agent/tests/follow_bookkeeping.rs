@@ -8,15 +8,17 @@
 //! twice), and a `Service` replica runs under the longest limits the exec port accepts.
 //!
 //! Each case runs [`Follower`] on a thread of its own against a seeded `ControlHost`, with a stub
-//! `exec` port that answers by the process's snippet. The followers loop until the test process
-//! ends.
+//! `exec` port that answers by the process's snippet, at a pass every [`CASE_PASS`] in place of the
+//! default [`PASS`](weft_agent::follow::PASS): the cases count passes, not time, so they count the
+//! same passes in a tenth of the time (`story:test-step-under-load`). The followers loop until the
+//! test process ends.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use weft_agent::follow::{Follower, PASS, RETRY_AFTER};
+use weft_agent::follow::{Follower, RETRY_AFTER};
 use weft_agent::report::Report;
 use weft_client::{Client, Expect};
 use weft_platform::node::{Exec, ExecError, ExecState, Exited, Limits, Process, RefusalClass};
@@ -29,6 +31,9 @@ use crate::seeds::{self, Seed};
 
 /// How many times the follower starts one process, the first time included.
 const ATTEMPTS: usize = 5;
+
+/// The time between two passes of a case's follower.
+const CASE_PASS: Duration = Duration::from_millis(50);
 
 /// How long a case waits for the follower.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -127,10 +132,11 @@ fn report_path(name: &str) -> PathBuf {
     path
 }
 
-/// Seeds `seed`, runs a follower of this node on a thread of its own with `stub` at the default
-/// pacing, writing to the report named `name`: the control host and the report's path.
+/// Seeds `seed`, runs a follower of this node on a thread of its own with `stub`, a pass every
+/// [`CASE_PASS`] and the default [`RETRY_AFTER`], writing to the report named `name`: the control
+/// host and the report's path.
 fn follow(seed: &Seed, stub: &'static Stub, name: &str) -> (ControlHost, PathBuf) {
-    follow_paced(seed, stub, name, PASS, RETRY_AFTER)
+    follow_paced(seed, stub, name, CASE_PASS, RETRY_AFTER)
 }
 
 /// [`follow`] with `pass` between two passes and `retry_after` passes before a refused start is
@@ -308,21 +314,13 @@ fn a_process_refused_retriable_runs_in_a_later_pass_and_the_instance_runs() {
 }
 
 /// A start refused retriable every time is started [`ATTEMPTS`] times in all, then given up: one
-/// refusal line with its code, and no further call over the passes after. The follower runs a
-/// pass every 50 ms (the default is [`PASS`]) with the default [`RETRY_AFTER`], so the case counts
-/// the same passes in a tenth of the time.
+/// refusal line with its code, and no further call over the passes after.
 #[test]
 fn a_start_refused_every_time_is_given_up_after_its_attempts() {
     let seed = with_processes(&[BUSY_ALWAYS]);
     let this = seed.this.instance_id.clone();
     let stub = Stub::leaked();
-    let (host, report) = follow_paced(
-        &seed,
-        stub,
-        "refused-always",
-        Duration::from_millis(50),
-        RETRY_AFTER,
-    );
+    let (host, report) = follow(&seed, stub, "refused-always");
 
     let lines = wait(&report, "no refusal line", |lines| {
         !refusals(lines).is_empty()

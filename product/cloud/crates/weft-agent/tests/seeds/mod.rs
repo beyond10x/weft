@@ -287,6 +287,8 @@ pub fn assigned(
             restart_policy: workload.restart_policy.clone(),
             run_as: workload.run_as.clone(),
             volumes: workload.volumes.clone(),
+            ports: workload.ports.clone(),
+            port_observations: None,
             restarts: 0,
             restarts_in_window: 0,
             backoff_seconds: None,

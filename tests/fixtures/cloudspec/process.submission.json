@@ -1,0 +1,240 @@
+{
+  "architecture": {
+    "architecture": "process",
+    "format": "cloudspec-architecture/1",
+    "parts": {
+      "node": {
+        "block": "scope",
+        "placement": {
+          "lease": {
+            "max_hours": 8
+          },
+          "pool": "build"
+        }
+      },
+      "poold": {
+        "block": "workloads",
+        "command": [
+          "poold",
+          "serve",
+          "--slots",
+          "8"
+        ],
+        "environment": {
+          "POOLD_LOG": "info",
+          "POOLD_SLOTS": 8,
+          "POOLD_VERBOSE": true
+        },
+        "in": "node",
+        "isolation": "none",
+        "kind": "process",
+        "package": {
+          "kind": "process"
+        },
+        "prestart": [
+          {
+            "command": [
+              "mkdir",
+              "-p",
+              "/srv/pool/work"
+            ]
+          },
+          {
+            "command": [
+              "chown",
+              "builder",
+              "/srv/pool/work"
+            ],
+            "privileged": true
+          }
+        ],
+        "restart": {
+          "delay": "5s",
+          "keep_down_on_exit": [
+            2,
+            78
+          ],
+          "policy": "on_failure"
+        },
+        "run_as": {
+          "user": "builder"
+        },
+        "shape": "daemon",
+        "stop": {
+          "grace": "30s",
+          "kill": "mixed"
+        }
+      },
+      "sweeper": {
+        "block": "workloads",
+        "command": [
+          "poold",
+          "sweep",
+          "--node",
+          "${instance}"
+        ],
+        "environment": {
+          "POOLD_NODE": "node-${instance}"
+        },
+        "in": "workstation",
+        "isolation": "none",
+        "kind": "process",
+        "per": "node",
+        "run_as": {
+          "user": "builder"
+        },
+        "shape": "daemon"
+      },
+      "workstation": {
+        "block": "scope",
+        "placement": {
+          "host": "workstation"
+        }
+      }
+    },
+    "summary": "Host processes with every field weft takes of one. poold, on the nodes of a leased pool, has its command, the host user it runs as, an environment of a text, a number and a Boolean, two prestart steps, its stop and its restart. sweeper runs on a named host once per node of that pool and names the node by ${instance}. generate weft maps each, the lease with loss (fixtures/weft/process.submission.json)."
+  },
+  "binding": null,
+  "coverage": {
+    "format": "cloudspec-coverage/1",
+    "steps": [
+      {
+        "counts": {
+          "mapped": 19,
+          "mapped_with_loss": 1,
+          "refused": 0
+        },
+        "entries": [
+          {
+            "note": "a scope: the containment of its parts, nothing runs of it (node)",
+            "object": "parts.node",
+            "status": "mapped"
+          },
+          {
+            "note": "a scope placed on a named host or on the nodes of a pool (node on pool build)",
+            "object": "parts.node.placement",
+            "status": "mapped",
+            "to": "cloud.workloads.DaemonSettings.node_selector weft.placement/host or weft.placement/pool"
+          },
+          {
+            "note": "the lease of a pool's machine: weft runs on the pool's nodes and holds no lease (node, at most 8 h)",
+            "object": "parts.node.placement.lease",
+            "status": "mapped_with_loss"
+          },
+          {
+            "note": "a scope: the containment of its parts, nothing runs of it (workstation)",
+            "object": "parts.workstation",
+            "status": "mapped"
+          },
+          {
+            "note": "a scope placed on a named host or on the nodes of a pool (workstation on host workstation)",
+            "object": "parts.workstation.placement",
+            "status": "mapped",
+            "to": "cloud.workloads.DaemonSettings.node_selector weft.placement/host or weft.placement/pool"
+          },
+          {
+            "note": "a program run on its scope's host (poold, workload kind process, shape daemon)",
+            "object": "parts.poold",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+          },
+          {
+            "note": "the argv of a host process (4 words)",
+            "object": "parts.poold.command",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "the host user a host process runs as (run_as) (poold as builder)",
+            "object": "parts.poold.run_as",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as"
+          },
+          {
+            "note": "the stop of a host process (grace, kill) (poold)",
+            "object": "parts.poold.stop",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.stop"
+          },
+          {
+            "note": "the restart of a host process (policy, delay, exit codes) (poold)",
+            "object": "parts.poold.restart",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.restart"
+          },
+          {
+            "note": "a command run before a host process starts (prestart) (poold)",
+            "object": "parts.poold.prestart[0]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.prestart"
+          },
+          {
+            "note": "a command run before a host process starts (prestart) (poold)",
+            "object": "parts.poold.prestart[1]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.prestart"
+          },
+          {
+            "note": "the text variables of a host process's environment (POOLD_LOG, POOLD_SLOTS, POOLD_VERBOSE)",
+            "object": "parts.poold.environment",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.environment"
+          },
+          {
+            "note": "a program run on its scope's host (sweeper, workload kind process, shape daemon)",
+            "object": "parts.sweeper",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+          },
+          {
+            "note": "the argv of a host process (4 words)",
+            "object": "parts.sweeper.command",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "the host user a host process runs as (run_as) (sweeper as builder)",
+            "object": "parts.sweeper.run_as",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as"
+          },
+          {
+            "note": "a host process per instance of a scope (sweeper per node)",
+            "object": "parts.sweeper.per",
+            "status": "mapped",
+            "to": "cloud.workloads.DaemonSettings.node_selector weft.placement/per-host or weft.placement/per-pool"
+          },
+          {
+            "note": "the instance of a scope named in a word of a host process's command or environment (${instance})",
+            "object": "parts.sweeper.command[3]",
+            "status": "mapped",
+            "to": "cloud.workloads.Process ${instance}: the name of the instance's scope node"
+          },
+          {
+            "note": "the instance of a scope named in a word of a host process's command or environment (node-${instance})",
+            "object": "parts.sweeper.environment.POOLD_NODE",
+            "status": "mapped",
+            "to": "cloud.workloads.Process ${instance}: the name of the instance's scope node"
+          },
+          {
+            "note": "the text variables of a host process's environment (POOLD_NODE)",
+            "object": "parts.sweeper.environment",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.environment"
+          }
+        ],
+        "source": {
+          "digest": "sha256:c788d845ca259c7b6565d3f4d4d0d304fd426cb162581fdf0f90fa1c699d9d9d",
+          "format": "cloudspec-architecture/1"
+        },
+        "status": "mapped_with_loss",
+        "step": "generate weft"
+      }
+    ]
+  },
+  "digests": {
+    "architecture": "sha256:c788d845ca259c7b6565d3f4d4d0d304fd426cb162581fdf0f90fa1c699d9d9d",
+    "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
+  },
+  "format": "cloudspec-weft-submission/1"
+}

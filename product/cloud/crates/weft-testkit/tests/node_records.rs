@@ -162,6 +162,8 @@ fn placed(state: &std::path::Path, workload_id: &str, node_id: &str) -> (Vec<Row
                 restart_policy: workload.restart_policy.clone(),
                 run_as: workload.run_as.clone(),
                 volumes: None,
+                ports: None,
+                port_observations: None,
                 restarts: 0,
                 restarts_in_window: 0,
                 backoff_seconds: None,
@@ -388,7 +390,12 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
 
 /// An instance in `state` on `node_id`, of one `Main` process `main`, under the restart policy
 /// `mode` (initial backoff 1 s, at most 60 s, limit 2 in the window), health `Ready`.
-fn instance_row(instance_id: &str, node_id: &str, state: InstanceState, mode: RestartMode) -> Row {
+pub(crate) fn instance_row(
+    instance_id: &str,
+    node_id: &str,
+    state: InstanceState,
+    mode: RestartMode,
+) -> Row {
     Row::Instance(InstanceSnapshot {
         state,
         data: InstanceData {
@@ -430,6 +437,8 @@ fn instance_row(instance_id: &str, node_id: &str, state: InstanceState, mode: Re
             },
             run_as: None,
             volumes: None,
+            ports: None,
+            port_observations: None,
             restarts: 0,
             restarts_in_window: 0,
             backoff_seconds: None,

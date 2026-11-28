@@ -20,6 +20,9 @@
 //!   "within-grace" | "killed" | "not-running"` ([`Report::process_stopped`]). A host directory that
 //!   failed its check before the start (`story:slot-node-host-paths`): `"refusal": "host-path"` with
 //!   `path` and `reason` ([`Report::host_path_refused`]).
+//! - the ports a running process workload plans, as the node observed them
+//!   (`story:slot-node-network`): `{"instance_id": "...", "ports": [{"name", "outcome",
+//!   "address"}]}` ([`Report::ports_observed`]).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
@@ -118,6 +121,16 @@ impl Report {
             "path": error.path.to_string_lossy(),
             "reason": error.reason,
         }))
+    }
+
+    /// The ports `instance_id` plans, as its node observed them (`story:slot-node-network`), each
+    /// with its name, its outcome and its address or path.
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn ports_observed(&mut self, instance_id: &str, ports: &[Value]) -> io::Result<()> {
+        self.line(&json!({"instance_id": instance_id, "ports": ports}))
     }
 
     /// The start of `process` of `instance_id` through the `workloads` port did not reach

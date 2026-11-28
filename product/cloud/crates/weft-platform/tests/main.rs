@@ -1,5 +1,7 @@
 //! The one integration-test binary of weft-platform.
 
+mod port_observation;
+
 /// `exec`: one process of an instance runs through the `Exec` port of the local adapter as one
 /// exec of the `substrate-daemon` the setup hook `tools/test-setup.d/20-substrate.sh` started for
 /// this test run; its socket path comes from the environment (`WEFT_SUBSTRATE_SOCKET`, a link to the
@@ -211,17 +213,27 @@ mod exec {
                     started.elapsed() < Duration::from_secs(40),
                     "the daemon recorded only {retained} events in 40 s, the case cannot build its state"
                 );
+                // The 16 round trips of a round run at once: one after another, each waited on
+                // the daemon's answer, and on a loaded host their wait added up to 23.8 s once
+                // (`story:test-step-under-load`).
+                let mut round = tokio::task::JoinSet::new();
                 for _ in 0..16 {
-                    let workspace = client
-                        .workspace()
-                        .empty()
-                        .create()
-                        .await
-                        .expect("an empty workspace is created");
-                    workspace
-                        .destroy()
-                        .await
-                        .expect("the workspace is destroyed");
+                    let client = client.clone();
+                    round.spawn(async move {
+                        let workspace = client
+                            .workspace()
+                            .empty()
+                            .create()
+                            .await
+                            .expect("an empty workspace is created");
+                        workspace
+                            .destroy()
+                            .await
+                            .expect("the workspace is destroyed");
+                    });
+                }
+                while let Some(ended) = round.join_next().await {
+                    ended.expect("a workspace was created and destroyed");
                 }
             }
         });

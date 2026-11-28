@@ -755,4 +755,19 @@ pub trait Workloads {
     ///
     /// [`WorkloadError::UnknownWorkload`], [`WorkloadError::Shared`] (`Unavailable`).
     fn observe(&self, key: &WorkloadKey) -> Result<Observation, WorkloadError>;
+
+    /// The host process ids of the workload's command, the root of its process tree first
+    /// (`story:slot-node-network`: the node reads the ports this tree serves). An adapter that
+    /// cannot name them refuses `NotServed` with the operation `processes`, the default.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkloadError::UnknownWorkload`], [`WorkloadError::Shared`] (`NotServed`,
+    /// `Unavailable`).
+    fn processes(&self, key: &WorkloadKey) -> Result<Vec<u32>, WorkloadError> {
+        let _ = key;
+        Err(WorkloadError::Shared(Refusal::NotServed {
+            operation: "processes".to_owned(),
+        }))
+    }
 }

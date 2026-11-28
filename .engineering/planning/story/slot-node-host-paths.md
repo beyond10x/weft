@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slot-node-host-paths
 kind: story
-status: active
+status: implemented
 title: Host paths, deployer paths and data links of an architecture run on the node (outline)
 relations:
 - decomposes: epic:slot-node-daemon
@@ -16,10 +16,11 @@ scope:
   path: product/cloud/crates/weft-cloudspec/src
 - confidence: inferred
   path: product/cloud/crates/weft-impl/src/behaviours
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T16:06:47Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T16:06:47Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T19:14:19Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 

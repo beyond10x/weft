@@ -1,4 +1,4 @@
-//! The three goldens are accepted, with the digests cloudspec wrote, recomputed here.
+//! The five goldens are accepted, with the digests cloudspec wrote, recomputed here.
 
 use serde_json::{json, Value};
 use weft_cloudspec::{canonical, digest, Placement, Submission};
@@ -79,8 +79,23 @@ fn workstation_is_accepted_with_its_split_binding() {
     );
 }
 
+/// The objects of the last coverage step with `status`, in the step's order.
+fn weft_objects<'a>(s: &'a Submission, status: &str) -> Vec<&'a str> {
+    let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
+    steps.last().expect("a coverage step")["entries"]
+        .as_array()
+        .expect("coverage entries")
+        .iter()
+        .filter(|entry| entry["status"] == status)
+        .filter_map(|entry| entry["object"].as_str())
+        .collect()
+}
+
+/// cloudspec 4510b4a maps `node-daemon` as a host process (its command and run_as) and both
+/// scope placements; `pool-daemon` is refused as a whole part (a field weft would drop, its
+/// socket ports), and so is the process of shape job, `build-job`.
 #[test]
-fn host_daemon_is_accepted_with_28_refused_in_the_weft_step() {
+fn host_daemon_is_accepted_with_14_mapped_and_24_refused_in_the_weft_step() {
     let s = accepted("host-daemon");
     assert_eq!(
         s.architecture_digest(),
@@ -88,10 +103,121 @@ fn host_daemon_is_accepted_with_28_refused_in_the_weft_step() {
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
-    assert_eq!(weft_counts(&s)["refused"], 28);
+    assert_eq!(
+        weft_counts(&s),
+        &json!({"mapped": 14, "mapped_with_loss": 1, "refused": 24})
+    );
+    let mapped = weft_objects(&s, "mapped");
+    for object in [
+        "parts.workstation.placement",
+        "parts.build-node.placement",
+        "parts.node-daemon",
+        "parts.node-daemon.command",
+        "parts.node-daemon.run_as",
+    ] {
+        assert!(
+            mapped.contains(&object),
+            "{object} is not mapped: {mapped:?}"
+        );
+    }
+    let refused = weft_objects(&s, "refused");
+    for object in ["parts.pool-daemon", "parts.build-job"] {
+        assert!(
+            refused.contains(&object),
+            "{object} is not refused: {refused:?}"
+        );
+    }
     assert_eq!(
         s.source_digest(),
-        "sha256:25303268d8346b841fe1f97a8a30a5b996d006e8dae0dbf9426d86bcaa5201c4"
+        "sha256:dcc9094382e1632b6d4dea64977ae6a41907ab4f3d6cfb86a8c7223c3b6207de"
+    );
+}
+
+/// The process golden: host process `poold` in scope `node` (pool `build`) and `sweeper` in
+/// scope `workstation` (host `workstation`), one per instance of `node`, naming `${instance}`;
+/// nothing is refused.
+#[test]
+fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
+    let s = accepted("process");
+    assert_eq!(
+        s.architecture_digest(),
+        "sha256:c788d845ca259c7b6565d3f4d4d0d304fd426cb162581fdf0f90fa1c699d9d9d"
+    );
+    assert_eq!(s.binding_digest(), NO_BINDING);
+    assert_eq!(s.binding(), None);
+    assert_eq!(s.architecture()["architecture"], "process");
+    assert_eq!(
+        weft_counts(&s),
+        &json!({"mapped": 19, "mapped_with_loss": 1, "refused": 0})
+    );
+    let parts = &s.architecture()["parts"];
+    let poold = &parts["poold"];
+    assert_eq!(
+        (&poold["kind"], &poold["shape"], &poold["in"]),
+        (&json!("process"), &json!("daemon"), &json!("node"))
+    );
+    let sweeper = &parts["sweeper"];
+    assert_eq!(
+        (&sweeper["kind"], &sweeper["in"], &sweeper["per"]),
+        (&json!("process"), &json!("workstation"), &json!("node"))
+    );
+    assert_eq!(
+        s.placement("node"),
+        Some(Placement::Pool("build".to_owned()))
+    );
+    assert_eq!(
+        s.placement("workstation"),
+        Some(Placement::Host("workstation".to_owned()))
+    );
+    let mapped = weft_objects(&s, "mapped");
+    for object in [
+        "parts.sweeper.per",
+        "parts.sweeper.command[3]",
+        "parts.sweeper.environment.POOLD_NODE",
+    ] {
+        assert!(
+            mapped.contains(&object),
+            "{object} is not mapped: {mapped:?}"
+        );
+    }
+    assert_eq!(
+        s.source_digest(),
+        "sha256:f108204adff67e6842a2865659f49e9f0f02b4f7a52654eb8577abd9baa478f2"
+    );
+}
+
+/// The workload-config golden: a service and an agent, each refused as a whole (weft runs
+/// neither kind), with their text environment and arguments mapped and every secret refused.
+#[test]
+fn workload_config_is_accepted_with_9_refused_in_the_weft_step() {
+    let s = accepted("workload-config");
+    assert_eq!(
+        s.architecture_digest(),
+        "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee"
+    );
+    assert_eq!(s.binding_digest(), NO_BINDING);
+    assert_eq!(s.binding(), None);
+    assert_eq!(s.architecture()["architecture"], "workload-config");
+    assert_eq!(
+        weft_counts(&s),
+        &json!({"mapped": 5, "mapped_with_loss": 0, "refused": 9})
+    );
+    assert_eq!(
+        weft_objects(&s, "mapped"),
+        [
+            "parts.shop",
+            "parts.api.environment",
+            "parts.api.args",
+            "parts.assistant.environment",
+            "parts.assistant.args"
+        ]
+    );
+    let refused = weft_objects(&s, "refused");
+    assert!(refused.contains(&"parts.api"), "{refused:?}");
+    assert!(refused.contains(&"parts.assistant"), "{refused:?}");
+    assert_eq!(
+        s.source_digest(),
+        "sha256:bb92833358e73bec3e12aea389c0e395f328c37d7f6e42bc42ec811397916a78"
     );
 }
 

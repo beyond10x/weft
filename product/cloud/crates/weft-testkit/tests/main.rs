@@ -1,10 +1,13 @@
 //! The one integration-test binary of weft-testkit.
 
 mod cloudspec_apply;
+mod cloudspec_apply_args;
+mod cloudspec_goldens;
 mod cloudspec_snippet;
 mod cloudspec_submit;
 mod host_paths;
 mod job_run;
+mod network;
 mod node_records;
 mod placement;
 mod plan_apply;

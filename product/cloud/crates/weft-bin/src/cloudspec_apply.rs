@@ -6,7 +6,11 @@
 //! The control host defines one workload per part with a fixed profile per part kind: the
 //! snippet's ([`SNIPPET`]) and the host process's ([`PROCESS`], `story:slot-node-process`: shape
 //! `Daemon`, isolation `None`, and the part's `run_as`, `prestart`, `stop`, `restart` and
-//! `volumes`). In one unit ([`Host::unit`]):
+//! `volumes`); the `Main` process runs the part's `command` words followed by its `args`
+//! (`story:cloudspec-apply-args`). Every part, link and border entry is read as the submission's
+//! coverage maps it: what the coverage marks `refused` (`parts.<key>`, `parts.<key>.volumes[0]`,
+//! `parts.<key>.ports[0]`, `links[4]`, `border.<part>`, ...) is neither checked nor applied
+//! ([`Refused`]). In one unit ([`Host::unit`]):
 //!
 //! - the plan must name a source, else `422` `{"refusal": "PlanNotFromCloudspec"}` and no
 //!   command runs (a plan the caller's scope does not hold is left to `ApplyPlan`'s refusal);
@@ -21,6 +25,13 @@
 //! - a process part's `volumes` entry with a `mount` other than `same` is answered `422`
 //!   `{"refusal": "MountNotSame", "part", "host_path", "mount"}` and no command runs
 //!   (`story:slot-node-host-paths`: isolation `None` sees the host without a mount, [`mounts`]);
+//! - the network is checked (`story:slot-node-network`): a process part's port with `activation:
+//!   socket` is answered `422` `{"refusal": "SocketActivationUnsupported", "part", "port"}`
+//!   ([`activations`]); each link must be carried by a served port ([`carriers`]: its `to_port` on
+//!   the target, else the serving end's TCP port of the link's protocol), else `422` `{"refusal":
+//!   "LinkPortNotServed", "link", "to_port" | "protocol"}`; an egress whose `link` names no link is
+//!   answered `422` `{"refusal": "EgressLinkMissing", "part", "egress"}` ([`egress`]); in each
+//!   case no command runs;
 //! - `weft.deployments.ApplyPlan`, as the caller;
 //! - for each part with `block: workloads` and `kind: snippet` or `kind: process` whose
 //!   `parts.<key>` the coverage does not mark `refused`, in key order, as the caller:
@@ -29,15 +40,21 @@
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
 //!   plan's revision and environment; then, as `weft.actors.ReleaseController` of the plan's
 //!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica);
-//! - each link that moves data (`data: push | pull | both`), with `weft.architecture.AddLink` as
-//!   the caller, its ends added as components where the formation has none of that name
-//!   ([`record_links`], `story:slot-node-host-paths`): recorded only, nothing moves data;
+//! - each link the coverage does not refuse, with `weft.architecture.AddLink` as the caller on
+//!   the port that carries it, its ends added as components where the formation has none of
+//!   that name ([`record_links`],
+//!   `story:slot-node-host-paths` for the data links, `story:slot-node-network`; a link carried by
+//!   a unix or FIFO port is kept by hand, which `AddLink` cannot take): recorded only, weft moves
+//!   no data (the parts move it over the carrier);
+//! - each part of the `border` with `weft.architecture.AddToBorder` ([`record_border`]), and each
+//!   egress destination `<host>:<port>` as an `egress` claim of its part's component with
+//!   `weft.claims.DeclareClaim` ([`declare_egress`]), as the caller;
 //! - as the controller, `weft.deployments.StartRelease` and `weft.deployments.StartReleaseStep`
 //!   of position 1 with its workload. With no such part the release stays `Planned`.
 //!
 //! A command that refuses makes the unit commit nothing, and the route answers its refusal.
 //! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
-//! "links": [...]}`.
+//! "links": [...], "border": [...], "claims": [...]}`.
 //! Steps after position 1 stay `Pending`: nothing completes a rollout step of a Job yet.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,7 +75,7 @@ use weft_types::behaviour::{
 use weft_types::deployments::PlanSnapshot;
 use weft_types::infrastructure::{NodePoolState, NodeState};
 use weft_types::primitives::Uuid;
-use weft_types::shared::PlanId;
+use weft_types::shared::{ComponentId, FormationId, LinkId, PlanId};
 use weft_types::workloads::RuntimeState;
 
 /// The path of an apply is `<PLANS><plan_id><APPLY>`.
@@ -198,12 +215,17 @@ pub fn apply(
             Some(plan) => Some(source_file(ports, plan)?),
             None => None,
         };
-        let selectors = match &submission {
+        let (selectors, network) = match &submission {
             Some(submission) => {
                 mounts(submission)?;
-                selectors(ports, submission)?
+                activations(submission)?;
+                let network = Network {
+                    carriers: carriers(submission)?,
+                    egress: egress(submission)?,
+                };
+                (selectors(ports, submission)?, network)
             }
-            None => BTreeMap::new(),
+            None => (BTreeMap::new(), Network::default()),
         };
         let mut sender = Sender {
             unit,
@@ -223,18 +245,27 @@ pub fn apply(
             ));
         };
         let release_id = published(&applied, "release_id");
-        roll_out(&mut sender, &plan, &submission, &selectors, &release_id)
+        roll_out(
+            &mut sender,
+            &plan,
+            &submission,
+            &selectors,
+            &network,
+            &release_id,
+        )
     })
 }
 
 /// Defines, assigns and steps every snippet and process part of `submission` (a process part's
-/// `node_selector` from `selectors`), then starts the release and its first step: the route's
-/// answer, or the refusal of the command that refused.
+/// `node_selector` from `selectors`), records its links on their carriers, its border and its
+/// egress claims (`network`), then starts the release and its first step: the route's answer, or
+/// the refusal of the command that refused.
 fn roll_out(
     sender: &mut Sender<'_, '_, '_>,
     plan: &PlanSnapshot,
     submission: &Submission,
     selectors: &BTreeMap<String, BTreeMap<String, String>>,
+    network: &Network,
     release_id: &str,
 ) -> Result<Response, Response> {
     let plan = &plan.data;
@@ -313,7 +344,16 @@ fn roll_out(
             "step_id": step_id,
         }));
     }
-    let links = record_links(sender, submission, formation_id, scope_id)?;
+    let links = record_links(
+        sender,
+        submission,
+        &network.carriers,
+        formation_id,
+        scope_id,
+    )?;
+    let border = record_border(sender, submission, formation_id, scope_id)?;
+    let identity = |key: &str| format!("{scope_id}/{formation_id}/{environment_id}/{key}");
+    let claims = declare_egress(sender, &network.egress, scope_id, identity)?;
     if let Some(first) = rolled.first() {
         sender.as_controller(
             &controller,
@@ -329,40 +369,287 @@ fn roll_out(
     Ok(Response::new(
         202,
         http::JSON,
-        json!({"outcome": "applied", "release_id": release_id, "parts": rolled, "links": links})
-            .to_string(),
+        json!({
+            "outcome": "applied",
+            "release_id": release_id,
+            "parts": rolled,
+            "links": links,
+            "border": border,
+            "claims": claims,
+        })
+        .to_string(),
     ))
 }
 
-/// Records each link of `submission` that moves data (`data: push | pull | both`,
-/// `story:slot-node-host-paths`) with `weft.architecture.AddLink`, as the caller: its two ends
-/// (`from`, `to`) as components of the formation (a component of that name is reused, else
-/// `weft.architecture.AddComponent` adds it: an actor part such as `agent-session` has no
-/// workload), its protocol (`ssh` is `Ssh`), the port of the link ([`link_port`]) and its
-/// direction. A link of the formation with the same ends, protocol, port and direction is kept,
-/// not added again. Nothing moves data: the record is all. The links recorded, in the
-/// architecture's order: `{"from", "to", "data", "link_id"}`.
+/// What an apply checked of the network of a submission before any command runs
+/// (`story:slot-node-network`): the port that carries each link, in the architecture's order, and
+/// the egress destinations `<host>:<port>` of each part.
+#[derive(Default)]
+struct Network {
+    carriers: Vec<Carrier>,
+    egress: Vec<Egress>,
+}
+
+/// The served port that carries one link: its name on the serving end, its TCP port (0 for a
+/// unix or FIFO port) and the protocol word it names, if any.
+struct Carrier {
+    name: String,
+    port: i64,
+    protocol: Option<String>,
+    path: bool,
+}
+
+/// One egress destination `<host>:<port>` of the part `part`.
+struct Egress {
+    part: String,
+    host: String,
+    port: i64,
+}
+
+/// The name of `link` in refusals and in an egress's `link`: `<from> -> <to> carries <carries>`,
+/// as cloudspec writes it.
+fn link_name(link: &Value) -> String {
+    let word = |field: &str| link.get(field).and_then(Value::as_str).unwrap_or_default();
+    format!(
+        "{} -> {} carries {}",
+        word("from"),
+        word("to"),
+        word("carries")
+    )
+}
+
+/// The links of `submission`'s architecture, in its order, as its coverage maps them
+/// ([`Refused::applied`]): a link it marks `refused` (`links[<n>]`) is left out, so it is
+/// neither checked for a carrier nor recorded.
+fn links(submission: &Submission) -> Vec<Value> {
+    let refused = Refused::of(submission);
+    submission
+        .architecture()
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(n, link)| refused.applied(&format!("links[{n}]"), link))
+        .collect()
+}
+
+/// The ports the part `key` serves: the `ports` of a part with `block: workloads`, as its
+/// coverage maps them (a refused part serves none, a refused `parts.<key>.ports[<n>]` is not
+/// served); none for any other part (an actor serves nothing).
+fn served(submission: &Submission, key: &str) -> Vec<Value> {
+    Refused::of(submission)
+        .part(submission, key)
+        .filter(|part| part.get("block").and_then(Value::as_str) == Some("workloads"))
+        .and_then(|part| part.get("ports").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+/// The TCP port of a `ports` entry (`port`, or `tcp`), absent for a unix or FIFO port.
+fn tcp_port(port: &Value) -> Option<i64> {
+    port.get("port")
+        .or_else(|| port.get("tcp"))
+        .and_then(Value::as_i64)
+}
+
+/// The protocol word of a `ports` entry.
+fn protocol_of(port: &Value) -> Option<&str> {
+    port.get("protocol").and_then(Value::as_str)
+}
+
+/// The carrier of `port`, a `ports` entry.
+fn carrier_of(port: &Value) -> Carrier {
+    let text = |field: &str| port.get(field).and_then(Value::as_str).map(str::to_owned);
+    Carrier {
+        name: text("name").unwrap_or_default(),
+        port: tcp_port(port).unwrap_or(0),
+        protocol: text("protocol"),
+        path: tcp_port(port).is_none(),
+    }
+}
+
+/// The port that carries each link of `submission` the coverage does not refuse ([`links`]), in
+/// its order (`story:slot-node-network`):
+///
+/// - `to_port: <name>` names a port of the target part;
+/// - otherwise the serving end (the target; the caller of a link with `data: pull`, which the
+///   receiver pulls from) carries it on its served TCP port whose `protocol` equals the link's,
+///   or on its only TCP port when that one names no protocol.
+///
+/// The first link no served port carries is the route's `422` `{"refusal": "LinkPortNotServed",
+/// "link", "to_port"}` (or `"protocol"`), before any command runs.
+fn carriers(submission: &Submission) -> Result<Vec<Carrier>, Response> {
+    links(submission)
+        .iter()
+        .map(|link| {
+            let word = |field: &str| link.get(field).and_then(Value::as_str);
+            if let Some(to_port) = word("to_port") {
+                return served(submission, word("to").unwrap_or_default())
+                    .iter()
+                    .find(|port| port.get("name").and_then(Value::as_str) == Some(to_port))
+                    .map(carrier_of)
+                    .ok_or_else(|| {
+                        not_served(json!({"link": link_name(link), "to_port": to_port}))
+                    });
+            }
+            let protocol = word("protocol");
+            let serving = if word("data") == Some("pull") {
+                word("from")
+            } else {
+                word("to")
+            };
+            let tcp: Vec<Value> = served(submission, serving.unwrap_or_default())
+                .into_iter()
+                .filter(|port| tcp_port(port).is_some())
+                .collect();
+            tcp.iter()
+                .find(|port| protocol.is_some() && protocol_of(port) == protocol)
+                .or_else(|| match tcp.as_slice() {
+                    [only] if protocol_of(only).is_none() => Some(only),
+                    _ => None,
+                })
+                .map(carrier_of)
+                .ok_or_else(|| not_served(json!({"link": link_name(link), "protocol": protocol})))
+        })
+        .collect()
+}
+
+/// The `422` `LinkPortNotServed` with the members of `refusal`.
+fn not_served(mut refusal: Value) -> Response {
+    refusal["refusal"] = json!("LinkPortNotServed");
+    Response::new(422, http::JSON, refusal.to_string())
+}
+
+/// Refuses a socket-activated port (`story:slot-node-network`): a process part's port with
+/// `activation: socket` is the route's `422` `{"refusal": "SocketActivationUnsupported", "part",
+/// "port"}` (the first, in key order), before any command runs. weft makes no socket for a
+/// process: the process makes its own.
+fn activations(submission: &Submission) -> Result<(), Response> {
+    for (key, part) in parts(submission, &PROCESS) {
+        for port in part
+            .get("ports")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let activation = port.get("activation").and_then(Value::as_str);
+            if activation.map(variant).as_deref() == Some("Socket") {
+                return Err(Response::new(
+                    422,
+                    http::JSON,
+                    json!({
+                        "refusal": "SocketActivationUnsupported",
+                        "part": key,
+                        "port": port.get("name"),
+                    })
+                    .to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The egress destinations of each process part (`story:slot-node-network`), in key order:
+///
+/// - an entry with `link:` names a link of the architecture (its `<from> -> <to> carries
+///   <carries>`), which is admitted with the links (one the coverage refuses is named, so the
+///   entry is not refused, and is not recorded); an entry whose `link` names none, or that
+///   names a part (`to:`) without a link, is the route's `422` `{"refusal": "EgressLinkMissing",
+///   "part", "egress"}`;
+/// - an entry named `<host>:<port>` is a destination, declared as an `egress` claim of the part;
+///   any other entry is the route's `422` `{"refusal": "EgressUnreadable", "part", "egress"}`.
+///
+/// Both before any command runs.
+fn egress(submission: &Submission) -> Result<Vec<Egress>, Response> {
+    let names: BTreeSet<String> = submission
+        .architecture()
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(link_name)
+        .collect();
+    let mut destinations = Vec::new();
+    for (key, part) in parts(submission, &PROCESS) {
+        for entry in part
+            .get("egress")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = entry
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let refused = |refusal: &str| {
+                Response::new(
+                    422,
+                    http::JSON,
+                    json!({"refusal": refusal, "part": key, "egress": name}).to_string(),
+                )
+            };
+            match entry.get("link").and_then(Value::as_str) {
+                Some(link) if names.contains(link) => continue,
+                Some(_) => return Err(refused("EgressLinkMissing")),
+                None if entry.get("to").is_some() => return Err(refused("EgressLinkMissing")),
+                None => {}
+            }
+            let (host, port) = name
+                .rsplit_once(':')
+                .and_then(|(host, port)| Some((host, port.parse::<i64>().ok()?)))
+                .filter(|(host, _)| !host.is_empty())
+                .ok_or_else(|| refused("EgressUnreadable"))?;
+            destinations.push(Egress {
+                part: key.clone(),
+                host: host.to_owned(),
+                port,
+            });
+        }
+    }
+    Ok(destinations)
+}
+
+/// Records each link of `submission` with `weft.architecture.AddLink`, as the caller, on the port
+/// that carries it (`carriers`, in the same order; `story:slot-node-network`, data links since
+/// `story:slot-node-host-paths`): its two ends (`from`, `to`) as components of the formation (a
+/// component of that name is reused, else `weft.architecture.AddComponent` adds it: an actor part
+/// such as `agent-session` has no workload), its protocol (the link's, else the carrier's, else
+/// `tcp`; `ssh` is `Ssh`), the carrier's TCP port and the direction of a data link; the carrier's
+/// name is kept beside the link ([`weft_impl::links::set_to_port`]). A link carried by a unix or
+/// FIFO port is kept by hand with protocol `Tcp` and port 0
+/// ([`weft_impl::links::add_carried_by_path`]): the vendored `Link` names neither, and `AddLink`
+/// takes no port below 1. A link of the formation with the same ends, protocol, port and
+/// direction is kept, not added again.
+/// weft moves no data: the parts move it over the carrier. The links recorded, in the
+/// architecture's order: `{"from", "to", "data", "link_id", "port", "to_port"}`.
 fn record_links(
     sender: &mut Sender<'_, '_, '_>,
     submission: &Submission,
+    carriers: &[Carrier],
     formation_id: &str,
     scope_id: &str,
 ) -> Result<Vec<Value>, Response> {
     let mut recorded = Vec::new();
-    let links = submission
-        .architecture()
-        .get("links")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for link in links.iter().filter(|link| link.get("data").is_some()) {
-        let word = |field: &str| link.get(field).and_then(Value::as_str).unwrap_or_default();
-        let (from, to) = (word("from"), word("to"));
+    for (link, carrier) in links(submission).iter().zip(carriers) {
+        let word = |field: &str| link.get(field).and_then(Value::as_str);
+        let (from, to) = (
+            word("from").unwrap_or_default(),
+            word("to").unwrap_or_default(),
+        );
         let caller = component_or_added(sender, formation_id, scope_id, from)?;
         let target = component_or_added(sender, formation_id, scope_id, to)?;
-        let protocol = variant(word("protocol"));
-        let data = variant(word("data"));
-        let port = link_port(submission, link);
+        let protocol = if carrier.path {
+            "Tcp".to_owned()
+        } else {
+            variant(
+                word("protocol")
+                    .or(carrier.protocol.as_deref())
+                    .unwrap_or("tcp"),
+            )
+        };
+        let data = word("data").map(variant);
+        let port = carrier.port;
         let held = weft_impl::links::list(sender.ports)
             .into_iter()
             .find(|row| {
@@ -372,11 +659,22 @@ fn record_links(
                     && row.target_component_id.0 .0 == target
                     && format!("{:?}", row.protocol) == protocol
                     && row.port.0 == port
-                    && row.data.as_ref().map(|data| format!("{data:?}")).as_deref()
-                        == Some(data.as_str())
+                    && row.data.as_ref().map(|data| format!("{data:?}")) == data
             });
         let link_id = match held {
             Some(row) => row.data.link_id.0 .0,
+            None if carrier.path => {
+                weft_impl::links::add_carried_by_path(
+                    sender.ports,
+                    &FormationId(Uuid(formation_id.to_owned())),
+                    &ComponentId(Uuid(caller.clone())),
+                    &ComponentId(Uuid(target.clone())),
+                    data.as_deref(),
+                    &carrier.name,
+                )
+                .0
+                 .0
+            }
             None => published(
                 &sender.send(
                     "weft.architecture.AddLink",
@@ -393,9 +691,95 @@ fn record_links(
                 "link_id",
             ),
         };
-        recorded.push(json!({"from": from, "to": to, "data": data, "link_id": link_id}));
+        weft_impl::links::set_to_port(sender.ports, &LinkId(Uuid(link_id.clone())), &carrier.name);
+        recorded.push(json!({
+            "from": from,
+            "to": to,
+            "data": data,
+            "link_id": link_id,
+            "port": port,
+            "to_port": carrier.name,
+        }));
     }
     Ok(recorded)
+}
+
+/// Puts each part of the architecture's `border` on the formation's border with
+/// `weft.architecture.AddToBorder`, as the caller (`story:slot-node-network`), its component
+/// added where the formation has none of that name. No route is added: an edge endpoint would
+/// name one. An entry the coverage refuses (`border.<part>`, as cloudspec names a border entry;
+/// `border` refuses them all) is left out. The parts put on the border, in the architecture's
+/// order.
+fn record_border(
+    sender: &mut Sender<'_, '_, '_>,
+    submission: &Submission,
+    formation_id: &str,
+    scope_id: &str,
+) -> Result<Vec<String>, Response> {
+    let refused = Refused::of(submission);
+    let names: Vec<String> = submission
+        .architecture()
+        .get("border")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| !refused.contains("border") && !refused.contains(&format!("border.{name}")))
+        .map(str::to_owned)
+        .collect();
+    for name in &names {
+        let component_id = component_or_added(sender, formation_id, scope_id, name)?;
+        sender.send(
+            "weft.architecture.AddToBorder",
+            json!({"formation_id": formation_id, "scope_id": scope_id, "component_id": component_id}),
+        )?;
+    }
+    Ok(names)
+}
+
+/// The resource class of an egress claim.
+const EGRESS_CLASS: &str = "egress";
+
+/// Declares each egress destination with `weft.claims.DeclareClaim`, as the caller
+/// (`story:slot-node-network`): class [`EGRESS_CLASS`], amount 1, sharing `Exclusive`, held by
+/// the component of its part (`ComponentHolder`, the workload identity `identity` gives the part),
+/// allowing that one host and port. Under isolation `None` nothing enforces it: the claim is what
+/// a confined level enforces later. The claims declared: `{"part", "host", "port", "claim_id"}`.
+fn declare_egress(
+    sender: &mut Sender<'_, '_, '_>,
+    egress: &[Egress],
+    scope_id: &str,
+    identity: impl Fn(&str) -> String,
+) -> Result<Vec<Value>, Response> {
+    let mut declared = Vec::new();
+    for destination in egress {
+        let claim_id = published(
+            &sender.send(
+                "weft.claims.DeclareClaim",
+                json!({
+                    "scope_id": scope_id,
+                    "holder": {"kind": "component", "value": {"identity": identity(&destination.part)}},
+                    "class_name": EGRESS_CLASS,
+                    "amount": 1,
+                    "sharing": "Exclusive",
+                    "device_model": null,
+                    "volume_id": null,
+                    "filesystem_id": null,
+                    "bucket_id": null,
+                    "domain_name": null,
+                    "egress_allow": [{"host": destination.host, "port": destination.port}],
+                }),
+            )?,
+            "claim_id",
+        );
+        declared.push(json!({
+            "part": destination.part,
+            "host": destination.host,
+            "port": destination.port,
+            "claim_id": claim_id,
+        }));
+    }
+    Ok(declared)
 }
 
 /// The component of `formation_id` named `name`, added with `weft.architecture.AddComponent` as
@@ -416,46 +800,6 @@ fn component_or_added(
         )?,
         "component_id",
     ))
-}
-
-/// The port of `link` (`weft.edge.Port`): the port its `to_port` names on the target part; else
-/// the port named after its protocol (`ssh`) on the target, then on the caller; else the
-/// protocol's own port (`ssh` 22, `http` 80); else 0.
-fn link_port(submission: &Submission, link: &Value) -> i64 {
-    let parts = submission.architecture().get("parts");
-    let ports = |end: &str| {
-        link.get(end)
-            .and_then(Value::as_str)
-            .and_then(|key| parts.and_then(|parts| parts.get(key)))
-            .and_then(|part| part.get("ports"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let named = |end: &str, name: &str| {
-        ports(end)
-            .iter()
-            .find(|port| port.get("name").and_then(Value::as_str) == Some(name))
-            .and_then(|port| {
-                port.get("port")
-                    .or_else(|| port.get("tcp"))
-                    .and_then(Value::as_i64)
-            })
-    };
-    let protocol = link
-        .get("protocol")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    link.get("to_port")
-        .and_then(Value::as_str)
-        .and_then(|name| named("to", name))
-        .or_else(|| named("to", protocol))
-        .or_else(|| named("from", protocol))
-        .unwrap_or(match protocol {
-            "ssh" => 22,
-            "http" => 80,
-            _ => 0,
-        })
 }
 
 /// Refuses a process part whose host directory is seen elsewhere than at its own path
@@ -577,32 +921,92 @@ fn source_file(ports: &Ports, plan: &PlanSnapshot) -> Result<Submission, Respons
     Submission::read(&bytes).map_err(|_| unreadable())
 }
 
-/// The parts of `profile`'s kind in `submission`, by key, without those its coverage marks
-/// `refused` (an entry `parts.<key>` with status `refused`).
+/// What the coverage of a submission marks `refused` (`story:cloudspec-apply-args`): the `object`
+/// of each entry with status `refused`, the path of a construct of the architecture, such as
+/// `parts.<key>`, `parts.<key>.volumes[0]`, `parts.<key>.ports[0]`,
+/// `parts.<key>.environment.<NAME>`, `links[4]` or `border.<part>`. The apply applies none of
+/// them: it reads every part and link through [`Refused::applied`] and every border entry through
+/// [`Refused::contains`].
+struct Refused(BTreeSet<String>);
+
+impl Refused {
+    fn of(submission: &Submission) -> Self {
+        Refused(
+            submission
+                .coverage()
+                .get("steps")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|step| step.get("entries").and_then(Value::as_array))
+                .flatten()
+                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("refused"))
+                .filter_map(|entry| entry.get("object").and_then(Value::as_str))
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+
+    /// Whether the coverage refuses `path`.
+    fn contains(&self, path: &str) -> bool {
+        self.0.contains(path)
+    }
+
+    /// `value`, found at `path`, without what the coverage refuses: `None` when it refuses
+    /// `path` itself; else each member `name` of an object (path `<path>.<name>`) and each
+    /// element `n` of a list (path `<path>[<n>]`, `n` its place in the submission) is kept as
+    /// this answers for it, and a list that loses all its elements so is dropped from its
+    /// object, as if the submission had not named it.
+    fn applied(&self, path: &str, value: &Value) -> Option<Value> {
+        if self.contains(path) {
+            return None;
+        }
+        Some(match value {
+            Value::Object(members) => members
+                .iter()
+                .filter_map(|(name, member)| {
+                    let kept = self.applied(&format!("{path}.{name}"), member)?;
+                    let emptied = matches!(
+                        (member, &kept),
+                        (Value::Array(before), Value::Array(after))
+                            if after.is_empty() && !before.is_empty()
+                    );
+                    (!emptied).then(|| (name.clone(), kept))
+                })
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+            Value::Array(elements) => elements
+                .iter()
+                .enumerate()
+                .filter_map(|(n, element)| self.applied(&format!("{path}[{n}]"), element))
+                .collect(),
+            scalar => scalar.clone(),
+        })
+    }
+
+    /// The part `key` of `submission` as [`Refused::applied`] answers for `parts.<key>`.
+    fn part(&self, submission: &Submission, key: &str) -> Option<Value> {
+        let part = submission.architecture().get("parts")?.get(key)?;
+        self.applied(&format!("parts.{key}"), part)
+    }
+}
+
+/// The parts of `profile`'s kind in `submission`, by key, as its coverage maps them
+/// ([`Refused::applied`]): a part it marks `refused` (`parts.<key>`) is left out, and so is
+/// whatever it refuses inside a part it maps (`parts.<key>.volumes[0]`, ...).
 fn parts(submission: &Submission, profile: &Profile) -> Vec<(String, Value)> {
-    let refused: BTreeSet<&str> = submission
-        .coverage()
-        .get("steps")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|step| step.get("entries").and_then(Value::as_array))
-        .flatten()
-        .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("refused"))
-        .filter_map(|entry| entry.get("object").and_then(Value::as_str))
-        .collect();
+    let refused = Refused::of(submission);
     let mut parts: Vec<(String, Value)> = submission
         .architecture()
         .get("parts")
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .filter(|(key, part)| {
+        .filter(|(_, part)| {
             part.get("block").and_then(Value::as_str) == Some("workloads")
                 && part.get("kind").and_then(Value::as_str) == Some(profile.part_kind)
-                && !refused.contains(format!("parts.{key}").as_str())
         })
-        .map(|(key, part)| (key.clone(), part.clone()))
+        .filter_map(|(key, _)| Some((key.clone(), refused.part(submission, key)?)))
         .collect();
     parts.sort_by(|a, b| a.0.cmp(&b.0));
     parts
@@ -739,7 +1143,7 @@ fn define_workload(
         "processes": [{
             "name": profile.process,
             "role": "Main",
-            "command": part.get("command").cloned().unwrap_or_else(|| json!([])),
+            "command": command(part),
             "environment": environment(part.get("environment")),
             "checks": [],
         }],
@@ -752,8 +1156,50 @@ fn define_workload(
         input["stop"] = stop(part.get("stop"));
         input["restart"] = restart(part.get("restart"));
         input["volumes"] = volumes(part.get("volumes"));
+        input["ports"] = served_ports(part.get("ports"));
     }
     input
+}
+
+/// The command of a part's `Main` process (`story:cloudspec-apply-args`): its `command` words
+/// followed by its `args` (cloudspec maps both to `cloud.workloads.Process.command`); `[]` for a
+/// part that names neither. A `command` that is not a list is passed unchanged, for
+/// `DefineWorkload` to refuse.
+fn command(part: &Value) -> Value {
+    let mut command = part.get("command").cloned().unwrap_or_else(|| json!([]));
+    if let (Value::Array(words), Some(Value::Array(args))) = (&mut command, part.get("args")) {
+        words.extend(args.iter().cloned());
+    }
+    command
+}
+
+/// A part's `ports` as `weft.workloads.ServedPort`s, in list order (`story:slot-node-network`):
+/// `name`, the TCP `port`, the `unix` or `fifo` path unchanged (`${home}` and `${runtime_dir}` are
+/// written at instance creation), `protocol`, and `bind` and `activation` by their variant names
+/// (`loopback` is `Loopback`). No ports: none.
+fn served_ports(ports: Option<&Value>) -> Value {
+    let Some(Value::Array(ports)) = ports else {
+        return Value::Null;
+    };
+    if ports.is_empty() {
+        return Value::Null;
+    }
+    ports
+        .iter()
+        .map(|port| {
+            let word = |field: &str| port.get(field).and_then(Value::as_str).map(variant);
+            json!({
+                "name": port.get("name"),
+                "tcp": port.get("tcp"),
+                "port": port.get("port"),
+                "unix": port.get("unix"),
+                "fifo": port.get("fifo"),
+                "bind": word("bind"),
+                "protocol": port.get("protocol"),
+                "activation": word("activation"),
+            })
+        })
+        .collect()
 }
 
 /// A part's `volumes` as `weft.workloads.HostPathMount`s, in list order

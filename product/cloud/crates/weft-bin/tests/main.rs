@@ -18,6 +18,24 @@ mod arguments {
     }
 }
 
+/// The union the host serves at `/openapi.json` is made on its first request, not at the start
+/// (`story:test-step-under-load`), so whether the two generated documents join is checked here:
+/// a schema, entity or path the two declare differently fails this build's tests.
+mod contract {
+    use weft_bin::contract::Contract;
+
+    #[test]
+    fn the_two_generated_documents_join_into_one_union() {
+        let contract = Contract::new();
+        let union = contract.union().unwrap_or_else(|error| panic!("{error}"));
+        let union: serde_json::Value = serde_json::from_str(union).expect("the union is JSON");
+        let paths = union["paths"].as_object().expect("paths");
+        for path in ["/weft/commands/CreateTenant", "/weft/commands/CreateCloud"] {
+            assert!(paths.contains_key(path), "the union lacks {path}");
+        }
+    }
+}
+
 /// Where the caller header is trusted, the host listens on loopback only.
 mod listen {
     use weft_bin::listen_addresses;

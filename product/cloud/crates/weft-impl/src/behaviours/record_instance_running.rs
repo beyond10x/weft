@@ -4,9 +4,13 @@
 //!
 //! 1. the row the input names: `no-such-instance`;
 //! 2. the present-related refusal `wrong-node` (the instance is on no node, or on another);
-//! 3. `running-ready` for a `Starting` instance with health `Starting` none of whose processes
+//! 3. `running-ready` for a `Starting` instance with health `Starting` that plans no port, or
+//!    whose recorded port observations are present and name no `PortNotObserved`
+//!    (`story:slot-node-network`; `story:ports-ready-either-order`: the node agent starts the
+//!    process before it records it running, so `RecordPortObservations` may come first, and
+//!    whichever of the two comes second makes the instance Ready), and none of whose processes
 //!    declares a `Ready` check: it reads `Running`, health `Ready` and `ready`, and
-//!    `InstanceRunning` and `InstanceReady` are published (nothing else would make it ready);
+//!    `InstanceRunning` and `InstanceReady` are published;
 //! 4. `running`, the move `run` from `Starting` otherwise: it reads `Running`, its health as it
 //!    was, and `InstanceRunning` is published;
 //! 5. `wrong-state` from any other state.
@@ -16,7 +20,8 @@ use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::RecordInstanceRunningBehavior;
 use weft_types::workloads::{
     CheckRole, InstanceHealth, InstanceReady, InstanceRunning, InstanceState, NotFound,
-    RecordInstanceRunning, RecordInstanceRunningOutcome, StateConflict, WrongNode,
+    PortObservationOutcome, RecordInstanceRunning, RecordInstanceRunningOutcome, StateConflict,
+    WrongNode,
 };
 
 use crate::Ports;
@@ -44,7 +49,18 @@ impl RecordInstanceRunningBehavior for Ports {
                 .iter()
                 .any(|check| check.role == CheckRole::Ready)
         });
-        let ready = instance.data.health == InstanceHealth::Starting && !ready_check;
+        let ports_served = instance.data.ports.is_none()
+            || instance
+                .data
+                .port_observations
+                .as_ref()
+                .is_some_and(|observations| {
+                    observations.iter().all(|observation| {
+                        observation.outcome != PortObservationOutcome::PortNotObserved
+                    })
+                });
+        let ready =
+            instance.data.health == InstanceHealth::Starting && ports_served && !ready_check;
         instance.state = InstanceState::Running;
         if ready {
             instance.data.health = InstanceHealth::Ready;
