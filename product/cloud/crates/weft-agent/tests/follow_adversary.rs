@@ -4,8 +4,10 @@
 //! through a lost answer, a lost request and a refused exec.
 //!
 //! Each case runs [`Follower`] on a thread of its own against a seeded `ControlHost`, with a stub
-//! `exec` port; a relay between the follower and the control host loses one exchange where a case
-//! says so. The followers loop until the test process ends.
+//! `exec` port, at a pass every [`CASE_PASS`] in place of the default
+//! [`PASS`](weft_agent::follow::PASS) (the cases count passes, not time;
+//! `story:test-step-under-load`); a relay between the follower and the control host loses one
+//! exchange where a case says so. The followers loop until the test process ends.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -15,13 +17,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use weft_agent::follow::Follower;
+use weft_agent::follow::{Follower, RETRY_AFTER};
 use weft_agent::report::Report;
 use weft_client::{Client, Expect};
 use weft_platform::node::{Exec, ExecError, ExecState, Exited, Process, RefusalClass};
 use weft_testkit::ControlHost;
 
 use crate::seeds;
+
+/// The time between two passes of a case's follower.
+const CASE_PASS: Duration = Duration::from_millis(50);
 
 /// How long a case waits for the follower.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -83,15 +88,20 @@ fn report_path(name: &str) -> PathBuf {
     path
 }
 
-/// Runs a follower of `node_id` on a thread of its own, through `control`, with `exec`, writing
-/// to `report`. It runs until the test process ends.
+/// Runs a follower of `node_id` on a thread of its own, through `control`, with `exec`, a pass
+/// every [`CASE_PASS`] and the default [`RETRY_AFTER`], writing to `report`. It runs until the test
+/// process ends.
 fn spawn_follower(control: SocketAddr, node_id: &str, exec: &'static Stub, report: &Path) {
     let client: &'static Client = Box::leak(Box::new(Client::new(control)));
     let node_id: &'static str = Box::leak(node_id.to_owned().into_boxed_str());
     let report: &'static Mutex<Report> = Box::leak(Box::new(Mutex::new(
         Report::open(report).expect("the report file opens"),
     )));
-    std::thread::spawn(move || Follower::new(client, node_id, exec, report).follow());
+    std::thread::spawn(move || {
+        Follower::new(client, node_id, exec, report)
+            .pacing(CASE_PASS, RETRY_AFTER)
+            .follow()
+    });
 }
 
 /// The complete lines of the report file at `path`.
