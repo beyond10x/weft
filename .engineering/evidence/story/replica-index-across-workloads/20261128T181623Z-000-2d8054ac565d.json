@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T18:16:23Z",
+  "actor": "human:operator",
+  "artifact": "story:replica-index-across-workloads",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's order relayed from the owner: defects found by earlier stories are fixed ahead of the next feature"
+  }
+}

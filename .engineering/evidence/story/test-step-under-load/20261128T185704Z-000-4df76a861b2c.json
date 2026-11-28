@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T18:57:04Z",
+  "actor": "human:operator",
+  "artifact": "story:test-step-under-load",
+  "kind": "story",
+  "revision": 1,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's rule Tests stay fast (beyond10x AGENTS.md): a step over the budget is a defect fixed before the next feature"
+  }
+}
