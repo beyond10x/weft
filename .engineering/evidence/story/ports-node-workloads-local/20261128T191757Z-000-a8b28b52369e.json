@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T19:17:57Z",
+  "actor": "human:operator",
+  "artifact": "story:ports-node-workloads-local",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator: option A (weft-side host-process client behind the port), body by the slot repository"
+  }
+}
