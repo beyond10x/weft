@@ -342,11 +342,13 @@ fn nothing_the_coverage_refuses_inside_a_mapped_part_reaches_its_workload() {
 /// process part is not applied, and the rest of each rule is. A process part with limits of 500
 /// millis, 256 MiB and 4096 open files, a `ready` check of kind `exec` and an `alive` check of
 /// kind `http`, a required environment file and an optional one naming `${instance}`, and a stop
-/// that kills `mixed` after 5 s, whose coverage refuses `limits.open_files`
+/// that kills `main` after 5 s, whose coverage refuses `limits.open_files`
 /// (`weft_open_files_unsupported`), `checks.alive` (`weft_check_unsupported`),
 /// `environment_files[1]` (a path naming `${instance}`) and `stop.kill` (`weft_stop_unsupported`),
 /// defines its workload with the two ceilings, the `ready` check alone, the first file alone and
-/// the 5 s grace with no kill scope.
+/// the 5 s grace with no kill scope. Since cloudspec 5aa070f (`story:cloudspec-goldens-stop-rule`)
+/// `kill: mixed` maps and `kill: main` is the stop cloudspec still refuses, so the stop here kills
+/// `main`.
 #[test]
 fn nothing_the_coverage_refuses_of_a_single_rule_reaches_its_workload() {
     let mut host = ControlHost::start();
@@ -362,7 +364,7 @@ fn nothing_the_coverage_refuses_of_a_single_rule_reaches_its_workload() {
         {"path": "/etc/poold/env"},
         {"path": "/etc/poold/${instance}.env", "optional": true},
     ]);
-    part["stop"] = json!({"grace": "5s", "kill": "mixed"});
+    part["stop"] = json!({"grace": "5s", "kill": "main"});
     let bytes = refusing(
         &cloudspec::submission_with_part("daemon", &part),
         &[

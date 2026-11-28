@@ -1,6 +1,6 @@
-//! cloudspec's `process` and `workload-config` goldens (cloudspec 0319367,
-//! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths` and
-//! `story:cloudspec-goldens-single-rules`) through
+//! cloudspec's `process` and `workload-config` goldens (cloudspec 5aa070f,
+//! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
+//! `story:cloudspec-goldens-single-rules` and `story:cloudspec-goldens-stop-rule`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -150,11 +150,13 @@ pub(crate) fn served(workload: &WorkloadData) -> Vec<Served> {
         .collect()
 }
 
-/// The applied plan of the `process` golden (cloudspec 0319367) defines three `Daemon` workloads
+/// The applied plan of the `process` golden (cloudspec 5aa070f) defines three `Daemon` workloads
 /// of package kind `Process`, isolation `None`, run as the deploying user, in key order:
 /// - `agentd`, on host `workstation`, its command, environment and host directory naming
 ///   `${home}` and `${runtime_dir}` (written at instance creation), serving the unix socket
-///   `control` and the FIFO `jobs`, with no prestart, stop or restart; since cloudspec 0319367
+///   `control` and the FIFO `jobs`, with no prestart or restart; since cloudspec 5aa070f
+///   (`story:cloudspec-goldens-stop-rule`) with the golden's stop (a grace of `2h`, kill
+///   scope `Mixed`); since cloudspec 0319367
 ///   (`story:cloudspec-goldens-single-rules`) with limits of 2000 millis and 4096 MiB, the CPU
 ///   priority `Background`, the environment files `/etc/agentd/env` (required) and
 ///   `${home}/.config/agentd/env` (optional), the reload by `HUP`, the `Ready` check of kind
@@ -334,9 +336,13 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
             ),
         ]
     );
+    assert_eq!((&agentd.prestart, &agentd.restart), (&None, &None));
     assert_eq!(
-        (&agentd.prestart, &agentd.stop, &agentd.restart),
-        (&None, &None, &None)
+        agentd.stop,
+        Some(Stop {
+            grace: Some("2h".to_owned()),
+            kill: Some(KillScope::Mixed),
+        })
     );
 
     let poold = &workloads["poold"];
