@@ -45,6 +45,24 @@ types:
     kind: enum
     variants: [Run, Pause, Stop]
 
+  # story:slot-node-network: what the node found of one port an instance plans (Instance.ports)
+  # once its processes run. `Observed`: served as planned. `BindWider`: a TCP port planned
+  # `loopback` that a process of the instance listens on at another address; reported, the process
+  # is not stopped. `PortNotObserved`: nothing of the instance served it within its startup window.
+  - name: weft.workloads.PortObservationOutcome
+    kind: enum
+    variants: [Observed, BindWider, PortNotObserved]
+
+  # story:slot-node-network: one planned port as the node observed it: its name (ServedPort.name),
+  # the outcome, and the TCP address (`127.0.0.1:7411`) or the path it was found at; absent when
+  # not observed.
+  - name: weft.workloads.PortObservation
+    kind: struct
+    fields:
+      - {name: name, type: String}
+      - {name: outcome, type: weft.workloads.PortObservationOutcome}
+      - {name: address, type: Optional<String>}
+
 entities:
   # Sketch line 259: "Instance (one running copy on one node)". States: pending, scheduled,
   # starting, running, paused, exited, failed, evicted (brief focus of this domain; section 10
@@ -127,6 +145,14 @@ entities:
         type: Optional<weft.workloads.RunAs>
       - name: volumes
         type: Optional<List<weft.workloads.HostPathMount>>
+      # story:slot-node-network: the ports the instance serves, copied from the workload at create
+      # as `volumes` is, each `${home}` and `${runtime_dir}` of a unix or FIFO path written as the
+      # deployer's (UNMAPPED, as `processes`); and what its node last observed of them
+      # (RecordPortObservations), absent until it reported.
+      - name: ports
+        type: Optional<List<weft.workloads.ServedPort>>
+      - name: port_observations
+        type: Optional<List<weft.workloads.PortObservation>>
       # Section 4: process restarts under the RestartPolicy over the instance's life: the most restarts
       # any one of its processes made, as its node counts them (node.LocalProcess.restarts). A
       # maximum, so a repeated report of one restart changes nothing (hardening pass 7).
@@ -435,6 +461,12 @@ events:
       - {name: instance_id, type: weft.shared.InstanceId}
       - {name: workload_id, type: weft.shared.WorkloadId}
 
+  # story:slot-node-network: the node's observation of the ports an instance plans, as recorded.
+  - name: weft.workloads.InstancePortsObserved
+    fields:
+      - {name: instance_id, type: weft.shared.InstanceId}
+      - {name: observations, type: List<weft.workloads.PortObservation>}
+
   # Health moved to NotReady: the instance gets no traffic. A failing ready check or a pause
   # caused it; the CheckObserved or InstancePaused emitted beside it says which.
   - name: weft.workloads.InstanceNotReady
@@ -740,6 +772,8 @@ commands:
           # written in (UNMAPPED, as `processes`).
           run_as: {related: {via: input.workload_id, field: run_as}}
           volumes: {related: {via: input.workload_id, field: volumes}}
+          # story:slot-node-network: with the deployer written in, as `volumes`.
+          ports: {related: {via: input.workload_id, field: ports}}
           restarts: 0
           restarts_in_window: 0
         emits: [weft.workloads.InstanceCreated]
@@ -887,6 +921,8 @@ commands:
   # startup check comes before `ready` and `alive` are considered. An instance whose processes
   # declare no `ready` check is Ready as it runs (nothing else would make it ready); otherwise its
   # health stays Starting until the ready check reaches its threshold (RecordCheckResult).
+  # story:slot-node-network: an instance that plans ports is not Ready until its node observed
+  # every one of them (RecordPortObservations).
   - name: weft.workloads.RecordInstanceRunning
     naming:
       display: Record an instance running
@@ -906,6 +942,7 @@ commands:
             all:
               - state == Starting
               - health == Starting
+              - not defined(ports)
               - not:
                   exists:
                     in: processes
@@ -933,6 +970,74 @@ commands:
             instance_id: input.instance_id
       - name: wrong-state
         wrong_state: true
+        error: weft.workloads.StateConflict
+
+  # story:slot-node-network, section 11 line 470 ("the node reports what it observed"): once the
+  # processes of an instance run, its node reads which of its planned ports (`ports`) they serve
+  # and reports one observation per port, the whole list each time. The list replaces the one
+  # recorded before. A Running instance whose health is Starting, which declares no `ready` check
+  # and none of whose ports was reported `PortNotObserved` becomes Ready (InstanceReady); every
+  # other report is recorded and changes no health. A port reported `BindWider` counts as served:
+  # the report names the wider address, and nothing stops the process.
+  # OPEN: whether a later report of a port not observed takes Ready back (as a failing ready check
+  # does). Taken: no; the report is recorded and the instance stays Ready.
+  - name: weft.workloads.RecordPortObservations
+    naming:
+      display: Record the ports an instance serves
+    input:
+      - {name: instance_id, type: weft.shared.InstanceId}
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: observations, type: List<weft.workloads.PortObservation>}
+    outcomes:
+      - name: no-such-instance
+        unknown_instance: true
+        error: weft.workloads.NotFound
+      - name: wrong-node
+        when_subject: {predicate: {any: [not defined(node_id), node_id != input.node_id]}}
+        error: weft.workloads.WrongNode
+      - name: ports-ready
+        when:
+          not:
+            exists: {in: observations, as: o, that: o.outcome == PortNotObserved}
+        when_subject:
+          predicate:
+            all:
+              - state == Running
+              - health == Starting
+              - not:
+                  exists:
+                    in: processes
+                    as: p
+                    that:
+                      exists: {in: p.checks, as: c, that: c.role == Ready}
+        updates: weft.workloads.Instance
+        instance: instance_id
+        sets:
+          port_observations: input.observations
+          health: Ready
+          ready: true
+        emits: [weft.workloads.InstancePortsObserved, weft.workloads.InstanceReady]
+        payload:
+          weft.workloads.InstancePortsObserved:
+            instance_id: input.instance_id
+            observations: input.observations
+          weft.workloads.InstanceReady:
+            instance_id: input.instance_id
+            workload_id: {subject: workload_id}
+      - name: recorded
+        when_subject:
+          predicate:
+            any: [state == Starting, state == Running]
+        updates: weft.workloads.Instance
+        instance: instance_id
+        sets:
+          port_observations: input.observations
+        emits: [weft.workloads.InstancePortsObserved]
+        payload:
+          weft.workloads.InstancePortsObserved:
+            instance_id: input.instance_id
+            observations: input.observations
+      - name: wrong-state
         error: weft.workloads.StateConflict
 
   # Section 4 "Inside one instance" (`Check`) and section 15 "Health": a check result, the
@@ -2022,6 +2127,10 @@ views:
       - {name: health, type: weft.workloads.InstanceHealth}
       - {name: processes, type: List<weft.workloads.Process>}
       - {name: restart_policy, type: weft.workloads.RestartPolicy}
+      # story:slot-node-network: the ports the node observes once the processes run, and what it
+      # reported of them.
+      - {name: ports, type: Optional<List<weft.workloads.ServedPort>>}
+      - {name: port_observations, type: Optional<List<weft.workloads.PortObservation>>}
       - {name: state, type: weft.workloads.Instance.State}
 
   # Section 14 R6 (line 590), level form: pending instances asked to stop (StopAccountInstances);

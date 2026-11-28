@@ -23,7 +23,10 @@
 //!    any zone). With a scope node the instance names it, and each `${instance}` of its
 //!    processes' commands and environment values is the node's name
 //!    ([`crate::placement::with_instance`]). Where the workload needs the deployer, its user and
-//!    its two directories are written in ([`crate::placement::with_deployer`]).
+//!    its two directories are written in ([`crate::placement::with_deployer`]), the unix and FIFO
+//!    paths of its ports too (`story:slot-node-network`, [`crate::placement::ports_with_deployer`]:
+//!    a port path that names `${home}` or `${runtime_dir}` needs the deployer as well). An empty
+//!    list of ports is kept as none.
 //!
 //! The blocks take `CreateInstance` out of the outcome group `quota`: an instance is created
 //! without a quota check, and `weft.scheduling.PlaceInstance` (`quota-exceeded`, weft's run-time
@@ -172,7 +175,8 @@ impl CreateInstanceBehavior for Ports {
             workload.run_as.as_ref(),
             &workload.processes,
             workload.volumes.as_deref(),
-        ) {
+        ) || placement::ports_name_deployer(workload.ports.as_deref())
+        {
             let run_node = input.scope_node_id.as_ref().and_then(|scope_node| {
                 placement::Placed::of(&workload.settings)
                     .and_then(|placed| placed.run_node(scope_node))
@@ -204,6 +208,11 @@ impl CreateInstanceBehavior for Ports {
                 placement::with_deployer(processes, workload.run_as, workload.volumes, deployer)
             }
             None => (processes, workload.run_as, workload.volumes),
+        };
+        let ports = workload.ports.filter(|ports| !ports.is_empty());
+        let ports = match &deployer {
+            Some(deployer) => placement::ports_with_deployer(ports, deployer),
+            None => ports,
         };
         let instance_id = InstanceId(Uuid(mint()));
         let created = InstanceCreated {
@@ -249,6 +258,8 @@ impl CreateInstanceBehavior for Ports {
                     restart_policy: workload.restart_policy,
                     run_as,
                     volumes,
+                    ports,
+                    port_observations: None,
                     restarts: 0,
                     restarts_in_window: 0,
                     backoff_seconds: None,

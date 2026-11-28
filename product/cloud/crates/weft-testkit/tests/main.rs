@@ -5,6 +5,7 @@ mod cloudspec_snippet;
 mod cloudspec_submit;
 mod host_paths;
 mod job_run;
+mod network;
 mod node_records;
 mod placement;
 mod plan_apply;

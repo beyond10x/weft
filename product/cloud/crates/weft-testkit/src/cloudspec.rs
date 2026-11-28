@@ -82,6 +82,37 @@ pub fn submission_with(parts: &[(&str, Value)], links: &[Value]) -> Vec<u8> {
     serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
 }
 
+/// The `snippet` golden with `architecture` as its whole architecture (`story:slot-node-network`:
+/// slot's architecture with its border), its coverage marking each part `mapped`, or `refused`
+/// where `refused` names it, and the architecture digest of the copy, so the submission route
+/// takes it.
+///
+/// # Panics
+///
+/// When the golden is not the JSON this expects.
+pub fn submission_of(architecture: &Value, refused: &[&str]) -> Vec<u8> {
+    let mut doc: Value = serde_json::from_slice(&golden("snippet")).expect("the golden is JSON");
+    doc["architecture"] = architecture.clone();
+    let entries: Vec<Value> = architecture["parts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, _)| {
+            let status = if refused.contains(&key.as_str()) {
+                "refused"
+            } else {
+                "mapped"
+            };
+            json!({"note": "a test part", "object": format!("parts.{key}"), "status": status})
+        })
+        .collect();
+    doc["coverage"]["steps"][0]["entries"] = Value::Array(entries);
+    doc["digests"]["architecture"] = json!(weft_cloudspec::digest(
+        weft_cloudspec::canonical(&doc["architecture"]).as_bytes()
+    ));
+    serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
+}
+
 /// The process part of `story:slot-node-process`'s acceptance, run as `deployer`: `command`,
 /// `environment` (one value a number, as cloudspec writes `POOLD_SLOTS: 8`), one privileged
 /// `prestart` step, `stop: {grace: 2s, kill: group}` and `restart: {policy: always, delay: 1s,

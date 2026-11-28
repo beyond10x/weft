@@ -190,6 +190,16 @@ impl Follower<'_> {
 
     /// What `observation` of `process` asks of the agent.
     fn observed(&self, process: &mut Supervised, observation: &Observation) -> Result<(), String> {
+        // story:slot-node-network: the ports of a running process, observed once a pass.
+        crate::ports::observe(
+            self.client,
+            self.node_id,
+            self.workloads,
+            self.report,
+            &process.key,
+            &process.instance_id,
+            observation,
+        );
         match observation.state {
             WorkloadState::Running => process.phase = Phase::Up,
             WorkloadState::Exited => match process.phase {

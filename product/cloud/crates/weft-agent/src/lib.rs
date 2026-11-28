@@ -3,5 +3,7 @@
 
 pub mod agent;
 pub mod follow;
+#[path = "follow/ports.rs"]
+pub(crate) mod ports;
 pub mod records;
 pub mod report;
