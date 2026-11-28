@@ -10,12 +10,16 @@ relations:
 - depends_on: story:ports-node-workloads-local
 scope:
 - confidence: cited
+  path: product/cloud/crates/weft-agent/src/follow/supervise.rs
+- confidence: cited
+  path: product/cloud/crates/weft-agent/tests/
+- confidence: cited
   path: product/cloud/crates/weft-platform/src/local/host_process.rs
 - confidence: cited
   path: product/cloud/crates/weft-platform/src/local/workloads.rs
 - confidence: cited
   path: product/cloud/crates/weft-platform/tests/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T20:51:54Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T20:51:54Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}

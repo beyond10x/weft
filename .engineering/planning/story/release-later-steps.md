@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:release-later-steps
 kind: story
-status: active
+status: implemented
 title: A release with several steps starts each step after the one before completes, and goes live
 relations:
 - decomposes: epic:cloudspec-submission
@@ -19,10 +19,11 @@ scope:
   path: product/cloud/crates/weft-impl/src/behaviours/
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T20:54:41Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T20:54:42Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T21:36:39Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
