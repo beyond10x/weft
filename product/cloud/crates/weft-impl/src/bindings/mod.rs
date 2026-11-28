@@ -48,7 +48,8 @@
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
 //!   (E2); the first also reads the instance's row and compares the event's Integer `exit_code`,
 //!   which ESS cannot map or filter (OPEN (ESS) in `ess/components.yaml`, no ESS story yet);
-//! - [`telemetry_close_log_streams_on_exit`] and [`telemetry_retire_series_on_exit`]: their
+//! - [`telemetry_close_log_streams_on_exit`], [`telemetry_close_log_streams_on_eviction`],
+//!   [`telemetry_retire_series_on_exit`] and [`telemetry_retire_series_on_eviction`]: their
 //!   command's outcome carries one event of `each: changed`, so it has no event to publish for an
 //!   instance with no row to change, and the binding reads the rows ([`attempt_ports`]) to invoke
 //!   nothing then (OPEN (ESS) in `ess/components.yaml`, no ESS story yet);
@@ -61,6 +62,10 @@
 //!   [`r4_record_placement_assigned`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
 //!   (E2);
+//! - [`node_stop_processes_on_release`] and [`node_close_endpoint_on_release`], ESS
+//!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
+//!   (E2); each also reads the assignment's rows ([`attempt_ports`]) to invoke nothing for an
+//!   assignment with no running process or no open session;
 //! - [`edge_backend_ready`], [`edge_backend_restore`], [`edge_backend_restarting`] and
 //!   [`edge_backend_exited`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
@@ -86,6 +91,8 @@ pub mod job_instance_scheduling_request;
 pub mod job_start_on_submit;
 pub mod job_task_instances;
 pub mod job_task_succeeded_on_exit;
+pub mod node_close_endpoint_on_release;
+pub mod node_stop_processes_on_release;
 pub mod r1_create_replica;
 pub mod r1_rollout_submit_job;
 pub mod r1_set_workload_replicas;
@@ -94,7 +101,9 @@ pub mod r4_assign;
 pub mod r4_bind_placement;
 pub mod r4_record_placement_assigned;
 pub mod r4_schedule_instance;
+pub mod telemetry_close_log_streams_on_eviction;
 pub mod telemetry_close_log_streams_on_exit;
+pub mod telemetry_retire_series_on_eviction;
 pub mod telemetry_retire_series_on_exit;
 
 /// The longest wait between two attempts of a held event, in ticks.
@@ -143,7 +152,11 @@ pub const ENTRIES: &[&Entry] = &[
     &r4_schedule_instance::ENTRY,
     &r4_record_placement_assigned::ENTRY,
     &telemetry_close_log_streams_on_exit::ENTRY,
+    &telemetry_close_log_streams_on_eviction::ENTRY,
     &telemetry_retire_series_on_exit::ENTRY,
+    &telemetry_retire_series_on_eviction::ENTRY,
+    &node_stop_processes_on_release::ENTRY,
+    &node_close_endpoint_on_release::ENTRY,
     &edge_backend_ready::ENTRY,
     &edge_backend_restore::ENTRY,
     &edge_backend_restarting::ENTRY,
@@ -324,9 +337,10 @@ thread_local! {
 /// workload's `JobSettings`; `job-task-instances`: the Job's workload and its instances;
 /// `job-instance-scheduling-request`: the Job's `gang`; `job-task-succeeded-on-exit`: the
 /// instance's Job and task index), or where it invokes nothing for an event with no row to
-/// change (`telemetry-close-log-streams-on-exit`, `telemetry-retire-series-on-exit`). ESS maps a
-/// binding only from its
-/// event (the OPEN (ESS) of the block "R1 for a Job workload" in `ess/components.yaml`), and
+/// change (`telemetry-close-log-streams-on-exit` and `-on-eviction`,
+/// `telemetry-retire-series-on-exit` and `-on-eviction`, `node-stop-processes-on-release`,
+/// `node-close-endpoint-on-release`). ESS maps a binding only from its event (the OPEN (ESS) of
+/// the block "R1 for a Job workload" in `ess/components.yaml`), and
 /// [`Entry::invoke`] is given the system alone. `None` outside an attempt.
 pub(crate) fn attempt_ports() -> Option<Ports> {
     ATTEMPT_PORTS.with(|held| held.borrow().clone())
