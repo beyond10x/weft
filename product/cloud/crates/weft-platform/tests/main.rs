@@ -1,5 +1,7 @@
 //! The one integration-test binary of weft-platform.
 
+mod port_observation;
+
 /// `exec`: one process of an instance runs through the `Exec` port of the local adapter as one
 /// exec of the `substrate-daemon` the setup hook `tools/test-setup.d/20-substrate.sh` started for
 /// this test run; its socket path comes from the environment (`WEFT_SUBSTRATE_SOCKET`, a link to the

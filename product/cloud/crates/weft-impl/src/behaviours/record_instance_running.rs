@@ -4,8 +4,9 @@
 //!
 //! 1. the row the input names: `no-such-instance`;
 //! 2. the present-related refusal `wrong-node` (the instance is on no node, or on another);
-//! 3. `running-ready` for a `Starting` instance with health `Starting` none of whose processes
-//!    declares a `Ready` check: it reads `Running`, health `Ready` and `ready`, and
+//! 3. `running-ready` for a `Starting` instance with health `Starting` that plans no port
+//!    (`story:slot-node-network`: one that does is made Ready by `RecordPortObservations`) and
+//!    none of whose processes declares a `Ready` check: it reads `Running`, health `Ready` and `ready`, and
 //!    `InstanceRunning` and `InstanceReady` are published (nothing else would make it ready);
 //! 4. `running`, the move `run` from `Starting` otherwise: it reads `Running`, its health as it
 //!    was, and `InstanceRunning` is published;
@@ -44,7 +45,9 @@ impl RecordInstanceRunningBehavior for Ports {
                 .iter()
                 .any(|check| check.role == CheckRole::Ready)
         });
-        let ready = instance.data.health == InstanceHealth::Starting && !ready_check;
+        let ready = instance.data.health == InstanceHealth::Starting
+            && instance.data.ports.is_none()
+            && !ready_check;
         instance.state = InstanceState::Running;
         if ready {
             instance.data.health = InstanceHealth::Ready;
