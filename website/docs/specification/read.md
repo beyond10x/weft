@@ -16,7 +16,7 @@ repository. It is the source every planned implementation is held to.
 | `ess/cloud/<n>-<layer>/<domain>.yaml` | cloudspec's blocks, vendored and never edited by hand (`task vendor-update`, `ess/cloud/cloud.lock`). A domain may be split over a vendored file and one of weft's own. |
 | `ess/9-actors/actors.yaml` | Every actor and the commands and views it may use. No other file declares actors. |
 | `ess/components.yaml` | The three components, which domains each owns, and the reconciliation bindings. |
-| `protocols/node-channel.yaml` | The session between `weft-control` and `weft-node` (`ess-protospec/1`). |
+| `protocols/node-channel.yaml` | The session between `weft-control` and the node agent (`ess-protospec/1`). |
 | `protocols/exec-channel.yaml` | Exec, attach, logs and port forward into an instance (`ess-protospec/1`). |
 | `surfaces/http/`, `surfaces/cli/` | Planned: the user API (`ess-http/1`) and the CLI (`ess-cli/2`). Not written yet. |
 

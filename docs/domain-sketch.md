@@ -73,11 +73,11 @@ A domain refers to another domain's entity through an identifier in
 
 - `weft-api`: the user API (management plane).
 - `weft-control`: scheduler, identity issuer, secret delivery (translators: cloudspec's).
-- `weft-node`: the node agent (worker plane).
+- node agent (`weft-agent`, worker plane): no component; its records (`weft.node`) are `weft-control`'s.
 - `weft-edge`: the gateway in front of public endpoints (data plane).
 - `weft` (CLI): a client of `weft-api`; holds no other power.
 
-In the `local` placement all four server components run in one process.
+In the `local` placement the three server components and the node agent run in one process.
 
 ### Surfaces (each its own ESS document)
 
@@ -87,19 +87,19 @@ In the `local` placement all four server components run in one process.
 - CLI: `surfaces/cli/weft.yaml` (`ess-cli/2`), the CLI presentation of the
   same commands and views.
 - Node channel: `protocols/node-channel.yaml` (`ess-protospec/1`), the
-  session between `weft-control` and `weft-node`.
+  session between `weft-control` and the node agent.
 - Exec channel: `protocols/exec-channel.yaml` (`ess-protospec/1`), a
-  stream from the CLI through `weft-api` and `weft-node` into an instance:
+  stream from the CLI through `weft-api` and the node agent into an instance:
   exec, attach, logs, port forward.
 
 ### Channels
 
 - CLI -> `weft-api`: HTTP, authenticated per access mode.
-- `weft-node` -> `weft-control`: the node dials out, mutual TLS, one
+- node agent -> `weft-control`: the node dials out, mutual TLS, one
   long-lived session per node. Workers open no inbound port.
-- `weft-api` -> `weft-node` for exec: carried inside the node's session,
+- `weft-api` -> the node agent for exec: carried inside the node's session,
   never a direct connection to the node.
-- Instance -> `weft-node`: a local endpoint inside the instance for its
+- Instance -> the node agent: a local endpoint inside the instance for its
   identity document and its secrets; reachable from that instance only.
 
 ### Actors
@@ -611,10 +611,10 @@ on the inputs, context, state, some actions will be taken by the system to reach
 - System actors stay ordinary actors (no `system: true`): ESS rejects a binding that invokes the
   command of a system actor.
 - Components: ESS lets only the component that owns a domain accept its commands, and refuses a
-  component that owns no domain. `ess/components.yaml` has four: `weft-api`, `weft-control`,
-  `weft-node` (domain `weft.node`: local processes, R9 restart, the local endpoint) and `weft-edge`
+  component that owns no domain. `ess/components.yaml` has three: `weft-api`, `weft-control` (with
+  `weft.node`: local processes, R9 restart, the local endpoint; D-N1, 2026-11-28) and `weft-edge`
   (domain `weft.edge`: route backends, held wake requests, certificates), design:components
-  (2026-11-26). `weft-api` forwards the user commands of control-owned domains to `weft-control`
+  (2026-11-26). The node agent is no component. `weft-api` forwards the user commands of control-owned domains to `weft-control`
   (D1, the owner, 2026-11-26); the CLI reaches both through one URL.
 - Convergence is a checked property: from any reachable state with no new input, every loop ends
   with observed equal to desired or with a named refusal (conformance and protocol exploration).

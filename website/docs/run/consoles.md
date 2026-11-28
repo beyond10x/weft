@@ -8,9 +8,9 @@ checked against weft's specification. The same renderer draws both. The renderer
 components live in [`product/console`](https://github.com/beyond10x/weft/tree/main/product/console).
 
 :::note[Fixture data]
-No weft cloud runs yet, so the consoles answer every read from fixture files. A command you send,
-such as Drain or Scale, shows what it would send and changes nothing. The names, ids and hosts in
-the fixtures are invented.
+The consoles do not talk to a control host yet: they answer every read from fixture files. A
+command you send, such as Drain or Scale, shows what it would send and changes nothing. The names,
+ids and hosts in the fixtures are invented.
 :::
 
 ## Operator console

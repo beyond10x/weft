@@ -73,7 +73,7 @@ stacks, this most likely does depend on [Spindle]". The host operator relayed bo
   (`~/beyond10x/AGENTS.md` § Tests stay fast). Generated files are never edited by hand.
 - weft's own crates under `product/cloud/crates/` (a later consumer app gets
   `product/<app>/crates/`): `weft-impl` (obligations and ports), `weft-controllers`,
-  `weft-agent` (the node agent; the generated code owns the name `weft-node`), `weft-bin` (the control host binary), `weft-testkit`.
+  `weft-agent` (the node agent), `weft-bin` (the control host binary), `weft-testkit`.
 - The skeleton implements the obligations on its path. Every other obligation answers a declared
   "not implemented" refusal, and the conformance counts show each one as not executed.
 
