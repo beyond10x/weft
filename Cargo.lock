@@ -1521,6 +1521,7 @@ name = "weft-platform"
 version = "0.1.0"
 dependencies = [
  "b10x-substrate-sdk",
+ "libc",
  "serde_json",
  "tokio",
 ]

@@ -76,6 +76,7 @@ impl OpenNodeSessionBehavior for Ports {
                     ended_at: None,
                     end_reason: None,
                     deployer: input.deployer.clone(),
+                    facts: input.facts.clone(),
                 },
             },
         );

@@ -26,7 +26,7 @@ use weft_client::{Client, Expect};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Ports;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
-use weft_platform::node::{Exec, ExecError, ExecState, Exited, HostVolume, Process};
+use weft_platform::node::{Exec, ExecError, ExecState, Exited, HostVolume, Process, Workloads};
 use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::{self, CONTROL_PLANE, NODE_AGENT, OPERATOR};
@@ -109,6 +109,12 @@ impl World {
     /// A node of pool `pool`, joined, observed (isolation `None`), with 8 cpu and an open session
     /// that reports `deployer` (`null`: none): its identity.
     pub(crate) fn node(&self, pool: &str, deployer: &Value) -> String {
+        self.node_reporting(pool, deployer, &Value::Null)
+    }
+
+    /// As [`World::node`], with a session that also reports the named facts `facts`
+    /// (`story:slot-node-single-rules`; `null`: none).
+    pub(crate) fn node_reporting(&self, pool: &str, deployer: &Value, facts: &Value) -> String {
         let node = steps::provision_pool_node(&self.client, pool);
         let joined = steps::join_node(&self.client, &node.node_id, &node.join_token);
         assert_eq!(joined["outcome"], json!("joined"), "{joined}");
@@ -139,6 +145,7 @@ impl World {
                 "agent_version": "0.1.0",
                 "received_at": now(),
                 "deployer": deployer,
+                "facts": facts,
             }),
         );
         assert_eq!(opened["outcome"], json!("opened"), "{opened}");
@@ -193,7 +200,7 @@ impl World {
 
 /// The deployer a node of the test reports: user [`USER`], its home and runtime directory under
 /// `dir` (`home/u`, `run/user/1000`), both made.
-fn deployer(dir: &Path) -> (Value, PathBuf) {
+pub(crate) fn deployer(dir: &Path) -> (Value, PathBuf) {
     let home = dir.join("home").join(USER);
     let runtime = dir.join("run").join("user").join("1000");
     std::fs::create_dir_all(&home).expect("the home is made");
@@ -288,15 +295,33 @@ impl Exec for NoExec {
 }
 
 /// Runs the follower of `node_id` on the control host of `world` on a thread of its own, with
-/// `stub` as its `workloads` port, writing its report to `report`.
-pub(crate) fn follow(world: &World, node_id: &str, stub: &'static StubWorkloads, report: &Path) {
+/// `stub` as its `workloads` port (the in-memory stub, or another adapter), writing its report to
+/// `report`.
+pub(crate) fn follow(
+    world: &World,
+    node_id: &str,
+    stub: &'static (dyn Workloads + Sync),
+    report: &Path,
+) {
+    follow_with(world, node_id, stub, &NoExec, report);
+}
+
+/// As [`follow`], with `exec` as the follower's `exec` port (`story:slot-node-single-rules`: the
+/// port a `Command` check runs through).
+pub(crate) fn follow_with(
+    world: &World,
+    node_id: &str,
+    stub: &'static (dyn Workloads + Sync),
+    exec: &'static (dyn Exec + Sync),
+    report: &Path,
+) {
     let client: &'static Client = Box::leak(Box::new(Client::new(world.host.address())));
     let node_id: &'static str = Box::leak(node_id.to_owned().into_boxed_str());
     let open: &'static Mutex<Report> = Box::leak(Box::new(Mutex::new(
         Report::open(report).expect("the report file opens"),
     )));
     std::thread::spawn(move || {
-        Follower::new(client, node_id, &NoExec, open)
+        Follower::new(client, node_id, exec, open)
             .pacing(PASS, 4)
             .workloads(stub)
             .follow()
@@ -398,7 +423,7 @@ fn a_deployer_process_runs_with_its_paths_in_the_deployers_home_and_its_data_lin
     let started: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            StubEvent::Started { spec, .. } => Some(spec.clone()),
+            StubEvent::Started { spec, .. } => Some(spec.as_ref().clone()),
             _ => None,
         })
         .collect();

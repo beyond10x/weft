@@ -249,7 +249,7 @@ fn a_service_replica_starts_through_the_workloads_port_with_its_environment_and_
         .events()
         .into_iter()
         .filter_map(|event| match event {
-            StubEvent::Started { key, spec } => Some((key, spec)),
+            StubEvent::Started { key, spec } => Some((key, *spec)),
             _ => None,
         })
         .collect();

@@ -176,6 +176,7 @@ impl CreateInstanceBehavior for Ports {
             &workload.processes,
             workload.volumes.as_deref(),
         ) || placement::ports_name_deployer(workload.ports.as_deref())
+            || placement::files_name_deployer(workload.environment_files.as_deref())
         {
             let run_node = input.scope_node_id.as_ref().and_then(|scope_node| {
                 placement::Placed::of(&workload.settings)
@@ -213,6 +214,12 @@ impl CreateInstanceBehavior for Ports {
         let ports = match &deployer {
             Some(deployer) => placement::ports_with_deployer(ports, deployer),
             None => ports,
+        };
+        let environment_files = match &deployer {
+            Some(deployer) => {
+                placement::files_with_deployer(workload.environment_files.clone(), deployer)
+            }
+            None => workload.environment_files.clone(),
         };
         let instance_id = InstanceId(Uuid(mint()));
         let created = InstanceCreated {
@@ -259,6 +266,7 @@ impl CreateInstanceBehavior for Ports {
                     run_as,
                     volumes,
                     ports,
+                    environment_files,
                     port_observations: None,
                     restarts: 0,
                     restarts_in_window: 0,

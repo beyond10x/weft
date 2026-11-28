@@ -21,8 +21,9 @@ use weft_client::{Client, Expect};
 use weft_impl::{Ports, Row};
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
 use weft_platform::node::{
-    Exec, ExecError, ExecState, Exited, KillScope, PrestartStep as PortPrestart, Process,
-    ProcessExit, RestartRule, StartFailure, StopRule, WorkloadKey, WorkloadState, Workloads,
+    Exec, ExecError, ExecState, Exited, IsolationLevel as PortIsolation, KillScope,
+    PrestartStep as PortPrestart, Process, ProcessExit, RestartRule, StartFailure, StopRule,
+    WorkloadKey, WorkloadState, Workloads,
 };
 use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
@@ -405,6 +406,11 @@ fn a_planned_process_part_runs_restarts_after_its_delay_stays_down_on_its_code_a
         vec![("POOLD_LOG", "info"), ("POOLD_SLOTS", "8")]
     );
     assert_eq!(spec.run_as.as_deref(), Some("deployer"));
+    assert_eq!(
+        spec.isolation,
+        Some(PortIsolation::None),
+        "the instance's minimum isolation reaches the port"
+    );
     assert_eq!(
         spec.prestart,
         vec![PortPrestart::new(["mkdir", "-p", "/srv/pool"]).privileged(true)]

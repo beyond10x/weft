@@ -1,7 +1,11 @@
 //! The adapters of the placement `local`: this host (cloudspec's [`docs/platform-ports.md`](https://github.com/beyond10x/cloudspec/blob/2ed72c2866bbd165da2de75250b2bfcb340a96ae/docs/platform-ports.md) § 8, § 12).
-//! [`stub`] is test support: an in-memory adapter of the `workloads` port that reaches no place.
+//! [`substrate`] serves `exec` and `node-facts`; [`workloads`] serves `workloads` for isolation
+//! `None` on substrate's host processes through the client of [`host_process`]. [`stub`] is test
+//! support: an in-memory adapter of the `workloads` port that reaches no place.
 
+pub mod host_process;
 pub mod substrate;
+pub mod workloads;
 
 /// Test support: an in-memory adapter of the [`Workloads`](crate::node::Workloads) port. It
 /// reaches no place and runs nothing; callers' tests drive it through the port and through its
@@ -30,7 +34,7 @@ pub mod stub {
         /// A start took effect with this spec.
         Started {
             key: WorkloadKey,
-            spec: WorkloadSpec,
+            spec: Box<WorkloadSpec>,
         },
         /// Prestart step `step` (from 0) ran.
         Prestart {
@@ -50,6 +54,8 @@ pub mod stub {
             rule: StopRule,
             end: StopEnd,
         },
+        /// The signal `signal` reached the running command (`story:slot-node-single-rules`).
+        Signalled { key: WorkloadKey, signal: String },
     }
 
     struct Entry {
@@ -288,7 +294,7 @@ pub mod stub {
             );
             inner.events.push(StubEvent::Started {
                 key: key.clone(),
-                spec: spec.clone(),
+                spec: Box::new(spec.clone()),
             });
             inner.launch(key, WorkloadState::Starting);
             Ok(inner.entry(key)?.observation())
@@ -338,6 +344,33 @@ pub mod stub {
                 }
                 _ => {}
             }
+            Ok(inner.entry(key)?.observation())
+        }
+
+        /// Records the signal of a running workload and changes nothing else: no restart, so
+        /// `restarts` stays as it was (`story:slot-node-single-rules`).
+        fn signal(&self, key: &WorkloadKey, name: &str) -> Result<Observation, WorkloadError> {
+            if crate::node::signal_number(name).is_none() {
+                return Err(WorkloadError::Shared(Refusal::Invalid {
+                    field: "signal".to_owned(),
+                    reason: format!("no signal {name}"),
+                }));
+            }
+            let mut inner = self.lock();
+            let running = matches!(
+                inner.entry(key)?.state,
+                WorkloadState::Starting | WorkloadState::Running
+            );
+            if !running {
+                return Err(WorkloadError::Shared(Refusal::Invalid {
+                    field: "signal".to_owned(),
+                    reason: format!("the command of {key} does not run"),
+                }));
+            }
+            inner.events.push(StubEvent::Signalled {
+                key: key.clone(),
+                signal: name.to_owned(),
+            });
             Ok(inner.entry(key)?.observation())
         }
 

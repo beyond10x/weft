@@ -78,6 +78,7 @@ impl Store {
             &JOIN_TOKENS,
             &crate::documents::TABLE,
             &crate::links::TABLE,
+            &crate::placement::PARITY_REFUSALS,
         ]) {
             schema.push_str(&format!(
                 "CREATE TABLE IF NOT EXISTS {} (key TEXT COLLATE BINARY PRIMARY KEY NOT NULL, row TEXT NOT NULL) WITHOUT ROWID;\n",

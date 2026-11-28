@@ -1,0 +1,11 @@
+{
+  "api_version": "v1",
+  "error": {
+    "class": "unserved",
+    "code": "process.host-unserved",
+    "message": "This daemon serves no host process: its delegated cgroup subtree is not usable for process cgroups.",
+    "operation": "01JPROCREFUSE4F716B256271",
+    "retriable": false
+  },
+  "request_id": "req_process_unserved_without_delegated_cgroup"
+}

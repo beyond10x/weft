@@ -32,6 +32,14 @@
 //!   "LinkPortNotServed", "link", "to_port" | "protocol"}`; an egress whose `link` names no link is
 //!   answered `422` `{"refusal": "EgressLinkMissing", "part", "egress"}` ([`egress`]); in each
 //!   case no command runs;
+//! - a process part whose `upgrade` names `reload` with `new_pid: true` is answered `422`
+//!   `{"refusal": "ReloadNewPidUnsupported", "part"}` and no command runs
+//!   (`story:slot-node-single-rules`: the node signals the process and keeps its pid, [`upgrades`]);
+//! - a process part's profile adds (`story:slot-node-single-rules`) its `limits`, its `priority`
+//!   as the workload's `process_priority`, its `environment_files`, its `upgrade` and its `checks`
+//!   ([`checks`]); a process part in a scope an architecture's `parity` names, with no `per`,
+//!   carries the parity in its `node_selector` ([`parity_entries`]), and the Scheduler's step
+//!   places its instances only on nodes whose named facts equal the other scopes' nodes';
 //! - `weft.deployments.ApplyPlan`, as the caller;
 //! - for each part with `block: workloads` and `kind: snippet` or `kind: process` whose
 //!   `parts.<key>` the coverage does not mark `refused`, in key order, as the caller:
@@ -219,6 +227,7 @@ pub fn apply(
             Some(submission) => {
                 mounts(submission)?;
                 activations(submission)?;
+                upgrades(submission)?;
                 let network = Network {
                     carriers: carriers(submission)?,
                     egress: egress(submission)?,
@@ -1040,9 +1049,92 @@ fn selectors(
             }
             None => None,
         };
-        selectors.insert(key, placement::selector(own.as_ref(), per.as_ref()));
+        let mut selector = placement::selector(own.as_ref(), per.as_ref());
+        if per.is_none() {
+            if let Some(scope) = scope("in") {
+                selector.extend(parity_entries(ports, submission, &key, scope)?);
+            }
+        }
+        selectors.insert(key, selector);
     }
     Ok(selectors)
+}
+
+/// The parities of `submission`'s architecture (`story:slot-node-single-rules`), as its coverage
+/// maps them (`parity`, or `parity[<n>]` of a list, refused: left out): each `{scopes, facts}`;
+/// an architecture's `parity` is one such object or a list of them.
+fn parities(submission: &Submission) -> Vec<Value> {
+    let Some(parity) = submission.architecture().get("parity") else {
+        return Vec::new();
+    };
+    match Refused::of(submission).applied("parity", parity) {
+        Some(Value::Array(list)) => list,
+        Some(object @ Value::Object(_)) => vec![object],
+        _ => Vec::new(),
+    }
+}
+
+/// The selector entries ([`placement::Parity::entry`]) of each parity that names `scope`, the
+/// scope the part `part` is in: the parity's facts and the resolved placements of its other
+/// scopes (a scope without a placement has no nodes and holds nothing). A placement that names no
+/// pool or node is the route's `422` refusal, as for the part's own scope ([`resolve`]).
+///
+/// A part `per` another scope gets none (the caller passes no such part): it runs once for each
+/// node of that scope, between the scopes, as slot's toolchain refresh does, which is what makes
+/// the facts equal; holding it back by the facts it is to make equal would never let them be.
+fn parity_entries(
+    ports: &Ports,
+    submission: &Submission,
+    part: &str,
+    scope: &str,
+) -> Result<Vec<(String, String)>, Response> {
+    let mut entries = Vec::new();
+    for (index, parity) in parities(submission).iter().enumerate() {
+        let words = |field: &str| -> Vec<String> {
+            parity
+                .get(field)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let scopes = words("scopes");
+        if !scopes.iter().any(|named| named == scope) {
+            continue;
+        }
+        let mut peers = Vec::new();
+        for other in scopes.iter().filter(|named| *named != scope) {
+            if let Some(placed) = submission.placement(other) {
+                peers.push(resolve(ports, part, other, &placed)?);
+            }
+        }
+        entries.push(placement::Parity::entry(index, &words("facts"), &peers));
+    }
+    Ok(entries)
+}
+
+/// Refuses a reload that hands over to a new process (`story:slot-node-single-rules`): a process
+/// part whose `upgrade` names `reload` with `new_pid: true` is the route's `422` `{"refusal":
+/// "ReloadNewPidUnsupported", "part"}` (the first, in key order), before any command runs. The
+/// node signals the running process and keeps its pid; it follows no hand-over.
+fn upgrades(submission: &Submission) -> Result<(), Response> {
+    for (key, part) in parts(submission, &PROCESS) {
+        let new_pid = part
+            .get("upgrade")
+            .and_then(|upgrade| upgrade.get("reload"))
+            .and_then(|reload| reload.get("new_pid"))
+            .and_then(Value::as_bool);
+        if new_pid == Some(true) {
+            return Err(Response::new(
+                422,
+                http::JSON,
+                json!({"refusal": "ReloadNewPidUnsupported", "part": key}).to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The nodes `placed` names for the scope `scope` of `part`: the pool of that name that is not
@@ -1145,7 +1237,7 @@ fn define_workload(
             "role": "Main",
             "command": command(part),
             "environment": environment(part.get("environment")),
-            "checks": [],
+            "checks": if profile.host_process { checks(part.get("checks")) } else { json!([]) },
         }],
         "restart_policy": restart_policy(profile, part),
         "priority": profile.priority,
@@ -1157,8 +1249,125 @@ fn define_workload(
         input["restart"] = restart(part.get("restart"));
         input["volumes"] = volumes(part.get("volumes"));
         input["ports"] = served_ports(part.get("ports"));
+        input["limits"] = limits(part.get("limits"));
+        input["process_priority"] = process_priority(part.get("priority"));
+        input["environment_files"] = environment_files(part.get("environment_files"));
+        input["upgrade"] = upgrade(part.get("upgrade"));
     }
     input
+}
+
+/// A part's `limits` as `weft.workloads.Limits` (`story:slot-node-single-rules`): `cpu_millis`,
+/// `memory_mib` and `open_files` unchanged. None: none.
+fn limits(limits: Option<&Value>) -> Value {
+    let Some(limits) = limits.filter(|limits| limits.is_object()) else {
+        return Value::Null;
+    };
+    json!({
+        "cpu_millis": limits.get("cpu_millis"),
+        "memory_mib": limits.get("memory_mib"),
+        "open_files": limits.get("open_files"),
+    })
+}
+
+/// A part's `priority` as `weft.workloads.ProcessPriority` (`story:slot-node-single-rules`): its
+/// `cpu` by the variant name (`background` is `Background`). None: none.
+fn process_priority(priority: Option<&Value>) -> Value {
+    let Some(priority) = priority.filter(|priority| priority.is_object()) else {
+        return Value::Null;
+    };
+    json!({"cpu": priority.get("cpu").and_then(Value::as_str).map(variant)})
+}
+
+/// A part's `environment_files` as `weft.workloads.EnvironmentFile`s, in list order
+/// (`story:slot-node-single-rules`): `path` unchanged (`${home}` and `${runtime_dir}` are written
+/// at instance creation) and `optional`. None: none.
+fn environment_files(files: Option<&Value>) -> Value {
+    let Some(Value::Array(files)) = files else {
+        return Value::Null;
+    };
+    files
+        .iter()
+        .map(|file| json!({"path": file.get("path"), "optional": file.get("optional")}))
+        .collect()
+}
+
+/// A part's `upgrade` as `weft.workloads.Upgrade` (`story:slot-node-single-rules`): `{reload:
+/// {signal, new_pid}}` is `Reload` with that signal; `restart` (a word or a key) is `Restart`.
+/// None, or anything else: none, which restarts.
+fn upgrade(upgrade: Option<&Value>) -> Value {
+    match upgrade {
+        Some(Value::Object(members)) if members.contains_key("reload") => {
+            let reload = &members["reload"];
+            json!({
+                "kind": "Reload",
+                "signal": reload.get("signal"),
+                "new_pid": reload.get("new_pid"),
+            })
+        }
+        Some(Value::Object(members)) if members.contains_key("restart") => {
+            json!({"kind": "Restart", "signal": null, "new_pid": null})
+        }
+        Some(Value::String(word)) if word == "restart" => {
+            json!({"kind": "Restart", "signal": null, "new_pid": null})
+        }
+        _ => Value::Null,
+    }
+}
+
+/// The defaults of a check that names no value (Kubernetes' probe defaults): first run at once,
+/// every 10 s, each run ending after 1 s, 3 failures and 1 success.
+const CHECK_PERIOD: i64 = 10;
+const CHECK_TIMEOUT: i64 = 1;
+const CHECK_FAILURES: i64 = 3;
+const CHECK_SUCCESSES: i64 = 1;
+
+/// A part's `checks` (`{ready | alive | startup: {kind, command, port, path, service, ...}}`) as
+/// `weft.workloads.Check`s, in the order `startup`, `alive`, `ready` (`story:slot-node-single-rules`):
+/// the role by its variant name, the kind (`exec` is `Command`; `http`, `tcp`, `grpc` by their
+/// variant names), `command`, `port`, `path` and `service` unchanged, and `initial_delay`,
+/// `period` and `timeout` (whole seconds, or a duration `<n>s`, `<n>m`, `<n>h`; each also as
+/// `<name>_seconds`), `failure_threshold` and `success_threshold`, each with its default when
+/// absent ([`CHECK_PERIOD`] and the others). A check that misses what its kind needs is passed on
+/// for `DefineWorkload` to refuse (`invalid-check`).
+fn checks(checks: Option<&Value>) -> Value {
+    let Some(Value::Object(checks)) = checks else {
+        return json!([]);
+    };
+    ["startup", "alive", "ready"]
+        .iter()
+        .filter_map(|role| Some((*role, checks.get(*role)?)))
+        .map(|(role, check)| {
+            let number = |names: &[&str], default: i64| {
+                names
+                    .iter()
+                    .find_map(|name| match check.get(*name)? {
+                        Value::Number(number) => number.as_i64(),
+                        Value::String(text) => seconds(text),
+                        _ => None,
+                    })
+                    .unwrap_or(default)
+            };
+            let kind = match check.get("kind").and_then(Value::as_str) {
+                Some("exec" | "command") => "Command".to_owned(),
+                Some(other) => variant(other),
+                None => "Command".to_owned(),
+            };
+            json!({
+                "role": variant(role),
+                "kind": kind,
+                "port": check.get("port"),
+                "path": check.get("path"),
+                "command": check.get("command"),
+                "service": check.get("service"),
+                "initial_delay_seconds": number(&["initial_delay", "initial_delay_seconds"], 0),
+                "period_seconds": number(&["period", "period_seconds"], CHECK_PERIOD),
+                "timeout_seconds": number(&["timeout", "timeout_seconds"], CHECK_TIMEOUT),
+                "failure_threshold": number(&["failure_threshold"], CHECK_FAILURES),
+                "success_threshold": number(&["success_threshold"], CHECK_SUCCESSES),
+            })
+        })
+        .collect()
 }
 
 /// The command of a part's `Main` process (`story:cloudspec-apply-args`): its `command` words
