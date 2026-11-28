@@ -47,7 +47,8 @@
 //!   after the key (a component of the formation with that name is reused),
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
 //!   plan's revision and environment; then, as `weft.actors.ReleaseController` of the plan's
-//!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica);
+//!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica, the
+//!   workload: `story:release-later-steps`);
 //! - each link the coverage does not refuse, with `weft.architecture.AddLink` as the caller on
 //!   the port that carries it, its ends added as components where the formation has none of
 //!   that name ([`record_links`],
@@ -63,7 +64,8 @@
 //! A command that refuses makes the unit commit nothing, and the route answers its refusal.
 //! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
 //! "links": [...], "border": [...], "claims": [...]}`.
-//! Steps after position 1 stay `Pending`: nothing completes a rollout step of a Job yet.
+//! Steps after position 1 stay `Pending` here; the ReleaseController starts each once the steps
+//! before it succeeded, with the workload its row records (`weft_controllers::release`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -342,6 +344,7 @@ fn roll_out(
                     "kind": "Rollout",
                     "component": key,
                     "replicas": 1,
+                    "workload_id": workload_id,
                 }),
             )?,
             "step_id",

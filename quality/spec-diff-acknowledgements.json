@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "7918432006bbfcaf6e9da32e0b57ff3f10362aacded669cadbb67fef91f32d05",
+  "after": "b3d1d1656ce76ced57f4946aeecb20b206fa25ff5e246507aca43c671d3cee82",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
@@ -447,6 +447,8 @@
     "command/weft.cluster.SetClusterPolicy/outcome-error-changed/cluster-deleted",
     "command/weft.cluster.SetClusterPolicy/outcome-error-changed/no-such-cluster",
     "command/weft.cluster.SetClusterPolicy/outcome-error-changed/not-callers-account",
+    "command/weft.deployments.AddReleaseStep/input-added/workload_id",
+    "command/weft.deployments.AddReleaseStep/outcome-sets-changed/added",
     "command/weft.deployments.ApplyPlan/input-added/scope_id",
     "command/weft.deployments.ApplyPlan/input-removed/account_id",
     "command/weft.deployments.ApplyPlan/outcome-condition-changed/not-callers-account",

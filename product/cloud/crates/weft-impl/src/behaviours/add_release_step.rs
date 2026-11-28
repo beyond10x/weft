@@ -4,8 +4,9 @@
 //!   with no count) and `invalid-replicas` (a count below 0);
 //! - `no-such-release`, `release-not-planned` (the release is in any state but `Planned`);
 //! - `position-taken` (a step of the release already sits at the position);
-//! - `added` otherwise: a `Pending` step of the release with the position, kind, component and
-//!   replica count sent.
+//! - `added` otherwise: a `Pending` step of the release with the position, kind, component,
+//!   replica count and workload sent (`story:release-later-steps`: the workload a rollout step
+//!   rolls out, so the ReleaseController starts the step from its row).
 
 use weft_types::behaviour::{ReleaseStepStorage, ReleaseStorage};
 use weft_types::deployments::obligations::AddReleaseStepBehavior;
@@ -69,7 +70,7 @@ impl AddReleaseStepBehavior for Ports {
                     kind: input.kind,
                     component: input.component,
                     job_id: None,
-                    workload_id: None,
+                    workload_id: input.workload_id,
                     replicas: input.replicas,
                     ready_replicas: None,
                     failure: None,
