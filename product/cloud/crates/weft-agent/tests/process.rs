@@ -37,7 +37,8 @@ use weft_types::shared::{
     AssignmentId, CloudId, InstanceId, IsolationLevel, LocalEndpointSessionId, NodeId,
 };
 use weft_types::workloads::{
-    KillScope as SpecKill, PrestartStep, ProcessRestart, RestartMode, Stop,
+    Check, CheckKind, CheckRole, KillScope as SpecKill, PrestartStep, ProcessRestart, RestartMode,
+    Stop,
 };
 
 use crate::seeds::{self, HostProcess, Placed};
@@ -1109,4 +1110,167 @@ fn a_released_assignment_closes_its_open_endpoint_session() {
             .expect("the session row");
     assert_eq!(session.state, LocalEndpointSessionState::Closed);
     assert_eq!(session.data.identity_requests, 1);
+}
+
+/// A duration of `u64::MAX` seconds as a workload states it: no `Instant` can be advanced by it.
+fn past_the_longest() -> String {
+    format!("{}s", u64::MAX)
+}
+
+/// A `workloads` port whose stop sets its deadline as `HostWorkloads` does (the current instant
+/// plus the rule's grace, `story:host-stop-grace`), then lets the stub stop the workload.
+struct Deadline(StubWorkloads);
+
+impl Workloads for Deadline {
+    fn start(
+        &self,
+        key: &WorkloadKey,
+        spec: &weft_platform::node::WorkloadSpec,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.0.start(key, spec)
+    }
+
+    fn stop(
+        &self,
+        key: &WorkloadKey,
+        rule: &StopRule,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        let deadline = Instant::now() + rule.grace;
+        assert!(deadline >= Instant::now());
+        self.0.stop(key, rule)
+    }
+
+    fn restart(
+        &self,
+        key: &WorkloadKey,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.0.restart(key)
+    }
+
+    fn observe(
+        &self,
+        key: &WorkloadKey,
+    ) -> Result<weft_platform::node::Observation, weft_platform::node::WorkloadError> {
+        self.0.observe(key)
+    }
+}
+
+/// `story:stop-grace-overflow`, acceptance 1: a workload stating `stop.grace:
+/// 18446744073709551615s` is stopped with the default grace (a grace past the longest is not
+/// understood), so the port's deadline does not overflow and the stop is reported.
+#[test]
+fn a_stop_grace_past_the_longest_stops_with_the_default_grace() {
+    let (mut rows, placed) = seeds::process_on_one_node(
+        HostProcess {
+            stop: Some(Stop {
+                grace: Some(past_the_longest()),
+                kill: Some(SpecKill::Mixed),
+            }),
+            ..HostProcess::default()
+        },
+        RestartMode::Never,
+    );
+    lease_ended(&mut rows);
+    let host = ControlHost::start_seeded(rows);
+    let client = host.client();
+    let port: &'static Deadline = Box::leak(Box::new(Deadline(StubWorkloads::new())));
+    let (report, _) = follow(&host, &placed.node_id, Some(port), None, "grace-overflow");
+    wait_until(
+        "the instance does not read Running",
+        || format!("{:?} {:?}", port.0.events(), lines(&report)),
+        || state(&client, &placed.instance_id) == json!("Running"),
+    );
+    let released = client
+        .command(
+            "weft.nodes.ReleaseAssignment",
+            SCHEDULER,
+            json!({}),
+            json!({"assignment_id": placed.assignment_id}),
+        )
+        .expect("the control host answers");
+    released_without_unmet(&released);
+    wait_until(
+        "no stopped line",
+        || format!("{:?} {:?}", port.0.events(), lines(&report)),
+        || !with(&report, &placed.instance_id, "stopped").is_empty(),
+    );
+    assert_eq!(
+        stops(&port.0.events()),
+        vec![StopRule::new(StopRule::DEFAULT_GRACE, KillScope::Mixed)]
+    );
+}
+
+/// `story:stop-grace-overflow`, acceptance 2: a workload stating `restart.delay:
+/// 18446744073709551615s` under `OnFailure` restarts an exit 1 with no delay (a delay past the
+/// longest is not understood), and the agent's restart deadline does not overflow.
+#[test]
+fn a_restart_delay_past_the_longest_restarts_without_delay() {
+    let (rows, placed) = seeds::process_on_one_node(
+        HostProcess {
+            restart: Some(ProcessRestart {
+                policy: RestartMode::OnFailure,
+                delay: Some(past_the_longest()),
+                keep_down_on_exit: None,
+            }),
+            ..HostProcess::default()
+        },
+        RestartMode::OnFailure,
+    );
+    let host = ControlHost::start_seeded(rows);
+    let records = HostRecords::leaked(&host);
+    let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
+    let (report, _) = follow(
+        &host,
+        &placed.node_id,
+        Some(stub),
+        Some(records),
+        "delay-overflow",
+    );
+    wait_until(
+        "the instance does not read Running",
+        || format!("{:?} {:?}", stub.events(), lines(&report)),
+        || state(&host.client(), &placed.instance_id) == json!("Running"),
+    );
+    stub.exit(&key(&placed), ProcessExit::Code(1));
+    wait_until(
+        "the command does not run again",
+        || format!("{:?} {:?}", stub.events(), lines(&report)),
+        || commands(&stub.events()) == 2,
+    );
+    assert_eq!(restarts(&stub.events()), 1, "{:?}", stub.events());
+}
+
+/// `story:stop-grace-overflow`, outcome 2: a `Ready` check of kind `Command` stating
+/// `initial_delay_seconds` and `period_seconds` of `i64::MAX` (past the longest) takes their
+/// least (at once, every second), so the probe's pauses do not overflow and it runs twice.
+#[test]
+fn ready_check_seconds_past_the_longest_take_their_least() {
+    let (mut rows, placed) = seeds::process_on_one_node(HostProcess::default(), RestartMode::Never);
+    for row in &mut rows {
+        if let Row::Instance(instance) = row {
+            for process in &mut instance.data.processes {
+                process.checks.push(Check {
+                    role: CheckRole::Ready,
+                    kind: CheckKind::Command,
+                    port: None,
+                    path: None,
+                    command: Some(vec!["true".to_owned()]),
+                    service: None,
+                    initial_delay_seconds: i64::MAX,
+                    period_seconds: i64::MAX,
+                    timeout_seconds: 1,
+                    failure_threshold: 3,
+                    success_threshold: 1,
+                });
+            }
+        }
+    }
+    let host = ControlHost::start_seeded(rows);
+    let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
+    let (report, exec) = follow(&host, &placed.node_id, Some(stub), None, "check-overflow");
+    wait_until(
+        "the check does not run twice",
+        || format!("{} {:?}", exec.calls(), lines(&report)),
+        || exec.calls() >= 2,
+    );
 }

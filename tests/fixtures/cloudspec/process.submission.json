@@ -90,6 +90,10 @@
           "user": "deployer"
         },
         "shape": "daemon",
+        "stop": {
+          "grace": "2h",
+          "kill": "mixed"
+        },
         "upgrade": {
           "reload": {
             "signal": "HUP"
@@ -204,7 +208,7 @@
         }
       }
     },
-    "summary": "Host processes with every field weft takes of one, each run as the deploying user with no privileged prestart step, as weft takes a host process today. poold, on the nodes of a leased pool, has its command, the host user it runs as, an environment of a text, a number and a Boolean, a prestart step, its stop within what weft keeps (a grace of 10 s, the whole group killed), its restart and a host directory at its own path. sweeper runs on a named host once per node of that pool and names the node by ${instance}. agentd runs on that host as its deploying user, with ${home} and ${runtime_dir} in its command, environment and host directory, and pushes a tree to poold over ssh. poold serves ssh on TCP 2222, declares an egress to crates.io:443 and is on the border; agentd serves a unix socket and a FIFO under the deploying user's directories, names the tree link as its egress and is reached by sweeper on its socket. agentd also has limits, a priority, a required and an optional environment file (the optional one under ${home}), a reload by HUP and an exec ready check, and the two scopes hold a parity of one fact. generate weft maps each, the lease and the data link with loss (fixtures/weft/process.submission.json)."
+    "summary": "Host processes with every field weft takes of one, each run as the deploying user with no privileged prestart step, as weft takes a host process today. poold, on the nodes of a leased pool, has its command, the host user it runs as, an environment of a text, a number and a Boolean, a prestart step, its stop (a grace of 10 s, the whole group killed), its restart and a host directory at its own path. sweeper runs on a named host once per node of that pool and names the node by ${instance}. agentd runs on that host as its deploying user, with ${home} and ${runtime_dir} in its command, environment and host directory, and pushes a tree to poold over ssh. poold serves ssh on TCP 2222, declares an egress to crates.io:443 and is on the border; agentd serves a unix socket and a FIFO under the deploying user's directories, names the tree link as its egress and is reached by sweeper on its socket. agentd also has limits, a priority, a stop that signals its own process and kills its whole group two hours later (grace 2h, kill mixed), a required and an optional environment file (the optional one under ${home}), a reload by HUP and an exec ready check, and the two scopes hold a parity of one fact. generate weft maps each, the lease and the data link with loss (fixtures/weft/process.submission.json)."
   },
   "binding": null,
   "coverage": {
@@ -212,7 +216,7 @@
     "steps": [
       {
         "counts": {
-          "mapped": 45,
+          "mapped": 46,
           "mapped_with_loss": 2,
           "refused": 0
         },
@@ -443,6 +447,12 @@
             "to": "cloud.workloads.Workload.process_priority: cpu.weight of its cgroup"
           },
           {
+            "note": "the stop of a host process (grace, kill) (agentd)",
+            "object": "parts.agentd.stop",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.stop"
+          },
+          {
             "note": "a file of the host read into a process's environment: the node reads it before each start, in order, a missing required file failing the start (/etc/agentd/env, required)",
             "object": "parts.agentd.environment_files[0]",
             "status": "mapped",
@@ -497,7 +507,7 @@
           }
         ],
         "source": {
-          "digest": "sha256:f935385da3ee6824b84e0a028f231904f316f6a1ef1fae3c146ac347c95761bb",
+          "digest": "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4",
           "format": "cloudspec-architecture/1"
         },
         "status": "mapped_with_loss",
@@ -506,7 +516,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:f935385da3ee6824b84e0a028f231904f316f6a1ef1fae3c146ac347c95761bb",
+    "architecture": "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4",
     "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
   },
   "format": "cloudspec-weft-submission/1"

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:local-gate-builds-docs-site
 kind: story
-status: active
+status: implemented
 title: The local gate builds the documentation site and runs its checks the way the forge does
 relations:
 - decomposes: epic:docs-fidelity
@@ -16,10 +16,11 @@ scope:
   path: website/package.json
 - confidence: cited
   path: website/ux/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T22:00:24Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T22:00:25Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:21:49Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

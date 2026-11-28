@@ -8,10 +8,14 @@ relations:
 - serves: vision:weft
 scope:
 - confidence: cited
+  path: product/cloud/crates/weft-agent/src/follow/checks.rs
+- confidence: cited
   path: product/cloud/crates/weft-agent/src/follow/supervise.rs
 - confidence: cited
+  path: product/cloud/crates/weft-agent/tests/process.rs
+- confidence: cited
   path: product/cloud/crates/weft-platform/src/local/workloads.rs
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T22:26:15Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T22:26:16Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
