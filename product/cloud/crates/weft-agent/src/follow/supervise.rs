@@ -3,12 +3,16 @@
 //! (`Follower::start_workloads`), and the agent goes on holding each of its processes once it ran.
 //!
 //! - Start: each process's spec adds what the workload names ([`run_spec`]): its host user
-//!   (`run_as`), its stop (`grace`, `kill`), and for the `Main` process its prestart steps in
-//!   list order, a privileged step passed as such. The port runs the steps before the command; a
+//!   (`run_as`), its host directories (`story:slot-node-host-paths`: each checked before the
+//!   start, a missing `rw` one made; one that fails ends the start, a report line names its path,
+//!   and the instance does not reach `Running`), its stop (`grace`, `kill`), and for the `Main`
+//!   process its prestart steps in list order, a privileged step passed as such. The port runs the steps before the command; a
 //!   step that fails ends the start in `failed`, a report line with the failure, and the instance
 //!   does not reach `Running`.
 //! - A process that ran is recorded in the node's own records with `weft.node.StartProcess`
-//!   ([`NodeRecords`](crate::records::NodeRecords)) and observed once a pass. Every process
+//!   ([`NodeRecords`](crate::records::NodeRecords)) before its instance is recorded `Running`
+//!   (`story:released-assignment-start-race`: an assignment released once the instance reads
+//!   `Running` finds its process recorded), and observed once a pass. Every process
 //!   started through the port is held so, a `Service` replica's too: its workload names no
 //!   `restart`, so an exit keeps it down.
 //! - An exit that keeps a process down (by the workload's `restart`, or under `Never`) ends it
@@ -31,8 +35,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use weft_platform::node::{
-    KillScope, Observation, PrestartStep, ProcessExit, RestartMode, RestartRule, StopRule,
-    WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
+    HostVolume, KillScope, Observation, PrestartStep, ProcessExit, RestartMode, RestartRule,
+    StopRule, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
 };
 
 use super::{lock, Follower, Start};
@@ -43,12 +47,26 @@ pub(super) fn is_process(run: &Value) -> bool {
     run["package_kind"] == "Process"
 }
 
+/// The `mount` of a host directory seen at its own path.
+const SAME: &str = "same";
+
 /// `spec` of `process` (a row of an instance's `processes`) with what `run`, the instance's row
-/// of `weft.workloads.NodeInstanceRuns`, names of its workload: the host user, the stop, and for
-/// the `Main` process the prestart steps. A `run` without them leaves the port's defaults.
+/// of `weft.workloads.NodeInstanceRuns`, names of its workload: the host user, the host
+/// directories (`mount: same` at the host path, writable under `Rw`), the stop, and for the
+/// `Main` process the prestart steps. A `run` without them leaves the port's defaults.
 pub(super) fn run_spec(mut spec: WorkloadSpec, process: &Value, run: &Value) -> WorkloadSpec {
     if let Some(user) = run["run_as"]["user"].as_str() {
         spec = spec.run_as(user);
+    }
+    for volume in run["volumes"].as_array().into_iter().flatten() {
+        let Some(host_path) = volume["host_path"].as_str() else {
+            continue;
+        };
+        let mount = match volume["mount"].as_str() {
+            Some(SAME) | None => host_path,
+            Some(mount) => mount,
+        };
+        spec = spec.volume(HostVolume::new(host_path, mount, volume["mode"] == "Rw"));
     }
     if !run["stop"].is_null() {
         spec = spec.stop(stop_rule(&run["stop"]));

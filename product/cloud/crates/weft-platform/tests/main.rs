@@ -2,7 +2,8 @@
 
 /// `exec`: one process of an instance runs through the `Exec` port of the local adapter as one
 /// exec of the `substrate-daemon` the setup hook `tools/test-setup.d/20-substrate.sh` started for
-/// this test run; its socket path comes from the environment (`WEFT_SUBSTRATE_SOCKET`).
+/// this test run; its socket path comes from the environment (`WEFT_SUBSTRATE_SOCKET`, a link to the
+/// socket).
 mod exec {
     use std::io::ErrorKind;
     use std::net::{SocketAddr, TcpListener};
@@ -18,17 +19,20 @@ mod exec {
     const PROBE: &str = env!("CARGO_BIN_EXE_weft-probe");
     const PROBE_MOUNT: &str = "/opt/weft/weft-probe";
 
+    /// The daemon's socket. `WEFT_SUBSTRATE_SOCKET` names a link in the checkout; the setup hook
+    /// binds the socket itself under a short directory outside it, since a Unix socket path holds
+    /// at most 107 bytes and a long checkout path passes that. The tests connect to the target.
     fn socket() -> PathBuf {
         let path = std::env::var_os(SOCKET_VARIABLE).unwrap_or_else(|| {
             panic!("{SOCKET_VARIABLE} is unset: the setup hook tools/test-setup.d/20-substrate.sh starts the daemon")
         });
         let path = PathBuf::from(path);
-        assert!(
-            path.exists(),
-            "{SOCKET_VARIABLE}={} does not exist: no substrate-daemon serves it",
-            path.display()
-        );
-        path
+        std::fs::canonicalize(&path).unwrap_or_else(|error| {
+            panic!(
+                "{SOCKET_VARIABLE}={} does not exist: no substrate-daemon serves it ({error})",
+                path.display()
+            )
+        })
     }
 
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -914,16 +918,15 @@ mod adversary_ports {
     };
     use weft_platform::Refusal;
 
+    /// The daemon's socket: the target of the link `WEFT_SUBSTRATE_SOCKET` names (the setup hook
+    /// binds the socket under a short directory outside the checkout).
     pub(super) fn socket() -> PathBuf {
         let path = PathBuf::from(
             std::env::var_os("WEFT_SUBSTRATE_SOCKET").expect("WEFT_SUBSTRATE_SOCKET is set"),
         );
-        assert!(
-            path.exists(),
-            "no substrate-daemon serves {}",
-            path.display()
-        );
-        path
+        std::fs::canonicalize(&path).unwrap_or_else(|error| {
+            panic!("no substrate-daemon serves {}: {error}", path.display())
+        })
     }
 
     pub(super) fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
@@ -956,21 +959,83 @@ mod adversary_ports {
         (headers, serde_json::from_str(body).expect("a JSON body"))
     }
 
+    /// The socket of a [`stand_in`], in a directory of its own that is removed on drop, also when
+    /// the test panics.
+    pub(super) struct StandIn {
+        dir: PathBuf,
+        path: PathBuf,
+    }
+
+    impl AsRef<Path> for StandIn {
+        fn as_ref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl std::ops::Deref for StandIn {
+        type Target = Path;
+
+        fn deref(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    /// A new directory with a short unique name under the runtime directory (`XDG_RUNTIME_DIR`),
+    /// else under the temporary directory: a Unix socket path holds at most 107 bytes, and one
+    /// under `CARGO_TARGET_TMPDIR` grows with the checkout path past that.
+    fn short_dir() -> PathBuf {
+        use std::os::unix::fs::DirBuilderExt;
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute() && dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        loop {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.subsec_nanos())
+                .unwrap_or(0);
+            let dir = base.join(format!(
+                "wp-{}-{}-{nanos:x}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return dir,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("cannot create {}: {error}", dir.display()),
+            }
+        }
+    }
+
     /// A stand-in daemon on a Unix socket of its own: each request's path gets `answer(path)`,
     /// with the contract headers the real daemon sends.
     pub(super) fn stand_in(
         name: &str,
         answer: impl Fn(&str) -> (u16, Value) + Send + 'static,
-    ) -> PathBuf {
+    ) -> StandIn {
         let (headers, _) = daemon_get("/v1/machine");
         let contract: Vec<(String, String)> = headers
             .into_iter()
             .filter(|(name, _)| name.starts_with("x-b10x-contract"))
             .collect();
-        let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("{name}-{}.sock", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).expect("the stand-in's socket binds");
+        let dir = short_dir();
+        let path = dir.join(format!("{name}.sock"));
+        let stand_in = StandIn { dir, path };
+        let listener = UnixListener::bind(&stand_in.path).unwrap_or_else(|error| {
+            panic!(
+                "the stand-in's socket {} binds: {error}",
+                stand_in.path.display()
+            )
+        });
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
@@ -1008,7 +1073,7 @@ mod adversary_ports {
                 );
             }
         });
-        path
+        stand_in
     }
 
     pub(super) fn empty_events() -> Value {
@@ -1116,7 +1181,7 @@ mod adversary_ports {
         });
         let confine = Confine::connect(&path).expect("the stand-in answers");
         let facts = confine.observe().expect("the stand-in answers its machine");
-        let _ = std::fs::remove_file(&path);
+        drop(path);
         assert_eq!(facts.isolation.egress_denied, None, "{facts:?}");
         assert_eq!(facts.isolation.cgroups_delegated, None, "{facts:?}");
         assert!(
@@ -1278,7 +1343,7 @@ mod ports_classes {
             });
             let confine = Confine::connect(&path).expect("the stand-in answers");
             let facts = confine.observe().expect("the stand-in answers its machine");
-            let _ = std::fs::remove_file(&path);
+            drop(path);
             facts.isolation.levels
         };
         assert_eq!(
@@ -1392,7 +1457,7 @@ mod ports_classes {
             });
             let confine = Confine::connect(&path).expect("the stand-in answers");
             let ended = confine.run(&Process::new(["sh", "-c", "echo weft"]), &mut |_| {});
-            let _ = std::fs::remove_file(&path);
+            drop(path);
             assert_eq!(
                 ended,
                 Err(ExecError::Refused {
@@ -1727,5 +1792,64 @@ mod workloads {
             );
         }
         assert_eq!(never.policy, RestartMode::Never);
+    }
+}
+
+/// `socket_paths`: every Unix socket these tests connect to or bind lies outside the checkout, so a
+/// long checkout path cannot push it past the 107 bytes a socket path holds (story
+/// `platform-socket-path-short`).
+mod socket_paths {
+    use std::path::Path;
+
+    use super::adversary_ports::{empty_events, socket, stand_in};
+
+    /// The most bytes of a Unix socket path (`sun_path` holds 108, the last one is the NUL).
+    const SOCKET_PATH_LIMIT: usize = 107;
+
+    fn checkout() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(4)
+            .expect("the crate lies four levels below the repository root")
+    }
+
+    fn assert_short(what: &str, path: &Path) {
+        assert!(
+            !path.starts_with(checkout()),
+            "{what} {} lies in the checkout {}: its length grows with the checkout path",
+            path.display(),
+            checkout().display()
+        );
+        assert!(
+            path.as_os_str().len() <= SOCKET_PATH_LIMIT,
+            "{what} {} is longer than {SOCKET_PATH_LIMIT} bytes",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn the_daemon_s_socket_lies_outside_the_checkout() {
+        assert_short("the substrate-daemon socket", &socket());
+    }
+
+    #[test]
+    fn a_stand_in_s_socket_lies_outside_the_checkout_and_is_gone_after_it() {
+        let stand_in = stand_in("short", |_| (200, empty_events()));
+        let path: &Path = stand_in.as_ref();
+        let path = path.to_path_buf();
+        assert_short("the stand-in's socket", &path);
+        assert!(path.exists(), "{} is bound", path.display());
+        drop(stand_in);
+        assert!(
+            !path.exists(),
+            "{} is left behind after the stand-in",
+            path.display()
+        );
+        let dir = path.parent().expect("the socket has a directory");
+        assert!(
+            !dir.exists(),
+            "the stand-in's directory {} is left behind",
+            dir.display()
+        );
     }
 }

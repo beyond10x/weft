@@ -2,8 +2,12 @@
 //! `weft.workloads.ServicesBelowScale` -> `weft.workloads.RequestReplica` as Scheduler.
 //!
 //! For each row of the gap view, one `RequestReplica` of the service with the replica index
-//! the step names: the lowest index below `replicas` that `weft.workloads.InstanceList` shows no
-//! live instance of the service for (`Pending`, `Scheduled`, `Starting`, `Running`, `Paused`).
+//! the step names: the lowest index below `replicas` that `weft.workloads.Instances` shows no
+//! live instance of the service for (`Pending`, `Scheduled`, `Starting`, `Running`, `Paused`),
+//! of any workload. `CreateInstance` refuses a live index across the whole service
+//! (`replica-live`), so a service repointed at another workload while a replica of the first is
+//! live gets the next free index, never one the refusal would drop after the count was raised
+//! (`story:replica-index-across-workloads`).
 //! `RequestReplica` raises the service's count, so the next tick sees the service at scale or
 //! requests its next replica; the instance itself is made by the binding `r1-create-replica`.
 //!
@@ -31,6 +35,12 @@ pub fn tick(system: &mut System, held: &[SystemEvent]) -> Vec<Sent> {
     let Ok(rows) = system.weft_control.services_below_scale() else {
         return Vec::new();
     };
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let Ok(instances) = system.weft_control.instances() else {
+        return Vec::new();
+    };
     let mut sent = Vec::new();
     for row in rows {
         let in_flight = held.iter().any(|event| {
@@ -40,9 +50,6 @@ pub fn tick(system: &mut System, held: &[SystemEvent]) -> Vec<Sent> {
         if in_flight {
             continue;
         }
-        let Ok(instances) = system.weft_control.instance_list(row.workload_id.clone()) else {
-            continue;
-        };
         let taken = |index: i64| {
             instances.iter().any(|instance| {
                 live(instance.state)

@@ -5,8 +5,8 @@
 //!
 //! The control host defines one workload per part with a fixed profile per part kind: the
 //! snippet's ([`SNIPPET`]) and the host process's ([`PROCESS`], `story:slot-node-process`: shape
-//! `Daemon`, isolation `None`, and the part's `run_as`, `prestart`, `stop` and `restart`). In one
-//! unit ([`Host::unit`]):
+//! `Daemon`, isolation `None`, and the part's `run_as`, `prestart`, `stop`, `restart` and
+//! `volumes`). In one unit ([`Host::unit`]):
 //!
 //! - the plan must name a source, else `422` `{"refusal": "PlanNotFromCloudspec"}` and no
 //!   command runs (a plan the caller's scope does not hold is left to `ApplyPlan`'s refusal);
@@ -18,6 +18,9 @@
 //!   answered `422` `{"refusal": "UnknownPlacementPool" | "UnknownPlacementHost", "part",
 //!   "scope", "name"}`, a `per` scope without a placement `422` `{"refusal": "UnplacedPerScope",
 //!   ...}`, and no command runs;
+//! - a process part's `volumes` entry with a `mount` other than `same` is answered `422`
+//!   `{"refusal": "MountNotSame", "part", "host_path", "mount"}` and no command runs
+//!   (`story:slot-node-host-paths`: isolation `None` sees the host without a mount, [`mounts`]);
 //! - `weft.deployments.ApplyPlan`, as the caller;
 //! - for each part with `block: workloads` and `kind: snippet` or `kind: process` whose
 //!   `parts.<key>` the coverage does not mark `refused`, in key order, as the caller:
@@ -26,11 +29,15 @@
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
 //!   plan's revision and environment; then, as `weft.actors.ReleaseController` of the plan's
 //!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica);
+//! - each link that moves data (`data: push | pull | both`), with `weft.architecture.AddLink` as
+//!   the caller, its ends added as components where the formation has none of that name
+//!   ([`record_links`], `story:slot-node-host-paths`): recorded only, nothing moves data;
 //! - as the controller, `weft.deployments.StartRelease` and `weft.deployments.StartReleaseStep`
 //!   of position 1 with its workload. With no such part the release stays `Planned`.
 //!
 //! A command that refuses makes the unit commit nothing, and the route answers its refusal.
-//! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...]}`.
+//! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
+//! "links": [...]}`.
 //! Steps after position 1 stay `Pending`: nothing completes a rollout step of a Job yet.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +64,9 @@ use weft_types::workloads::RuntimeState;
 /// The path of an apply is `<PLANS><plan_id><APPLY>`.
 const PLANS: &str = "/cloudspec/plans/";
 const APPLY: &str = "/apply";
+
+/// The `mount` of a host directory seen at its own path, the one a process part may name.
+const SAME: &str = "same";
 
 /// The profile weft gives every workload of one part kind.
 pub struct Profile {
@@ -189,7 +199,10 @@ pub fn apply(
             None => None,
         };
         let selectors = match &submission {
-            Some(submission) => selectors(ports, submission)?,
+            Some(submission) => {
+                mounts(submission)?;
+                selectors(ports, submission)?
+            }
             None => BTreeMap::new(),
         };
         let mut sender = Sender {
@@ -300,6 +313,7 @@ fn roll_out(
             "step_id": step_id,
         }));
     }
+    let links = record_links(sender, submission, formation_id, scope_id)?;
     if let Some(first) = rolled.first() {
         sender.as_controller(
             &controller,
@@ -315,8 +329,165 @@ fn roll_out(
     Ok(Response::new(
         202,
         http::JSON,
-        json!({"outcome": "applied", "release_id": release_id, "parts": rolled}).to_string(),
+        json!({"outcome": "applied", "release_id": release_id, "parts": rolled, "links": links})
+            .to_string(),
     ))
+}
+
+/// Records each link of `submission` that moves data (`data: push | pull | both`,
+/// `story:slot-node-host-paths`) with `weft.architecture.AddLink`, as the caller: its two ends
+/// (`from`, `to`) as components of the formation (a component of that name is reused, else
+/// `weft.architecture.AddComponent` adds it: an actor part such as `agent-session` has no
+/// workload), its protocol (`ssh` is `Ssh`), the port of the link ([`link_port`]) and its
+/// direction. A link of the formation with the same ends, protocol, port and direction is kept,
+/// not added again. Nothing moves data: the record is all. The links recorded, in the
+/// architecture's order: `{"from", "to", "data", "link_id"}`.
+fn record_links(
+    sender: &mut Sender<'_, '_, '_>,
+    submission: &Submission,
+    formation_id: &str,
+    scope_id: &str,
+) -> Result<Vec<Value>, Response> {
+    let mut recorded = Vec::new();
+    let links = submission
+        .architecture()
+        .get("links")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for link in links.iter().filter(|link| link.get("data").is_some()) {
+        let word = |field: &str| link.get(field).and_then(Value::as_str).unwrap_or_default();
+        let (from, to) = (word("from"), word("to"));
+        let caller = component_or_added(sender, formation_id, scope_id, from)?;
+        let target = component_or_added(sender, formation_id, scope_id, to)?;
+        let protocol = variant(word("protocol"));
+        let data = variant(word("data"));
+        let port = link_port(submission, link);
+        let held = weft_impl::links::list(sender.ports)
+            .into_iter()
+            .find(|row| {
+                let row = &row.data;
+                row.formation_id.0 .0 == formation_id
+                    && row.caller_component_id.0 .0 == caller
+                    && row.target_component_id.0 .0 == target
+                    && format!("{:?}", row.protocol) == protocol
+                    && row.port.0 == port
+                    && row.data.as_ref().map(|data| format!("{data:?}")).as_deref()
+                        == Some(data.as_str())
+            });
+        let link_id = match held {
+            Some(row) => row.data.link_id.0 .0,
+            None => published(
+                &sender.send(
+                    "weft.architecture.AddLink",
+                    json!({
+                        "formation_id": formation_id,
+                        "scope_id": scope_id,
+                        "caller_component_id": caller,
+                        "target_component_id": target,
+                        "protocol": protocol,
+                        "port": port,
+                        "data": data,
+                    }),
+                )?,
+                "link_id",
+            ),
+        };
+        recorded.push(json!({"from": from, "to": to, "data": data, "link_id": link_id}));
+    }
+    Ok(recorded)
+}
+
+/// The component of `formation_id` named `name`, added with `weft.architecture.AddComponent` as
+/// the caller when there is none.
+fn component_or_added(
+    sender: &mut Sender<'_, '_, '_>,
+    formation_id: &str,
+    scope_id: &str,
+    name: &str,
+) -> Result<String, Response> {
+    if let Some(id) = component(sender.ports, formation_id, name) {
+        return Ok(id);
+    }
+    Ok(published(
+        &sender.send(
+            "weft.architecture.AddComponent",
+            json!({"formation_id": formation_id, "scope_id": scope_id, "name": name}),
+        )?,
+        "component_id",
+    ))
+}
+
+/// The port of `link` (`weft.edge.Port`): the port its `to_port` names on the target part; else
+/// the port named after its protocol (`ssh`) on the target, then on the caller; else the
+/// protocol's own port (`ssh` 22, `http` 80); else 0.
+fn link_port(submission: &Submission, link: &Value) -> i64 {
+    let parts = submission.architecture().get("parts");
+    let ports = |end: &str| {
+        link.get(end)
+            .and_then(Value::as_str)
+            .and_then(|key| parts.and_then(|parts| parts.get(key)))
+            .and_then(|part| part.get("ports"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let named = |end: &str, name: &str| {
+        ports(end)
+            .iter()
+            .find(|port| port.get("name").and_then(Value::as_str) == Some(name))
+            .and_then(|port| {
+                port.get("port")
+                    .or_else(|| port.get("tcp"))
+                    .and_then(Value::as_i64)
+            })
+    };
+    let protocol = link
+        .get("protocol")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    link.get("to_port")
+        .and_then(Value::as_str)
+        .and_then(|name| named("to", name))
+        .or_else(|| named("to", protocol))
+        .or_else(|| named("from", protocol))
+        .unwrap_or(match protocol {
+            "ssh" => 22,
+            "http" => 80,
+            _ => 0,
+        })
+}
+
+/// Refuses a process part whose host directory is seen elsewhere than at its own path
+/// (`story:slot-node-host-paths`): a process runs with isolation `None`, which sees the host
+/// without a mount, so every `volumes` entry names `mount: same`. The first such entry, in key
+/// order, is the route's `422` `{"refusal": "MountNotSame", "part", "host_path", "mount"}`, before
+/// any command runs.
+fn mounts(submission: &Submission) -> Result<(), Response> {
+    for (key, part) in parts(submission, &PROCESS) {
+        for volume in part
+            .get("volumes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let mount = volume.get("mount").and_then(Value::as_str);
+            if mount != Some(SAME) {
+                return Err(Response::new(
+                    422,
+                    http::JSON,
+                    json!({
+                        "refusal": "MountNotSame",
+                        "part": key,
+                        "host_path": volume.get("host_path"),
+                        "mount": mount,
+                    })
+                    .to_string(),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The commands of one apply, sent in its unit.
@@ -580,8 +751,29 @@ fn define_workload(
         input["prestart"] = prestart(part.get("prestart"));
         input["stop"] = stop(part.get("stop"));
         input["restart"] = restart(part.get("restart"));
+        input["volumes"] = volumes(part.get("volumes"));
     }
     input
+}
+
+/// A part's `volumes` as `weft.workloads.HostPathMount`s, in list order
+/// (`story:slot-node-host-paths`): `host_path` and `mount` unchanged (`${home}` and
+/// `${runtime_dir}` are written at instance creation), the `mode` by its variant name (`rw` is
+/// `Rw`).
+fn volumes(volumes: Option<&Value>) -> Value {
+    let Some(Value::Array(volumes)) = volumes else {
+        return Value::Null;
+    };
+    volumes
+        .iter()
+        .map(|volume| {
+            json!({
+                "host_path": volume.get("host_path"),
+                "mount": volume.get("mount"),
+                "mode": volume.get("mode").and_then(Value::as_str).map(variant),
+            })
+        })
+        .collect()
 }
 
 /// The part's `environment` as `weft.workloads.Process.environment` takes it: each value as its

@@ -138,7 +138,14 @@ impl World {
             &self.client,
             "weft.nodes.OpenNodeSession",
             CONTROL_PLANE,
-            json!({"node_id": node_id, "agent_version": "0.1.0", "received_at": now()}),
+            // The processes run as `deployer`: a node with none gets no instance of them
+            // (story:slot-node-host-paths).
+            json!({
+                "node_id": node_id,
+                "agent_version": "0.1.0",
+                "received_at": now(),
+                "deployer": {"user": "u", "home": "/var/lib/deploy", "runtime_dir": "/run/user/1000"},
+            }),
         );
         assert_eq!(opened["outcome"], json!("opened"), "{opened}");
         let reported = command(

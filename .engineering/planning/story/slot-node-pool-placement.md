@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:slot-node-pool-placement
 kind: story
-status: active
+status: implemented
 title: A scope placed on a named host or pool runs its workloads there, one instance per node, with per-scope instances and the instance word
 relations:
 - decomposes: epic:slot-node-daemon
@@ -17,10 +17,11 @@ scope:
   path: product/cloud/crates/weft-impl/src/behaviours
 - confidence: inferred
   path: product/cloud/crates/weft-testkit
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T15:34:28Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T15:34:28Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T18:15:59Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 

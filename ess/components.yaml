@@ -1173,7 +1173,7 @@ bindings:
   #
   #   R1 level  workloads.ServicesBelowScale      -> workloads.RequestReplica       -> Scheduler
   #             (the row's service_id; the replica index is the lowest index below `replicas` that
-  #             workloads.InstanceList shows no live instance for)
+  #             workloads.Instances shows no live instance of the service for, of any workload)
   #   R1 level  workloads.ServicesAboveScale      -> workloads.StopInstance         -> Scheduler
   #             (scale-in and draining to sleep: the live instance of the highest replica index)
   #   R1 level  deployments.RunningRolloutSteps   -> deployments.CompleteRolloutStep -> ReleaseController
@@ -2033,7 +2033,9 @@ bindings:
   # of a known instance); a repeated delivery moves no row and succeeds. A transport failure is
   # retried.
   # The two bindings on InstanceExited are delivered by hand (weft-impl/src/bindings/) since
-  # story cloudspec-submission-job-exit put the event on the path: CloseInstanceLogStreams and
+  # story cloudspec-submission-job-exit put the event on the path, and the two on InstanceEvicted
+  # since story release-assignment-closes-sessions did (ReleaseAssignment -> r3-evict-on-lease-end;
+  # the two on InstanceFailed are still generated): CloseInstanceLogStreams and
   # RetireInstanceMetricSeries publish one event per row changed (`each: changed`), and the Rust
   # target of ESS 0.99.2 gives the outcome exactly one such event, so an instance with no open
   # stream or active series has no event to publish but a made-up one. OPEN (ESS): an
@@ -2339,6 +2341,11 @@ bindings:
   # ---------------------------------------------------------------------------------------------
   # weft-node, R2 and R3 (lines 586-587): an assignment that ended or was released holds nothing
   # on its node any more; its processes stop and its instance's local endpoint closes (line 100).
+  # The two bindings on AssignmentReleased are delivered by hand (weft-impl/src/bindings/) since
+  # story release-assignment-closes-sessions put the release on the path: the generated delivery
+  # flattens their `drop` to retry. Each reads the assignment's rows and invokes nothing for an
+  # assignment with no running process or no open session. The two on AssignmentEnded are still
+  # generated.
   - id: node-stop-processes-on-end
     summary: Stop the processes of an assignment that ended.
     when:

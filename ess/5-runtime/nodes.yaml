@@ -29,6 +29,19 @@ types:
     kind: enum
     variants: [Run, Stop, Pause, Snapshot]
 
+  # story:slot-node-host-paths: the user a node's agent deploys for, as the node observes it (a
+  # node fact beside its capacity): the user name, its home and its runtime directory, each an
+  # absolute path of the node. A workload that runs as `deployer` (weft.workloads.RunAs) runs as
+  # this user on this node, and its `${home}/` and `${runtime_dir}/` are these two directories.
+  - name: weft.nodes.Deployer
+    kind: struct
+    fields:
+      - name: user
+        type: String
+      - name: home
+        type: String
+      - name: runtime_dir
+        type: String
 
 
 
@@ -71,6 +84,11 @@ entities:
         type: Optional<Timestamp>
       - name: end_reason
         type: Optional<String>
+      # story:slot-node-host-paths: the deployer the node reported when it opened this session;
+      # absent: the node deploys for no user, and a workload that runs as `deployer` gets no
+      # instance there (weft.workloads.CreateInstance, `no-deployer`).
+      - name: deployer
+        type: Optional<weft.nodes.Deployer>
     relations:
       # references: the node (9. Cluster) is the cluster domain's and outlives every session.
       - name: node
@@ -813,6 +831,8 @@ commands:
       # The instant weft-control's node-channel endpoint received the frame, stamped by the control
       # plane, never read from the frame (see Heartbeat).
       - {name: received_at, type: weft.shared.StampedAt}
+      # story:slot-node-host-paths: the deployer the hello frame names, as the node observed it.
+      - {name: deployer, type: Optional<weft.nodes.Deployer>}
     outcomes:
       - name: received-in-future
         when: received_at > now
@@ -844,6 +864,7 @@ commands:
           agent_version: input.agent_version
           opened_at: {generated: true}
           last_seen_at: input.received_at
+          deployer: input.deployer
         emits: [weft.nodes.NodeSessionOpened]
         payload:
           weft.nodes.NodeSessionOpened:

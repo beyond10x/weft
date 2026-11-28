@@ -90,6 +90,7 @@ impl NodeFacts for Node {
                 kvm_present: Some(false),
                 gpu_passthrough: Some(false),
             },
+            deployer: None,
         })
     }
 }

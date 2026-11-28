@@ -14,6 +14,7 @@ use serde_json::Value;
 use weft_system::SystemEvent;
 use weft_types::behaviour::LogStreamStorage;
 use weft_types::observability::{CloseInstanceLogStreams, LogStreamState};
+use weft_types::shared::InstanceId;
 
 use super::job_task_succeeded_on_exit::{decode_exited, encode_exited};
 use super::{attempt_ports, invoke, Entry, Invoked};
@@ -40,15 +41,21 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
     let SystemEvent::WorkloadsInstanceExited(exited) = event else {
         return None;
     };
+    close_streams(system, &exited.instance_id)
+}
+
+/// `CloseInstanceLogStreams` for `instance_id`, invoked only where the instance has an `Open`
+/// stream; for this entry and `telemetry-close-log-streams-on-eviction`.
+pub(super) fn close_streams(system: &mut System, instance_id: &InstanceId) -> Option<Invoked> {
     let ports = attempt_ports()?;
     let open = LogStreamStorage::list(&ports).into_iter().any(|stream| {
-        stream.data.instance_id == exited.instance_id && stream.state == LogStreamState::Open
+        stream.data.instance_id == *instance_id && stream.state == LogStreamState::Open
     });
     if !open {
         return None;
     }
     let input = CloseInstanceLogStreams {
-        instance_id: exited.instance_id.clone(),
+        instance_id: instance_id.clone(),
     };
     Some(
         match invoke(system, |system| {

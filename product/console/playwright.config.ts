@@ -1,7 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 
 // One port per run, chosen once in the main process; workers inherit it through the environment.
-process.env.CONSOLE_E2E_PORT ??= String(20000 + Math.floor(Math.random() * 20000));
+// The system picks a free port (bind to port 0) so parallel runs on a shared build node do not
+// collide, as a random pick in 20000-39999 did twice on 2026-11-28 (EADDRINUSE).
+process.env.CONSOLE_E2E_PORT ??= execFileSync(process.execPath, [
+  '-e',
+  'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close();});',
+]).toString();
 const port = Number(process.env.CONSOLE_E2E_PORT);
 
 export default defineConfig({

@@ -27,7 +27,8 @@
 //!    it ran). A refused start, or a start that ends `failed`, `stopped` or `unknown`, is one
 //!    report line with its code ([`workload_refusal_code`]) and is not started again.
 //! 4. `weft.workloads.RecordInstanceRunning` as the NodeAgent, once every process of the instance
-//!    is `running`, or has `exited` before the agent saw it `running` (it ran).
+//!    is `running`, or has `exited` before the agent saw it `running` (it ran); a process of a
+//!    process workload once `weft.node.StartProcess` of it was sent (`follow::supervise`).
 //! 5. The exit code and output of each process that `exited`, one line of the report file.
 //! 6. `weft.workloads.RecordInstanceExited` with exit code 0 as the NodeAgent
 //!    (`story:cloudspec-submission-job-exit`), once every process of an instance whose restart
@@ -68,7 +69,8 @@
 //! read in a pass that takes an instance) is verified the same way and then runs through the
 //! `workloads` port as a `Service` replica does, never through the exec port (without a
 //! `workloads` port its start is refused `not-served`). Its specs add the workload's host user,
-//! stop and the `Main` process's prestart steps; once a process ran, the agent holds it, restarts
+//! stop, host directories (checked before the start, `story:slot-node-host-paths`) and the `Main`
+//! process's prestart steps; once a process ran, the agent holds it, restarts
 //! it by the workload's `restart` and stops it when its assignment is no longer held
 //! (`follow::supervise`, `story:slot-node-process`).
 
@@ -421,6 +423,9 @@ impl<'a> Follower<'a> {
         Ok(())
     }
 
+    /// Checks the host directories of `spec` first (`story:slot-node-host-paths`,
+    /// [`WorkloadSpec::prepare_volumes`]: a missing `rw` one is made); one that fails is a report
+    /// line with its path, nothing starts and the process ended otherwise than with exit 0.
     /// Starts `spec` under `key` through `workloads` and observes it once a pass until it ran
     /// (`running`, or `exited` before the agent saw it `running`); a refusal, or an end in
     /// `failed`, `stopped` or `unknown`, is one report line (a failed start also one line with
@@ -436,6 +441,16 @@ impl<'a> Follower<'a> {
         held: Supervised,
     ) {
         let instance_id = &start.instance_id;
+        if let Err(error) = spec.prepare_volumes() {
+            eprintln!("weft-agent: the workload {key} of {instance_id} did not start: {error}");
+            if let Err(error) =
+                self.write(|report| report.host_path_refused(instance_id, &key.process, &error))
+            {
+                eprintln!("weft-agent: {instance_id}: {error}");
+            }
+            self.ended(start, false);
+            return;
+        }
         let mut answer = workloads.start(key, spec);
         loop {
             let code = match answer {
@@ -445,10 +460,13 @@ impl<'a> Follower<'a> {
                         ..
                     },
                 ) => {
-                    self.ran(start);
+                    // Held first, so `StartProcess` is answered before the instance can read
+                    // `Running`: an assignment released once it reads `Running` finds the
+                    // process recorded (`story:released-assignment-start-race`).
                     if let Err(error) = self.hold(held, &observation) {
                         eprintln!("weft-agent: {instance_id}: {error}");
                     }
+                    self.ran(start);
                     return;
                 }
                 Ok(Observation {

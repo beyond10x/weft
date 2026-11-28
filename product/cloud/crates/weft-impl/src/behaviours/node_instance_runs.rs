@@ -1,7 +1,9 @@
 //! The view `weft.workloads.NodeInstanceRuns` (`ess/4-applications/workloads.yaml`,
-//! `story:slot-node-process`): every instance on the node, with its workload's package kind, host
-//! user, prestart steps, stop and restart, read through the instance's `workload_id` (one hop).
-//! An instance whose workload is not held has those fields absent.
+//! `story:slot-node-process`): every instance on the node, with its workload's package kind,
+//! prestart steps, stop and restart, read through the instance's `workload_id` (one hop). An
+//! instance whose workload is not held has those fields absent. The host user and the host
+//! directories are the instance's own, with its node's deployer written in at create
+//! (`story:slot-node-host-paths`).
 
 use weft_types::behaviour::{InstanceStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
@@ -26,9 +28,8 @@ impl NodeInstanceRunsQuery for Ports {
                     instance_id: instance.data.instance_id,
                     workload_id: instance.data.workload_id,
                     package_kind: workload.as_ref().map(|workload| workload.package_kind),
-                    run_as: workload
-                        .as_ref()
-                        .and_then(|workload| workload.run_as.clone()),
+                    run_as: instance.data.run_as,
+                    volumes: instance.data.volumes,
                     prestart: workload
                         .as_ref()
                         .and_then(|workload| workload.prestart.clone()),

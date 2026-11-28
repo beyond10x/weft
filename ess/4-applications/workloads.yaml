@@ -117,6 +117,16 @@ entities:
         type: List<weft.workloads.Process>
       - name: restart_policy
         type: weft.workloads.RestartPolicy
+      # story:slot-node-host-paths: the host user and the host directories of the instance, copied
+      # from the workload at create as `processes` is. On the node the instance runs on, `deployer`
+      # is that node's deployer user, and each `${home}` and `${runtime_dir}` of a host path, a
+      # mount, a command word or an environment value is that deployer's home or runtime
+      # directory (weft.nodes.Deployer; UNMAPPED: no `sets` form writes a substitution, the
+      # behaviour writes it at creation).
+      - name: run_as
+        type: Optional<weft.workloads.RunAs>
+      - name: volumes
+        type: Optional<List<weft.workloads.HostPathMount>>
       # Section 4: process restarts under the RestartPolicy over the instance's life: the most restarts
       # any one of its processes made, as its node counts them (node.LocalProcess.restarts). A
       # maximum, so a repeated report of one restart changes nothing (hardening pass 7).
@@ -337,6 +347,13 @@ errors:
   # story:slot-node-pool-placement: one instance of a workload per scope node.
   - name: weft.workloads.ScopeNodeLive
     summary: A live instance of the workload already belongs to this scope node; nothing is created.
+  # story:slot-node-host-paths: a workload that runs as `deployer`, or names `${home}` or
+  # `${runtime_dir}`, needs the deployer of the node its instance runs on.
+  - name: weft.workloads.NoDeployer
+    summary: >-
+      The workload runs as the deployer or names the deployer's home or runtime directory, and the
+      node its instance would run on reports no deployer (or no one node is known before
+      placement); nothing is created.
 
   # story:workload-environment-and-args: a runtime's inputs are declared once.
   - name: weft.workloads.InputsAlreadyDeclared
@@ -684,6 +701,15 @@ commands:
               - any: [state == Pending, state == Scheduled, state == Starting, state == Running, state == Paused]
           exists: true
         error: weft.workloads.ScopeNodeLive
+      # story:slot-node-host-paths: the node the instance runs on (its scope node, or the one
+      # node of its own scope for a workload `per` another scope) and that node's deployer, from
+      # the node's open session (weft.nodes.NodeSession.deployer), are runtime facts of a higher
+      # layer; decided by the behaviour.
+      - name: no-deployer
+        external: >-
+          the workload runs as `deployer` or names `${home}` or `${runtime_dir}`, and the node its
+          instance runs on has no open session that reports a deployer
+        error: weft.workloads.NoDeployer
       - name: created
         creates: weft.workloads.Instance
         instance: instance_id
@@ -710,6 +736,10 @@ commands:
           # form writes a substitution; the behaviour writes it at creation).
           processes: {related: {via: input.workload_id, field: processes}}
           restart_policy: {related: {via: input.workload_id, field: restart_policy}}
+          # story:slot-node-host-paths: with the deployer of the node the instance runs on
+          # written in (UNMAPPED, as `processes`).
+          run_as: {related: {via: input.workload_id, field: run_as}}
+          volumes: {related: {via: input.workload_id, field: volumes}}
           restarts: 0
           restarts_in_window: 0
         emits: [weft.workloads.InstanceCreated]
@@ -1943,7 +1973,9 @@ views:
   # (inside one instance): a host process (package kind Process) runs as its host user, with the
   # commands before its start, its stop and its restart, which the workload holds and the instance
   # does not copy (story:slot-node-process). The node agent reads them here, through the
-  # instance's workload (one hop), before it starts an instance of such a workload.
+  # instance's workload (one hop), before it starts an instance of such a workload. The host user
+  # and the host directories are the instance's own, with the node's deployer written in at create
+  # (story:slot-node-host-paths); the node checks each directory before the start.
   - name: weft.workloads.NodeInstanceRuns
     source: weft.workloads.Instance
     consistency: read_your_writes
@@ -1956,9 +1988,8 @@ views:
       - name: package_kind
         type: Optional<weft.workloads.PackageKind>
         field: {related: {via: workload_id, field: package_kind}}
-      - name: run_as
-        type: Optional<weft.workloads.RunAs>
-        field: {related: {via: workload_id, field: run_as}}
+      - {name: run_as, type: Optional<weft.workloads.RunAs>}
+      - {name: volumes, type: Optional<List<weft.workloads.HostPathMount>>}
       - name: prestart
         type: Optional<List<weft.workloads.PrestartStep>>
         field: {related: {via: workload_id, field: prestart}}

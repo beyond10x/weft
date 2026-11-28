@@ -27,9 +27,14 @@ use weft_platform::node::{
 use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::WorkloadStorage;
+use weft_types::behaviour::{LocalEndpointSessionStorage, WorkloadStorage};
+use weft_types::node::{
+    LocalEndpointSessionData, LocalEndpointSessionSnapshot, LocalEndpointSessionState,
+};
 use weft_types::primitives::Uuid;
-use weft_types::shared::{CloudId, IsolationLevel};
+use weft_types::shared::{
+    AssignmentId, CloudId, InstanceId, IsolationLevel, LocalEndpointSessionId, NodeId,
+};
 use weft_types::workloads::{
     KillScope as SpecKill, PrestartStep, ProcessRestart, RestartMode, Stop,
 };
@@ -81,15 +86,24 @@ fn report_path(name: &str) -> PathBuf {
 struct HostRecords {
     records: ControlRecords<'static>,
     calls: Mutex<Vec<(&'static str, String)>>,
+    /// How long each `StartProcess` waits before it reaches the control host.
+    start_delay: Duration,
 }
 
 impl HostRecords {
     /// Records on `host`.
     fn leaked(host: &ControlHost) -> &'static Self {
+        Self::slow(host, Duration::ZERO)
+    }
+
+    /// Records on `host` whose `StartProcess` waits `start_delay` before it reaches the control
+    /// host: a slow answer, as on a loaded control host.
+    fn slow(host: &ControlHost, start_delay: Duration) -> &'static Self {
         let client: &'static Client = Box::leak(Box::new(Client::new(host.address())));
         Box::leak(Box::new(Self {
             records: ControlRecords::new(client),
             calls: Mutex::default(),
+            start_delay,
         }))
     }
 
@@ -122,6 +136,7 @@ impl NodeRecords for HostRecords {
         instance_id: &str,
         process: &str,
     ) -> Result<String, String> {
+        std::thread::sleep(self.start_delay);
         let answered = self
             .records
             .start_process(node_id, assignment_id, instance_id, process);
@@ -258,6 +273,48 @@ fn requests<'a>(log: &'a [Value], operation: &str) -> Vec<&'a Value> {
     log.iter()
         .filter(|line| line["kind"] == "request" && line["operation"] == operation)
         .collect()
+}
+
+/// The binding lines of `binding` in `log`.
+fn bindings<'a>(log: &'a [Value], binding: &str) -> Vec<&'a Value> {
+    log.iter()
+        .filter(|line| line["kind"] == "binding" && line["binding"] == binding)
+        .collect()
+}
+
+/// The event lines of `name` in `log`.
+fn events<'a>(log: &'a [Value], name: &str) -> Vec<&'a Value> {
+    log.iter()
+        .filter(|line| line["kind"] == "event" && line["name"] == name)
+        .collect()
+}
+
+/// Asserts that `answer` to `weft.nodes.ReleaseAssignment` is its `released` outcome, a `2xx`,
+/// with no `unmet obligation` in it (`story:release-assignment-closes-sessions`).
+fn released_without_unmet(answer: &weft_client::Answer) {
+    assert!(
+        (200..300).contains(&answer.status),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
+    assert_eq!(answer.body["outcome"], json!("released"), "{}", answer.body);
+    assert!(
+        !answer.body.to_string().contains("unmet obligation"),
+        "{}",
+        answer.body
+    );
+}
+
+/// Sets the lease of every assignment of `rows` renewed long ago, so that
+/// `weft.nodes.ReleaseAssignment` finds it ended.
+fn lease_ended(rows: &mut [Row]) {
+    for row in rows {
+        if let Row::Assignment(assignment) = row {
+            assignment.data.lease_renewed_at =
+                weft_types::primitives::Timestamp("2026-01-01T00:00:00Z".to_owned());
+        }
+    }
 }
 
 /// The workload key of the `main` process of `placed`.
@@ -738,6 +795,23 @@ fn an_exit_0_under_never_is_kept_down_and_recorded_exited() {
 /// port with the workload's grace (`5m`) and kill scope (`Mixed`), and starts it nowhere else.
 #[test]
 fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_scope() {
+    released_stops_its_process(Duration::ZERO, "released");
+}
+
+/// `story:released-assignment-start-race`: the instance reads `Running` only once the node's
+/// records hold its process (`weft.node.StartProcess` answered), so an assignment released after
+/// the instance reads `Running` finds its process recorded and stopped, however slowly the
+/// control host answers `StartProcess` (here 300 ms later). Before, the agent recorded the
+/// instance `Running` first, and a release in between made `StartProcess` answer 409
+/// `assignment-not-held`.
+#[test]
+fn a_released_assignment_stops_its_process_also_when_its_start_is_recorded_slowly() {
+    released_stops_its_process(Duration::from_millis(300), "released-slow");
+}
+
+/// The released-assignment case, with `StartProcess` answered `start_delay` late, writing to the
+/// report named `name`.
+fn released_stops_its_process(start_delay: Duration, name: &str) {
     let (mut rows, placed) = seeds::process_on_one_node(
         HostProcess {
             stop: Some(Stop {
@@ -748,27 +822,25 @@ fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_sco
         },
         RestartMode::Never,
     );
-    for row in &mut rows {
-        if let Row::Assignment(assignment) = row {
-            assignment.data.lease_renewed_at =
-                weft_types::primitives::Timestamp("2026-01-01T00:00:00Z".to_owned());
-        }
-    }
+    lease_ended(&mut rows);
     let host = ControlHost::start_seeded(rows);
-    let records = HostRecords::leaked(&host);
+    let records = HostRecords::slow(&host, start_delay);
     let client = host.client();
+    let seq = host.last_seq();
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
-    let (report, exec) = follow(
-        &host,
-        &placed.node_id,
-        Some(stub),
-        Some(records),
-        "released",
-    );
+    let (report, exec) = follow(&host, &placed.node_id, Some(stub), Some(records), name);
     wait_until(
         "the instance does not read Running",
         || format!("{:?} {:?}", stub.events(), lines(&report)),
         || state(&client, &placed.instance_id) == json!("Running"),
+    );
+    // `story:released-assignment-start-race`: an instance that reads `Running` has its process
+    // recorded already, so the release below cannot overtake `StartProcess`.
+    assert_eq!(
+        calls(records, "StartProcess"),
+        vec!["started".to_owned()],
+        "{:?}",
+        records.calls()
     );
     let released = client
         .command(
@@ -778,13 +850,24 @@ fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_sco
             json!({"assignment_id": placed.assignment_id}),
         )
         .expect("the control host answers");
-    // The release takes effect; delivering its `AssignmentReleased` on the control host then
-    // reaches `weft.node.CloseAssignmentEndpointSessions`, which no behaviour implements, so the
-    // answer is `committed: true` with that refusal rather than `released`.
+    // `story:release-assignment-closes-sessions`: the release answers `released`, and delivering
+    // its `AssignmentReleased` meets no unmet obligation. The instance opened no endpoint session,
+    // so `node-close-endpoint-on-release` invokes nothing; its process's record is `Running`, so
+    // `node-stop-processes-on-release` stops that record on the control host
+    // (`weft.node.StopAssignmentProcesses`) before the agent sees the release.
+    released_without_unmet(&released);
+    let log = host.log_after(seq);
     assert!(
-        released.body["outcome"] == json!("released") || released.body["committed"] == json!(true),
-        "{}",
-        released.body
+        bindings(&log, "node-close-endpoint-on-release").is_empty(),
+        "{log:?}"
+    );
+    let stopping = bindings(&log, "node-stop-processes-on-release");
+    assert_eq!(stopping.len(), 1, "{log:?}");
+    assert_eq!(stopping[0]["result"], json!("applied"), "{log:?}");
+    assert_eq!(
+        events(&log, "weft.node.LocalProcessStopped").len(),
+        1,
+        "{log:?}"
     );
     wait_until(
         "no stop",
@@ -808,12 +891,72 @@ fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_sco
         .count();
     assert_eq!(started, 1, "{:?}", stub.events());
     assert_eq!(stops(&stub.events()).len(), 1, "{:?}", stub.events());
+    // The agent's own record of the stop finds it recorded by the release: `already-stopped`,
+    // which it takes as done.
     assert_eq!(
         records.calls(),
         vec![
             ("StartProcess", "started".to_owned()),
-            ("StopProcess", "stopped".to_owned()),
+            ("StopProcess", "already-stopped".to_owned()),
         ]
     );
     assert_eq!(exec.calls(), 0, "a process instance reached the exec port");
+}
+
+/// `story:release-assignment-closes-sessions`: the release of an assignment whose instance holds
+/// an `Open` session on its node's local endpoint answers `released` with no unmet obligation,
+/// and `node-close-endpoint-on-release` closes that session through
+/// `weft.node.CloseAssignmentEndpointSessions`: it reads `Closed` and its
+/// `LocalEndpointSessionClosed` is on the log. No node agent runs.
+#[test]
+fn a_released_assignment_closes_its_open_endpoint_session() {
+    let (mut rows, placed) = seeds::process_on_one_node(HostProcess::default(), RestartMode::Never);
+    lease_ended(&mut rows);
+    let session_id = weft_impl::context::mint();
+    rows.push(Row::LocalEndpointSession(LocalEndpointSessionSnapshot {
+        state: LocalEndpointSessionState::Open,
+        data: LocalEndpointSessionData {
+            endpoint_session_id: LocalEndpointSessionId(Uuid(session_id.clone())),
+            node_id: NodeId(Uuid(placed.node_id.clone())),
+            assignment_id: AssignmentId(Uuid(placed.assignment_id.clone())),
+            instance_id: InstanceId(Uuid(placed.instance_id.clone())),
+            identity_requests: 1,
+            secret_requests: 0,
+            opened_at: weft_types::primitives::Timestamp("2026-01-01T00:00:00Z".to_owned()),
+        },
+    }));
+    let mut host = ControlHost::start_seeded(rows);
+    let client = host.client();
+    let seq = host.last_seq();
+    let released = client
+        .command(
+            "weft.nodes.ReleaseAssignment",
+            SCHEDULER,
+            json!({}),
+            json!({"assignment_id": placed.assignment_id}),
+        )
+        .expect("the control host answers");
+    released_without_unmet(&released);
+    let log = host.log_after(seq);
+    let closing = bindings(&log, "node-close-endpoint-on-release");
+    assert_eq!(closing.len(), 1, "{log:?}");
+    assert_eq!(closing[0]["result"], json!("applied"), "{log:?}");
+    // No agent ran, so no process record exists and `node-stop-processes-on-release` invokes
+    // nothing.
+    assert!(
+        bindings(&log, "node-stop-processes-on-release").is_empty(),
+        "{log:?}"
+    );
+    assert_eq!(
+        events(&log, "weft.node.LocalEndpointSessionClosed").len(),
+        1,
+        "{log:?}"
+    );
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let session =
+        LocalEndpointSessionStorage::get(&ports, &LocalEndpointSessionId(Uuid(session_id.clone())))
+            .expect("the session row");
+    assert_eq!(session.state, LocalEndpointSessionState::Closed);
+    assert_eq!(session.data.identity_requests, 1);
 }

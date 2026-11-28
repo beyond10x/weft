@@ -14,6 +14,7 @@ use serde_json::Value;
 use weft_system::SystemEvent;
 use weft_types::behaviour::MetricSeriesStorage;
 use weft_types::observability::{MetricSeriesState, RetireInstanceMetricSeries};
+use weft_types::shared::InstanceId;
 
 use super::job_task_succeeded_on_exit::{decode_exited, encode_exited};
 use super::{attempt_ports, invoke, Entry, Invoked};
@@ -40,16 +41,22 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
     let SystemEvent::WorkloadsInstanceExited(exited) = event else {
         return None;
     };
+    retire_series(system, &exited.instance_id)
+}
+
+/// `RetireInstanceMetricSeries` for `instance_id`, invoked only where the instance has an
+/// `Active` series; for this entry and `telemetry-retire-series-on-eviction`.
+pub(super) fn retire_series(system: &mut System, instance_id: &InstanceId) -> Option<Invoked> {
     let ports = attempt_ports()?;
     let active = MetricSeriesStorage::list(&ports).into_iter().any(|series| {
-        series.data.instance_id.as_ref() == Some(&exited.instance_id)
+        series.data.instance_id.as_ref() == Some(instance_id)
             && series.state == MetricSeriesState::Active
     });
     if !active {
         return None;
     }
     let input = RetireInstanceMetricSeries {
-        instance_id: exited.instance_id.clone(),
+        instance_id: instance_id.clone(),
     };
     Some(
         match invoke(system, |system| {
