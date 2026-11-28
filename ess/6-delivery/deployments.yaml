@@ -146,11 +146,13 @@ entities:
       - name: job_id
         type: Optional<weft.shared.JobId>
       # Section 14 R1 ("release live -> instances requested for each component at its scale"), in
-      # the level form: a rollout step names the workload it rolls out (known once it starts, like
-      # job_id) and the replica count the component runs at in this environment (read from the
-      # revision and the environment's ScaleSetting when the step is added). ReleaseStepStarted
-      # carries both, so one binding sets the desired count that the Scheduler's gap view in
-      # workloads reads. Absent on a hook step.
+      # the level form: a rollout step names the workload it rolls out and the replica count the
+      # component runs at in this environment (read from the revision and the environment's
+      # ScaleSetting when the step is added). ReleaseStepStarted carries both, so one binding sets
+      # the desired count that the Scheduler's gap view in workloads reads. Absent on a hook step.
+      # story:release-later-steps: the workload is recorded when the step is added
+      # (AddReleaseStep), so the ReleaseController starts a later step from its row alone; a step
+      # added without one gets it when it starts (StartReleaseStep).
       # OPEN: a Daemon component runs one instance per eligible node, so its count is the node
       # count at plan time; does the rollout step of a Daemon carry that count, or no count and a
       # readiness rule of its own?
@@ -625,6 +627,10 @@ commands:
       # environment, from the revision and the environment's weft.architecture.ScaleSetting.
       # Required on a rollout step.
       - {name: replicas, type: Optional<Integer>}
+      # story:release-later-steps: the workload a rollout step rolls out, recorded on the row so
+      # the ReleaseController can start the step once the steps before it succeeded
+      # (StartReleaseStep checks it lies in the release's environment then).
+      - {name: workload_id, type: Optional<weft.shared.WorkloadId>}
     outcomes:
       - name: invalid-position
         when: position < 1
@@ -665,6 +671,7 @@ commands:
           kind: input.kind
           component: input.component
           replicas: input.replicas
+          workload_id: input.workload_id
         emits: [weft.deployments.ReleaseStepAdded]
         payload:
           weft.deployments.ReleaseStepAdded:
@@ -677,6 +684,9 @@ commands:
   # while its release is applying. The step is the addressed record: its release and position
   # are its own stored fields (the request named them too, unchecked against the step, and their
   # guards beside the row set got no scenario in ESS 0.99.2).
+  # story:release-later-steps: the ReleaseController starts the next Pending rollout step of an
+  # Applying release once every earlier step succeeded, with the workload recorded on the step's
+  # row (components.yaml, "Level and time steps").
   - name: weft.deployments.StartReleaseStep
     naming:
       display: Start a release step

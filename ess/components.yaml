@@ -1179,6 +1179,14 @@ bindings:
   #             (scale-in and draining to sleep: the live instance of the highest replica index)
   #   R1 level  deployments.RunningRolloutSteps   -> deployments.CompleteRolloutStep -> ReleaseController
   #             (ready_replicas: the row count of workloads.ReadyInstances(workload_id))
+  #   R1 level  rollout steps of an Applying release (no gap view; weft-controllers release), the
+  #             lowest Pending one whose earlier steps all Succeeded and whose row names its
+  #             workload                       -> deployments.StartReleaseStep (that workload)
+  #                                                                             -> ReleaseController
+  #             (story:release-later-steps: a release of several steps starts each after the one
+  #             before; deployments.AddReleaseStep records the workload on the row)
+  #   R1 level  Applying releases (no rollback) whose every step Succeeded (no gap view)
+  #                                                -> deployments.MarkReleaseLive   -> ReleaseController
   #   R1 level  workloads of shape Daemon whose node_selector records a placement (no gap view;
   #             weft_impl::placement), each Ready scope node with no live instance of it
   #                                                -> workloads.CreateInstance (scope_node_id) -> Scheduler
@@ -1526,7 +1534,8 @@ bindings:
   # The Scheduler's choice of a node (scheduling.PlaceInstance) is a decision, not a reaction; it
   # stays a command the Scheduler runs for each pending request. R1 continues at R4.
   # The release goes live once its rollout steps saw ready instances: level step
-  # RunningRolloutSteps -> CompleteRolloutStep (block above).
+  # RunningRolloutSteps -> CompleteRolloutStep (block above), the next Pending step started after
+  # each (StartReleaseStep), and MarkReleaseLive after the last.
 
   # ---------------------------------------------------------------------------------------------
   # R4 (line 588): placement bound -> assignment sent to the node.
