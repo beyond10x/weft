@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T21:17:03Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-goldens-host-paths",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#43, merged 3f4c18b; main Gate run 46190328701 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46190328701"
+  }
+}
