@@ -57,11 +57,15 @@ pub struct Options {
     pub substrate: PathBuf,
     /// The report file (`--report`).
     pub report: PathBuf,
+    /// The substrate daemon's delegated cgroup root (`--host-processes`, its `--cgroup-root`):
+    /// given, the agent runs workloads of isolation `None` as the daemon's host processes when
+    /// the daemon serves them; absent, it runs exec-only.
+    pub host_processes: Option<PathBuf>,
 }
 
 /// The usage line.
 pub const USAGE: &str =
-    "usage: weft-agent --control http://<host>:<port> --node-id <id> --join-token <token> --substrate <socket> --report <path>";
+    "usage: weft-agent --control http://<host>:<port> --node-id <id> --join-token <token> --substrate <socket> --report <path> [--host-processes <cgroup root>]";
 
 impl Options {
     /// The options `args` (without the program name) give.
@@ -72,6 +76,7 @@ impl Options {
     pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
         let (mut control, mut node_id, mut join_token, mut substrate, mut report) =
             (None, None, None, None, None);
+        let mut host_processes = None;
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -81,6 +86,7 @@ impl Options {
                 "--join-token" => join_token = Some(value()?),
                 "--substrate" => substrate = Some(PathBuf::from(value()?)),
                 "--report" => report = Some(PathBuf::from(value()?)),
+                "--host-processes" => host_processes = Some(PathBuf::from(value()?)),
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -91,6 +97,7 @@ impl Options {
             join_token: join_token.ok_or_else(|| missing("--join-token"))?,
             substrate: substrate.ok_or_else(|| missing("--substrate"))?,
             report: report.ok_or_else(|| missing("--report"))?,
+            host_processes,
         })
     }
 }

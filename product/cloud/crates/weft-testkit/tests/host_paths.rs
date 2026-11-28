@@ -26,7 +26,7 @@ use weft_client::{Client, Expect};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Ports;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
-use weft_platform::node::{Exec, ExecError, ExecState, Exited, HostVolume, Process};
+use weft_platform::node::{Exec, ExecError, ExecState, Exited, HostVolume, Process, Workloads};
 use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::{self, CONTROL_PLANE, NODE_AGENT, OPERATOR};
@@ -288,8 +288,14 @@ impl Exec for NoExec {
 }
 
 /// Runs the follower of `node_id` on the control host of `world` on a thread of its own, with
-/// `stub` as its `workloads` port, writing its report to `report`.
-pub(crate) fn follow(world: &World, node_id: &str, stub: &'static StubWorkloads, report: &Path) {
+/// `stub` as its `workloads` port (the in-memory stub, or another adapter), writing its report to
+/// `report`.
+pub(crate) fn follow(
+    world: &World,
+    node_id: &str,
+    stub: &'static (dyn Workloads + Sync),
+    report: &Path,
+) {
     let client: &'static Client = Box::leak(Box::new(Client::new(world.host.address())));
     let node_id: &'static str = Box::leak(node_id.to_owned().into_boxed_str());
     let open: &'static Mutex<Report> = Box::leak(Box::new(Mutex::new(

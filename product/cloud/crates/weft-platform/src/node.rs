@@ -1,7 +1,8 @@
 //! The node-layer ports of the first build (cloudspec's [`docs/platform-ports.md`](https://github.com/beyond10x/cloudspec/blob/2ed72c2866bbd165da2de75250b2bfcb340a96ae/docs/platform-ports.md) § 5): N1 [`Exec`], one
 //! confined process that runs to its end, N2 [`NodeFacts`], what the node observes about
-//! itself, and N3 [`Workloads`], long-lived supervised workloads; no adapter of a place serves N3
-//! yet, only the in-memory stub of [`crate::local::stub`]. All are synchronous: `weft-agent` is a
+//! itself, and N3 [`Workloads`], long-lived supervised workloads, served for isolation `None` by
+//! [`crate::local::workloads::HostWorkloads`] on substrate's host processes, and in memory by the
+//! stub of [`crate::local::stub`]. All are synchronous: `weft-agent` is a
 //! blocking program, and an adapter that needs a runtime keeps its own.
 
 use std::collections::BTreeMap;
@@ -216,9 +217,11 @@ pub trait Exec {
     ) -> Result<Exited, ExecError>;
 }
 
-/// An isolation level of the specification (`weft.shared.IsolationLevel`), weakest first.
+/// An isolation level of the specification (`weft.shared.IsolationLevel`), weakest first. `None`:
+/// no sandbox, the workload runs on the host as its host user (`weft.workloads.RunAs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum IsolationLevel {
+    None,
     ProcessSandbox,
     Container,
     UserKernel,
@@ -229,11 +232,25 @@ impl IsolationLevel {
     /// The variant's name in the specification.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::None => "None",
             Self::ProcessSandbox => "ProcessSandbox",
             Self::Container => "Container",
             Self::UserKernel => "UserKernel",
             Self::MicroVm => "MicroVm",
         }
+    }
+
+    /// The variant the specification names `name`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        [
+            Self::None,
+            Self::ProcessSandbox,
+            Self::Container,
+            Self::UserKernel,
+            Self::MicroVm,
+        ]
+        .into_iter()
+        .find(|level| level.name() == name)
     }
 }
 
@@ -544,6 +561,10 @@ impl HostVolume {
 pub struct WorkloadSpec {
     pub argv: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// The isolation the workload is placed at (its instance's `minimum_isolation`); absent: not
+    /// named. An adapter that runs only some levels refuses any other, and one not named,
+    /// `NotServed` with the field `isolation` (default deny).
+    pub isolation: Option<IsolationLevel>,
     /// Absent: the place's default.
     pub working_dir: Option<PathBuf>,
     /// The host user the command runs as (`weft.workloads.RunAs`); absent: the place's own.
@@ -565,6 +586,7 @@ impl WorkloadSpec {
         Self {
             argv: argv.into_iter().map(Into::into).collect(),
             env: BTreeMap::new(),
+            isolation: None,
             working_dir: None,
             run_as: None,
             volumes: Vec::new(),
@@ -576,6 +598,11 @@ impl WorkloadSpec {
 
     pub fn env(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.env.insert(name.into(), value.into());
+        self
+    }
+
+    pub const fn isolation(mut self, level: IsolationLevel) -> Self {
+        self.isolation = Some(level);
         self
     }
 

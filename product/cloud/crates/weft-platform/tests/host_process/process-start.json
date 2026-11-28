@@ -1,0 +1,36 @@
+{
+  "api_version": "v1",
+  "operation": "01JPROCSTART00000000001",
+  "request_id": "req_process_start",
+  "result": {
+    "argv": [
+      "vite",
+      "--port",
+      "5173"
+    ],
+    "confinement": "none",
+    "cwd": "/srv/checkout",
+    "env_digest": "sha256:5d5c3a0e7f1b2c4d6e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d",
+    "env_names": [
+      "PATH",
+      "PORT"
+    ],
+    "id": "proc_01JPROCVECTOR000000000001",
+    "kind": "process",
+    "lease": {
+      "keep": false,
+      "renew_by": "2026-08-13T12:05:00Z",
+      "state": "active",
+      "ttl_ms": 300000
+    },
+    "observed_at": "2026-08-13T12:00:00Z",
+    "owner": {
+      "name": "dev-server",
+      "session": "sess-vector"
+    },
+    "profile": "host",
+    "reason": "Serve the checkout for a browser test.",
+    "started_at": "2026-08-13T12:00:00Z",
+    "state": "running"
+  }
+}
