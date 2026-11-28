@@ -15,6 +15,9 @@
 //! - [`open_scope`]: `weft.scope.OpenScope` with a placement (`placement-form`);
 //! - [`per_node`]: the level step of one instance per node of a placed scope, `CreateInstance`
 //!   with a scope node, and the candidates of an instance of a placed workload.
+//! - [`release`]: the ReleaseController's steps (`story:release-controller-loop`), a running
+//!   rollout step completed once its instances are ready and a release marked live after its
+//!   last step.
 
 /// What both modules share: a control host in this process after the operator and tenant path
 /// and the workload definitions, and readers of its views and log.
@@ -4468,5 +4471,199 @@ mod per_node {
             matches!(after, CreateInstanceOutcome::Created { .. }),
             "{after:?}"
         );
+    }
+}
+
+/// The ReleaseController's steps (`story:release-controller-loop`,
+/// [`weft_controllers::release`]): a running rollout step is completed once the ready instances
+/// of its workload reach its count, and a release whose every step succeeded is marked live, the
+/// environment's earlier live release superseded. In-process on the world after one tick, with
+/// the release, its steps and the instances written through the storage port.
+mod release {
+    use weft_controllers::release::{COMPLETE_ROLLOUT_STEP, MARK_RELEASE_LIVE};
+    use weft_impl::context::mint;
+    use weft_impl::Ports;
+    use weft_types::behaviour::{InstanceStorage, ReleaseStepStorage, ReleaseStorage};
+    use weft_types::deployments::{
+        ReleaseData, ReleaseSnapshot, ReleaseState, ReleaseStepData, ReleaseStepSnapshot,
+        ReleaseStepState, RolloutStrategy, StepKind,
+    };
+    use weft_types::primitives::{Timestamp, Uuid};
+    use weft_types::shared::{
+        EnvironmentId, FormationId, FormationRevisionId, InstanceId, PlanId, PrincipalId,
+        ReleaseId, ReleaseStepId, ScopeId, WorkloadId,
+    };
+    use weft_types::workloads::{InstanceHealth, InstanceState};
+
+    use super::world::{request_lines, World};
+
+    /// The world after one tick: the replica step made the skeleton service's instance, which
+    /// the cases copy.
+    fn world() -> World {
+        let w = World::new();
+        w.process.host().tick();
+        w
+    }
+
+    /// A release of `environment` in `state`: its identity.
+    fn release(w: &World, environment: &EnvironmentId, state: ReleaseState) -> ReleaseId {
+        let id = ReleaseId(Uuid(mint()));
+        let mut ports = w.ports();
+        ReleaseStorage::put(
+            &mut ports,
+            ReleaseSnapshot {
+                state,
+                data: ReleaseData {
+                    release_id: id.clone(),
+                    scope_id: ScopeId(Uuid(w.path.scope_id.clone())),
+                    formation_id: FormationId(Uuid(w.ids.formation_id.clone())),
+                    environment_id: environment.clone(),
+                    formation_revision_id: FormationRevisionId(Uuid(w.ids.revision_id.clone())),
+                    plan_id: PlanId(Uuid(mint())),
+                    strategy: RolloutStrategy::Replace,
+                    rollback_of: None,
+                    created_by: PrincipalId(Uuid(mint())),
+                    created_at: Timestamp("2026-11-28T12:00:00Z".to_owned()),
+                    live_at: None,
+                    failure: None,
+                },
+            },
+        );
+        id
+    }
+
+    /// A rollout step of `release` at `position` in `state`, rolling out `workload` with
+    /// `replicas`: its identity.
+    fn step(
+        w: &World,
+        release: &ReleaseId,
+        position: i64,
+        state: ReleaseStepState,
+        workload: &WorkloadId,
+        replicas: i64,
+    ) -> ReleaseStepId {
+        let id = ReleaseStepId(Uuid(mint()));
+        let mut ports = w.ports();
+        ReleaseStepStorage::put(
+            &mut ports,
+            ReleaseStepSnapshot {
+                state,
+                data: ReleaseStepData {
+                    step_id: id.clone(),
+                    release_id: release.clone(),
+                    position,
+                    kind: StepKind::Rollout,
+                    component: None,
+                    job_id: None,
+                    workload_id: (state != ReleaseStepState::Pending).then(|| workload.clone()),
+                    replicas: Some(replicas),
+                    ready_replicas: None,
+                    failure: None,
+                    started_at: None,
+                    ended_at: None,
+                },
+            },
+        );
+        id
+    }
+
+    /// A copy of the world's instance as an instance of `workload` in `state` with `health`,
+    /// counted in no service.
+    fn instance(w: &World, workload: &WorkloadId, state: InstanceState, health: InstanceHealth) {
+        let mut ports = w.ports();
+        let mut row = InstanceStorage::list(&ports)
+            .into_iter()
+            .next()
+            .expect("the replica's instance");
+        row.data.instance_id = InstanceId(Uuid(mint()));
+        row.data.workload_id = workload.clone();
+        row.data.service_id = None;
+        row.data.replica_index = None;
+        row.state = state;
+        row.data.health = health;
+        row.data.ready = health == InstanceHealth::Ready;
+        InstanceStorage::put(&mut ports, row);
+    }
+
+    fn release_state(ports: &Ports, id: &ReleaseId) -> ReleaseState {
+        ReleaseStorage::get(ports, id).expect("the release").state
+    }
+
+    fn step_row(ports: &Ports, id: &ReleaseStepId) -> ReleaseStepSnapshot {
+        ReleaseStepStorage::get(ports, id).expect("the step")
+    }
+
+    /// The `CompleteRolloutStep` and `MarkReleaseLive` request lines of one tick.
+    fn tick(w: &World) -> (usize, usize) {
+        let seq = w.process.last_seq();
+        w.process.host().tick();
+        let lines = w.process.log_after(seq);
+        (
+            request_lines(&lines, COMPLETE_ROLLOUT_STEP).len(),
+            request_lines(&lines, MARK_RELEASE_LIVE).len(),
+        )
+    }
+
+    /// A step of 2 replicas with one ready instance, one running but not ready and one ready but
+    /// not running is not completed and no command is sent; with a second ready instance one
+    /// tick completes it with `ready_replicas` 2 and marks its release live, and the
+    /// environment's earlier live release reads `Superseded`. The next tick sends nothing.
+    #[test]
+    fn a_rollout_step_completes_once_its_instances_are_ready_and_its_release_goes_live() {
+        let w = world();
+        let environment = EnvironmentId(Uuid(mint()));
+        let earlier = release(&w, &environment, ReleaseState::Live);
+        let current = release(&w, &environment, ReleaseState::Applying);
+        let workload = WorkloadId(Uuid(mint()));
+        let step_id = step(&w, &current, 1, ReleaseStepState::Running, &workload, 2);
+        instance(&w, &workload, InstanceState::Running, InstanceHealth::Ready);
+        instance(
+            &w,
+            &workload,
+            InstanceState::Running,
+            InstanceHealth::NotReady,
+        );
+        instance(
+            &w,
+            &workload,
+            InstanceState::Starting,
+            InstanceHealth::Ready,
+        );
+
+        assert_eq!(tick(&w), (0, 0));
+        let ports = w.ports();
+        assert_eq!(step_row(&ports, &step_id).state, ReleaseStepState::Running);
+        assert_eq!(release_state(&ports, &current), ReleaseState::Applying);
+
+        instance(&w, &workload, InstanceState::Running, InstanceHealth::Ready);
+        assert_eq!(tick(&w), (1, 1));
+        let ports = w.ports();
+        let row = step_row(&ports, &step_id);
+        assert_eq!(row.state, ReleaseStepState::Succeeded, "{row:?}");
+        assert_eq!(row.data.ready_replicas, Some(2));
+        assert_eq!(release_state(&ports, &current), ReleaseState::Live);
+        assert_eq!(release_state(&ports, &earlier), ReleaseState::Superseded);
+
+        assert_eq!(tick(&w), (0, 0));
+    }
+
+    /// A release whose first step is completed but whose second is still `Pending` is not
+    /// marked live: the release goes live only after its last step.
+    #[test]
+    fn a_release_with_a_step_left_is_not_marked_live() {
+        let w = world();
+        let environment = EnvironmentId(Uuid(mint()));
+        let current = release(&w, &environment, ReleaseState::Applying);
+        let workload = WorkloadId(Uuid(mint()));
+        let first = step(&w, &current, 1, ReleaseStepState::Running, &workload, 1);
+        let second = step(&w, &current, 2, ReleaseStepState::Pending, &workload, 1);
+        instance(&w, &workload, InstanceState::Running, InstanceHealth::Ready);
+
+        assert_eq!(tick(&w), (1, 0));
+        let ports = w.ports();
+        assert_eq!(step_row(&ports, &first).state, ReleaseStepState::Succeeded);
+        assert_eq!(step_row(&ports, &second).state, ReleaseStepState::Pending);
+        assert_eq!(release_state(&ports, &current), ReleaseState::Applying);
+        assert_eq!(tick(&w), (0, 0));
     }
 }
