@@ -21,14 +21,26 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Value};
-use weft_impl::Ports;
+use weft_impl::context::mint;
+use weft_impl::{Ports, Row};
 use weft_platform::local::stub::StubWorkloads;
 use weft_testkit::cloudspec;
 use weft_testkit::steps::OPERATOR;
-use weft_types::behaviour::{ClaimStorage, ComponentStorage, WorkloadStorage};
+use weft_types::behaviour::{ClaimStorage, ComponentStorage, InstanceStorage, WorkloadStorage};
 use weft_types::claims::ClaimHolder;
+use weft_types::primitives::Uuid;
+use weft_types::shared::{InstanceId, NodeId};
+use weft_types::workloads::obligations::{
+    RecordInstanceRunningBehavior, RecordPortObservationsBehavior,
+};
+use weft_types::workloads::{
+    InstanceHealth, InstanceState, PortObservation, PortObservationOutcome, RecordInstanceRunning,
+    RecordInstanceRunningOutcome, RecordPortObservations, RecordPortObservationsOutcome,
+    RestartMode, ServedPort,
+};
 
 use crate::host_paths::{follow, lines, operator, text_of, wait_until, workload_of, World};
+use crate::node_records::instance_row;
 
 /// slot's architecture as cloudspec reads it.
 const SLOT: &str = include_str!("network/slot.architecture.yaml");
@@ -319,4 +331,141 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
     assert_eq!(row["health"], json!("Ready"), "{row}");
     drop(tcp);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `Starting` instance on `node_id` with health `Starting`, one `Main` process without a
+/// `ready` check, that plans one TCP port `web`.
+fn planning_one_port(instance_id: &str, node_id: &str) -> Row {
+    let Row::Instance(mut instance) = instance_row(
+        instance_id,
+        node_id,
+        InstanceState::Starting,
+        RestartMode::Always,
+    ) else {
+        unreachable!("instance_row writes an instance")
+    };
+    instance.data.health = InstanceHealth::Starting;
+    instance.data.ready = false;
+    instance.data.ports = Some(vec![ServedPort {
+        name: Some("web".to_owned()),
+        tcp: Some(7411),
+        port: None,
+        unix: None,
+        fifo: None,
+        bind: None,
+        protocol: None,
+        activation: None,
+    }]);
+    Row::Instance(instance)
+}
+
+/// The node agent starts the process before it records the instance running, and observes its
+/// ports in each pass, so `RecordPortObservations` and `RecordInstanceRunning` reach the control
+/// host in either order. Whichever comes second makes an instance that plans ports, declares no
+/// `ready` check and had every port observed `Ready` with `InstanceReady`: ports observed while it
+/// is `Starting` are recorded and its `RecordInstanceRunning` answers `running-ready`; running
+/// first, the observations answer `ports-ready`. A port not observed leaves health `Starting` in
+/// either order. Rows written through the storage port, commands called on it.
+#[test]
+fn ports_observed_and_running_make_the_instance_ready_in_either_order() {
+    let dir = weft_testkit::TempDir::new();
+    let state = dir.path().join("state.db");
+    let node_id = mint();
+    let (observed_first, running_first, not_observed) = (mint(), mint(), mint());
+    weft_testkit::seed(
+        &state,
+        vec![
+            planning_one_port(&observed_first, &node_id),
+            planning_one_port(&running_first, &node_id),
+            planning_one_port(&not_observed, &node_id),
+        ],
+    );
+    let mut ports = Ports::open(&state).expect("the state file opens");
+    let id = |instance_id: &str| InstanceId(Uuid(instance_id.to_owned()));
+    let node = NodeId(Uuid(node_id.clone()));
+    let web = |outcome: PortObservationOutcome| {
+        vec![PortObservation {
+            name: "web".to_owned(),
+            outcome,
+            address: (outcome == PortObservationOutcome::Observed)
+                .then(|| "127.0.0.1:7411".to_owned()),
+        }]
+    };
+    let observe = |ports: &mut Ports, instance_id: &str, outcome| {
+        ports
+            .record_port_observations(RecordPortObservations {
+                instance_id: id(instance_id),
+                node_id: node.clone(),
+                observations: web(outcome),
+            })
+            .expect("no unmet obligation")
+    };
+    let run = |ports: &mut Ports, instance_id: &str| {
+        ports
+            .record_instance_running(RecordInstanceRunning {
+                instance_id: id(instance_id),
+                node_id: NodeId(Uuid(node_id.clone())),
+            })
+            .expect("no unmet obligation")
+    };
+    let read = |ports: &Ports, instance_id: &str| {
+        let row = InstanceStorage::get(ports, &id(instance_id)).expect("the instance");
+        (row.state, row.data.health, row.data.ready)
+    };
+
+    // Observed while Starting: recorded; then running makes it Ready.
+    let outcome = observe(
+        &mut ports,
+        &observed_first,
+        PortObservationOutcome::Observed,
+    );
+    assert!(
+        matches!(outcome, RecordPortObservationsOutcome::Recorded { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        read(&ports, &observed_first),
+        (InstanceState::Starting, InstanceHealth::Starting, false)
+    );
+    let outcome = run(&mut ports, &observed_first);
+    let RecordInstanceRunningOutcome::RunningReady { instance_ready, .. } = &outcome else {
+        panic!("ports observed before RecordInstanceRunning: {outcome:?}")
+    };
+    assert_eq!(instance_ready.instance_id, id(&observed_first));
+    assert_eq!(
+        read(&ports, &observed_first),
+        (InstanceState::Running, InstanceHealth::Ready, true)
+    );
+
+    // Running first: the observations make it Ready.
+    let outcome = run(&mut ports, &running_first);
+    assert!(
+        matches!(outcome, RecordInstanceRunningOutcome::Running { .. }),
+        "{outcome:?}"
+    );
+    let outcome = observe(&mut ports, &running_first, PortObservationOutcome::Observed);
+    assert!(
+        matches!(outcome, RecordPortObservationsOutcome::PortsReady { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        read(&ports, &running_first),
+        (InstanceState::Running, InstanceHealth::Ready, true)
+    );
+
+    // A port not observed while Starting: running leaves health Starting.
+    observe(
+        &mut ports,
+        &not_observed,
+        PortObservationOutcome::PortNotObserved,
+    );
+    let outcome = run(&mut ports, &not_observed);
+    assert!(
+        matches!(outcome, RecordInstanceRunningOutcome::Running { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        read(&ports, &not_observed),
+        (InstanceState::Running, InstanceHealth::Starting, false)
+    );
 }
