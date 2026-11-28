@@ -31,12 +31,15 @@ pub fn node_agent_binary() -> PathBuf {
     path
 }
 
-/// The substrate-daemon socket of the test run.
+/// The substrate-daemon socket of the test run: the target of the link the variable names. The
+/// setup hook binds the socket under a short directory outside the checkout, since a Unix socket
+/// path holds at most 107 bytes; a path that does not resolve is passed on as it is.
 pub fn substrate_socket() -> PathBuf {
     let path = std::env::var_os(SOCKET_VARIABLE).unwrap_or_else(|| {
         panic!("{SOCKET_VARIABLE} is unset: the setup hook tools/test-setup.d/20-substrate.sh starts the daemon")
     });
-    PathBuf::from(path)
+    let path = PathBuf::from(path);
+    std::fs::canonicalize(&path).unwrap_or(path)
 }
 
 /// A running `weft-agent`.

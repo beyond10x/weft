@@ -25,10 +25,14 @@
 #      (bubblewrap, socat, the user-namespace sysctls, AppArmor profiles, the unit's cgroup), one
 #      bubblewrap run as the daemon starts it, and the machine facts.
 #
-# The socket is $WEFT_SUBSTRATE_SOCKET when it is set, else target/substrate/sock: the value the
-# root .cargo/config.toml ([env]) gives the tests in the same variable. State, workspaces and the
-# log (daemon.log) are under target/substrate/; a second run while the daemon lives leaves it.
-# tools/test-teardown.d/20-substrate.sh stops it by its PID.
+# The tests are told the socket by $WEFT_SUBSTRATE_SOCKET, else target/substrate/sock: the value
+# the root .cargo/config.toml ([env]) gives them in the same variable. That path is a link: a Unix
+# socket path holds at most 107 bytes, which a path in a long checkout passes, so the daemon binds
+# sock in a directory of its own outside the checkout, weft-<12 hex digits of the SHA-256 of the
+# repository root> under $XDG_RUNTIME_DIR (else under ${TMPDIR:-/tmp}), and the tests connect to
+# the link's target. State, workspaces and the log (daemon.log) are under target/substrate/; a
+# second run while the daemon lives leaves it. tools/test-teardown.d/20-substrate.sh stops it by
+# its PID and removes the socket, its directory and the link.
 set -eu
 
 version=0.29.0
@@ -39,8 +43,14 @@ wait_limit=30
 
 root=$(pwd)
 dir=$root/target/substrate
-socket=${WEFT_SUBSTRATE_SOCKET:-$dir/sock}
-case $socket in /*) ;; *) socket=$root/$socket ;; esac
+link=${WEFT_SUBSTRATE_SOCKET:-$dir/sock}
+case $link in /*) ;; *) link=$root/$link ;; esac
+uid=$(id -u)
+key=$(printf %s "$root" | sha256sum | cut -c1-12)
+base=${XDG_RUNTIME_DIR:-/run/user/$uid}
+{ [ -d "$base" ] && [ -w "$base" ]; } || base=${TMPDIR:-/tmp}
+short=$base/weft-$key
+socket=$short/sock
 pidfile=$dir/daemon.pid
 log=$dir/daemon.log
 run=$dir/run
@@ -51,8 +61,12 @@ fail() { echo "20-substrate: $*" >&2; exit 1; }
 # A Unix socket path holds at most 107 bytes.
 [ "$(printf %s "$socket" | wc -c)" -le 107 ] || fail "the socket path $socket is longer than 107 bytes"
 
-mkdir -p "$dir"
-chmod 700 "$dir"
+# The directory of the socket is this user's own and no link: another user cannot place it.
+[ ! -L "$short" ] || fail "$short is a link, not a directory of this user"
+mkdir -p "$dir" "$short"
+[ -O "$short" ] || fail "$short is not a directory of this user"
+chmod 700 "$dir" "$short"
+mkdir -p "$(dirname "$link")"
 
 alive() {
   [ -f "$pidfile" ] || return 1
@@ -61,7 +75,8 @@ alive() {
     tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null | grep -qx -- "$socket"
 }
 if alive && [ -S "$socket" ]; then
-  say "substrate-daemon $(cat "$pidfile") already serves $socket"
+  ln -sfn "$socket" "$link"
+  say "substrate-daemon $(cat "$pidfile") already serves $socket (linked from $link)"
   exit 0
 fi
 
@@ -89,7 +104,6 @@ fi
 say "$("$daemon" --version) at $daemon"
 
 # 2. A GitHub Actions runner gets what a workstation has.
-uid=$(id -u)
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   need=
   [ -x /usr/bin/bwrap ] || need="$need bubblewrap"
@@ -143,10 +157,11 @@ DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/
 export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 
 # 3. The daemon in a delegated cgroup, one per repository root.
-unit=weft-substrate-$(printf %s "$root" | sha256sum | cut -c1-12)
+unit=weft-substrate-$key
 systemctl --user stop "$unit.service" >/dev/null 2>&1 || true
 systemctl --user reset-failed "$unit.service" >/dev/null 2>&1 || true
-rm -f "$socket" "$pidfile"
+rm -f "$socket" "$link" "$pidfile"
+ln -s "$socket" "$link"
 rm -rf "$run"
 mkdir -p "$run/workspaces"
 chmod 700 "$run"
@@ -243,4 +258,4 @@ for fact in '"exec.namespaces":{' '"exec.no-egress":true' '"exec.read-only-files
       ;;
   esac
 done
-say "substrate-daemon $(cat "$pidfile") serves $socket with the exec floor (unit $unit, log $log)"
+say "substrate-daemon $(cat "$pidfile") serves $socket, linked from $link, with the exec floor (unit $unit, log $log)"
