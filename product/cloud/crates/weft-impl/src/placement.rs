@@ -323,7 +323,10 @@ mod tests {
             ]),
             &deployer(),
         );
-        assert_eq!(processes[0].command, ["/var/lib/deploy/.local/bin/slot", "serve"]);
+        assert_eq!(
+            processes[0].command,
+            ["/var/lib/deploy/.local/bin/slot", "serve"]
+        );
         assert_eq!(
             processes[0].environment.get("SOCK").map(String::as_str),
             Some("/run/user/1000/slot.sock")
