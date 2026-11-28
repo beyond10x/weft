@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T22:00:25Z",
+  "actor": "human:operator",
+  "artifact": "story:local-gate-builds-docs-site",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator accepted it as a story: the forge docs check runs in CI but not in the local gate"
+  }
+}
