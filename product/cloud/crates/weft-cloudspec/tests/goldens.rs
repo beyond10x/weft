@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "4510b4a84028cf428b28ef1f9cd3c8deea9b3d8b";
+const COMMIT: &str = "a76f8073c33508da6dd5096560fd99e738a2cadd";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -56,13 +56,15 @@ fn pin(root: &Path) -> String {
 }
 
 /// The one pin the goldens may be ahead of, and the commit they are at then
-/// (`story:cloudspec-goldens-env-process`): cloudspec 4510b4a maps environment, arguments,
-/// process workloads and their placement in its weft target, while the vendored blocks stay at
-/// 59129eb (the operator's decision; a separate story moves the pin). A pin move
-/// ends the exception: the goldens follow the new pin, and this pair is removed.
+/// (`story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`):
+/// cloudspec a76f807 maps environment, arguments, process workloads, their placement, host-path
+/// volumes, served ports, links on their carrier, egress and the border in its weft target,
+/// while the vendored blocks stay at 59129eb (the operator's decision;
+/// `story:cloudspec-pin-4510b4a` moves the pin). A pin move ends the exception: the goldens
+/// follow the new pin, and this pair is removed.
 const AHEAD_OF_PIN: (&str, &str) = (
     "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
-    "4510b4a84028cf428b28ef1f9cd3c8deea9b3d8b",
+    "a76f8073c33508da6dd5096560fd99e738a2cadd",
 );
 
 /// `Err` naming both commits when the lock of `dir` names another commit than `rev`, except the
@@ -124,10 +126,10 @@ fn each_golden_matches_its_lock_line() {
     let (_, files) = lock(&fixtures());
     let expected = [
         "d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead",
-        "ee10ee247b875d03f2d6ec520f833abe3cc0657aa3dbe3e53af372f0154e5245",
-        "dcc9094382e1632b6d4dea64977ae6a41907ab4f3d6cfb86a8c7223c3b6207de",
-        "f108204adff67e6842a2865659f49e9f0f02b4f7a52654eb8577abd9baa478f2",
-        "bb92833358e73bec3e12aea389c0e395f328c37d7f6e42bc42ec811397916a78",
+        "64385213c4fee2af137ba7da197d7a8a2cf18b5ca037f3d78ec8fe531ba40c85",
+        "cf973f34bf5adc3ca2c5ced83934e62142313a9ad4a0da0ff353a0f8beecbca7",
+        "f0b5c1149c175a8ba5d5b4508029382e7fe90d9385e59dd76ff1b13a65d51b1e",
+        "898516f1d9dd3db718cc298557b0b39f745095a83e2c2e15eb5fadb21645ee6b",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();
     assert_eq!(hexes, expected);

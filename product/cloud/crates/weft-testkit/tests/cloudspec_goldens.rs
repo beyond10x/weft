@@ -1,7 +1,8 @@
-//! cloudspec's `process` and `workload-config` goldens (cloudspec 4510b4a,
-//! `story:cloudspec-goldens-env-process`) through the control host: each committed golden is
-//! submitted, planned, made `Ready` and applied with the apply route. No network, no cloudspec
-//! binary: the goldens are the committed copies of `tests/fixtures/cloudspec/`.
+//! cloudspec's `process` and `workload-config` goldens (cloudspec a76f807,
+//! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`) through
+//! the control host: each committed golden is submitted, planned, made `Ready` and applied with
+//! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
+//! `tests/fixtures/cloudspec/`.
 
 use std::collections::BTreeMap;
 
@@ -12,9 +13,10 @@ use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::OPERATOR;
 use weft_testkit::ControlHost;
 use weft_types::behaviour::{
-    ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage, PlanStorage,
+    ClaimStorage, ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage, PlanStorage,
     ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
 };
+use weft_types::claims::ClaimHolder;
 use weft_types::deployments::ReleaseState;
 use weft_types::infrastructure::{NodeData, NodeRole, NodeSnapshot, NodeState};
 use weft_types::primitives::Uuid;
@@ -23,6 +25,9 @@ use weft_types::workloads::{
     KillScope, PackageKind, PrestartStep, ProcessRestart, ProcessRole, RestartMode, RunAs,
     ShapeKind, ShapeSettings, Stop, WorkloadData,
 };
+
+use crate::cloudspec_apply_args::volumes;
+use crate::host_paths::operator;
 
 /// The pool the `process` golden places its scope `node` on.
 const POOL: &str = "build";
@@ -35,7 +40,7 @@ const HOST: &str = "workstation";
 /// `CreateNodePool` in zone `z1` of the path's cloud, and one node of that pool whose identity is
 /// `workstation`, seeded `Ready` into the state file (`ProvisionPoolNode` mints the identity, and
 /// the host placement names the node by it). The pool's identity.
-fn seed_placement(host: ControlHost) -> (ControlHost, String) {
+pub(crate) fn seed_placement(host: ControlHost) -> (ControlHost, String) {
     let client = host.client();
     let created = client
         .command(
@@ -85,19 +90,63 @@ fn selector(workload: &WorkloadData) -> BTreeMap<String, String> {
     }
 }
 
-/// The applied plan of the `process` golden defines two `Daemon` workloads of package kind
-/// `Process`, isolation `None`, run as `builder`, in key order:
+/// One port a workload serves: `(name, tcp, unix, fifo)`.
+pub(crate) type Served = (String, Option<i64>, Option<String>, Option<String>);
+
+/// The ports `workload` serves, in list order: none for none.
+pub(crate) fn served(workload: &WorkloadData) -> Vec<Served> {
+    workload
+        .ports
+        .iter()
+        .flatten()
+        .map(|port| {
+            (
+                port.name.clone().unwrap_or_default(),
+                port.tcp,
+                port.unix.clone(),
+                port.fifo.clone(),
+            )
+        })
+        .collect()
+}
+
+/// The applied plan of the `process` golden (cloudspec a76f807) defines three `Daemon` workloads
+/// of package kind `Process`, isolation `None`, run as the deploying user, in key order:
+/// - `agentd`, on host `workstation`, its command, environment and host directory naming
+///   `${home}` and `${runtime_dir}` (written at instance creation), serving the unix socket
+///   `control` and the FIFO `jobs`, with no prestart, stop or restart;
 /// - `poold`, placed on pool `build` (node selector `weft.placement/pool`), with one `Main`
 ///   process of the part's command and environment (the number and the Boolean as their text),
-///   the two prestart steps, the stop and the restart;
+///   its prestart step, the stop (10 s, the group killed), the restart, the host directory
+///   `/srv/pool/work` and TCP port `ssh` 2222;
 /// - `sweeper`, on host `workstation` once per node of pool `build` (`weft.placement/host` and
 ///   `weft.placement/per-pool`), its command and environment keeping `${instance}` for the
 ///   instance to write, with no restart.
+///
+/// Its two links are recorded on their carriers: the data link `agentd -> poold` (`Push`) on
+/// poold's ssh port 2222, `sweeper -> agentd` on agentd's socket `control` (a path: port 0).
+/// `poold` is on the border and declares its egress `crates.io:443` as a claim; agentd's egress
+/// names the data link and declares nothing.
 #[test]
-fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_run_as() {
+fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border_and_egress() {
     let host = ControlHost::start();
     let world = ProcessWorld::new(&host.client());
     let (mut host, pool_id) = seed_placement(host);
+    // The resource class an egress claim is of, as an operator defines it.
+    operator(
+        &host.client(),
+        "weft.inventory.DefineResourceClass",
+        json!({
+            "class_name": "egress",
+            "category": "Network",
+            "unit": "Count",
+            "divisible": false,
+            "sharing": ["Exclusive"],
+            "scope": "Cluster",
+            "lifetime": "Independent",
+        }),
+        "defined",
+    );
     let answer = world.apply(&host.client(), &cloudspec::golden("process"));
     assert_eq!(answer.status, 202, "{}", answer.body);
     let parts: Vec<&str> = answer.body["parts"]
@@ -106,7 +155,8 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
         .iter()
         .filter_map(|part| part["part"].as_str())
         .collect();
-    assert_eq!(parts, ["poold", "sweeper"], "{}", answer.body);
+    assert_eq!(parts, ["agentd", "poold", "sweeper"], "{}", answer.body);
+    assert_eq!(answer.body["border"], json!(["poold"]), "{}", answer.body);
 
     host.stop();
     let ports = Ports::open(&host.state_path()).expect("the state file opens");
@@ -116,7 +166,7 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
         .collect();
     assert_eq!(
         workloads.keys().collect::<Vec<_>>(),
-        ["poold", "sweeper"],
+        ["agentd", "poold", "sweeper"],
         "{workloads:?}"
     );
     for workload in workloads.values() {
@@ -131,12 +181,56 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
         assert_eq!(
             workload.run_as,
             Some(RunAs {
-                user: "builder".to_owned()
+                user: "deployer".to_owned()
             })
         );
         assert_eq!(workload.processes.len(), 1, "{:?}", workload.processes);
         assert_eq!(workload.processes[0].role, ProcessRole::Main);
     }
+
+    let agentd = &workloads["agentd"];
+    assert_eq!(
+        selector(agentd),
+        BTreeMap::from([("weft.placement/host".to_owned(), HOST.to_owned())])
+    );
+    let process = &agentd.processes[0];
+    assert_eq!(process.command, vec!["${home}/.local/bin/agentd", "serve"]);
+    assert_eq!(
+        process.environment,
+        BTreeMap::from([(
+            "AGENTD_SOCKET".to_owned(),
+            "${runtime_dir}/agentd.sock".to_owned()
+        )])
+    );
+    assert_eq!(
+        volumes(agentd),
+        vec![(
+            "${home}/work".to_owned(),
+            "same".to_owned(),
+            "Rw".to_owned()
+        )]
+    );
+    assert_eq!(
+        served(agentd),
+        vec![
+            (
+                "control".to_owned(),
+                None,
+                Some("${runtime_dir}/agentd/control.sock".to_owned()),
+                None
+            ),
+            (
+                "jobs".to_owned(),
+                None,
+                None,
+                Some("${home}/.local/state/agentd/jobs.fifo".to_owned())
+            ),
+        ]
+    );
+    assert_eq!(
+        (&agentd.prestart, &agentd.stop, &agentd.restart),
+        (&None, &None, &None)
+    );
 
     let poold = &workloads["poold"];
     assert_eq!(
@@ -156,22 +250,16 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
     let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
     assert_eq!(
         poold.prestart,
-        Some(vec![
-            PrestartStep {
-                command: words(&["mkdir", "-p", "/srv/pool/work"]),
-                privileged: None,
-            },
-            PrestartStep {
-                command: words(&["chown", "builder", "/srv/pool/work"]),
-                privileged: Some(true),
-            },
-        ])
+        Some(vec![PrestartStep {
+            command: words(&["mkdir", "-p", "/srv/pool/work"]),
+            privileged: None,
+        }])
     );
     assert_eq!(
         poold.stop,
         Some(Stop {
-            grace: Some("30s".to_owned()),
-            kill: Some(KillScope::Mixed),
+            grace: Some("10s".to_owned()),
+            kill: Some(KillScope::Group),
         })
     );
     assert_eq!(
@@ -184,6 +272,18 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
     );
     assert_eq!(poold.restart_policy.mode, RestartMode::OnFailure);
     assert_eq!(poold.restart_policy.backoff_initial_seconds, 5);
+    assert_eq!(
+        volumes(poold),
+        vec![(
+            "/srv/pool/work".to_owned(),
+            "same".to_owned(),
+            "Rw".to_owned()
+        )]
+    );
+    assert_eq!(
+        served(poold),
+        vec![("ssh".to_owned(), Some(2222), None, None)]
+    );
 
     let sweeper = &workloads["sweeper"];
     assert_eq!(
@@ -207,10 +307,81 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
         (&None, &None, &None)
     );
     assert_eq!(sweeper.restart_policy.mode, RestartMode::Never);
+    assert_eq!(served(sweeper), Vec::new());
 
-    assert_eq!(ComponentWorkloadStorage::list(&ports).len(), 2);
+    let components: BTreeMap<String, (String, bool)> = ComponentStorage::list(&ports)
+        .into_iter()
+        .map(|row| {
+            (
+                row.data.component_id.0 .0,
+                (row.data.name.0, row.data.on_border),
+            )
+        })
+        .collect();
+    let mut named: Vec<(String, bool)> = components.values().cloned().collect();
+    named.sort();
+    assert_eq!(
+        named,
+        vec![
+            ("agentd".to_owned(), false),
+            ("poold".to_owned(), true),
+            ("sweeper".to_owned(), false),
+        ]
+    );
+    let mut links: Vec<(String, String, String, i64, String, Option<String>)> =
+        weft_impl::links::carried(&ports)
+            .into_iter()
+            .map(|(row, to_port)| {
+                (
+                    components[&row.data.caller_component_id.0 .0].0.clone(),
+                    components[&row.data.target_component_id.0 .0].0.clone(),
+                    format!("{:?}", row.data.protocol),
+                    row.data.port.0,
+                    format!("{:?}", row.data.data),
+                    to_port,
+                )
+            })
+            .collect();
+    links.sort();
+    assert_eq!(
+        links,
+        vec![
+            (
+                "agentd".to_owned(),
+                "poold".to_owned(),
+                "Ssh".to_owned(),
+                2222,
+                "Some(Push)".to_owned(),
+                Some("ssh".to_owned())
+            ),
+            (
+                "sweeper".to_owned(),
+                "agentd".to_owned(),
+                "Tcp".to_owned(),
+                0,
+                "None".to_owned(),
+                Some("control".to_owned())
+            ),
+        ]
+    );
+    let claims = ClaimStorage::list(&ports);
+    assert_eq!(claims.len(), 1, "{claims:?}");
+    let claim = &claims[0].data;
+    assert_eq!(claim.class_name.0, "egress");
+    match &claim.holder {
+        ClaimHolder::Component(holder) => assert_eq!(holder.identity, poold.identity),
+        ClaimHolder::Instance(holder) => panic!("an instance holds the claim: {holder:?}"),
+    }
+    let allowed: Vec<(String, i64)> = claim
+        .egress_allow
+        .iter()
+        .map(|rule| (rule.host.clone(), rule.port))
+        .collect();
+    assert_eq!(allowed, vec![("crates.io".to_owned(), 443)]);
+
+    assert_eq!(ComponentWorkloadStorage::list(&ports).len(), 3);
     // One rollout step per part in key order; the first is started with its workload, the
-    // second stays `Pending` without one (the apply route starts position 1 only).
+    // others stay `Pending` without one (the apply route starts position 1 only).
     let mut steps: Vec<(i64, Option<String>, Option<String>)> = ReleaseStepStorage::list(&ports)
         .into_iter()
         .map(|row| {
@@ -227,10 +398,11 @@ fn the_process_golden_applies_two_placed_daemons_with_command_environment_and_ru
         vec![
             (
                 1,
-                Some("poold".to_owned()),
-                Some(poold.workload_id.0 .0.clone())
+                Some("agentd".to_owned()),
+                Some(agentd.workload_id.0 .0.clone())
             ),
-            (2, Some("sweeper".to_owned()), None),
+            (2, Some("poold".to_owned()), None),
+            (3, Some("sweeper".to_owned()), None),
         ]
     );
 }
@@ -280,7 +452,7 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
     let kept = DeploymentSourceStorage::get(&ports, source).expect("the source");
     assert_eq!(
         kept.data.source_digest.0,
-        "sha256:bb92833358e73bec3e12aea389c0e395f328c37d7f6e42bc42ec811397916a78"
+        "sha256:898516f1d9dd3db718cc298557b0b39f745095a83e2c2e15eb5fadb21645ee6b"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentStorage::list(&ports), Vec::new());
