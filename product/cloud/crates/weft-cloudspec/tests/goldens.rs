@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "a76f8073c33508da6dd5096560fd99e738a2cadd";
+const COMMIT: &str = "0319367fd3ec5a06e6a87b17001b4cf85f162ad8";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -56,15 +56,16 @@ fn pin(root: &Path) -> String {
 }
 
 /// The one pin the goldens may be ahead of, and the commit they are at then
-/// (`story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`):
-/// cloudspec a76f807 maps environment, arguments, process workloads, their placement, host-path
-/// volumes, served ports, links on their carrier, egress and the border in its weft target,
-/// while the vendored blocks stay at 59129eb (the operator's decision;
+/// (`story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths` and
+/// `story:cloudspec-goldens-single-rules`): cloudspec 0319367 maps environment, arguments, process
+/// workloads, their placement, host-path volumes, served ports, links on their carrier, egress,
+/// the border, limits, priority, environment files, upgrade, exec checks and parity in its weft
+/// target, while the vendored blocks stay at 59129eb (the operator's decision;
 /// `story:cloudspec-pin-4510b4a` moves the pin). A pin move ends the exception: the goldens
 /// follow the new pin, and this pair is removed.
 const AHEAD_OF_PIN: (&str, &str) = (
     "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
-    "a76f8073c33508da6dd5096560fd99e738a2cadd",
+    "0319367fd3ec5a06e6a87b17001b4cf85f162ad8",
 );
 
 /// `Err` naming both commits when the lock of `dir` names another commit than `rev`, except the
@@ -127,8 +128,8 @@ fn each_golden_matches_its_lock_line() {
     let expected = [
         "d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead",
         "64385213c4fee2af137ba7da197d7a8a2cf18b5ca037f3d78ec8fe531ba40c85",
-        "cf973f34bf5adc3ca2c5ced83934e62142313a9ad4a0da0ff353a0f8beecbca7",
-        "f0b5c1149c175a8ba5d5b4508029382e7fe90d9385e59dd76ff1b13a65d51b1e",
+        "1d4d7187594ceec9295915723853fca98080045380048c0cb512a87bdd6c7996",
+        "c4151d81ac4979778db5c5b6f568d82c6983fe1afdc1509334eef9545bf65ac6",
         "898516f1d9dd3db718cc298557b0b39f745095a83e2c2e15eb5fadb21645ee6b",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();

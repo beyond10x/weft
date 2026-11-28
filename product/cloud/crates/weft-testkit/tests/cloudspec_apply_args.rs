@@ -12,9 +12,11 @@ use weft_impl::Ports;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::ControlHost;
 use weft_types::behaviour::{ClaimStorage, ComponentStorage, WorkloadStorage};
-use weft_types::workloads::WorkloadData;
+use weft_types::workloads::{
+    CheckKind, CheckRole, EnvironmentFile, Limits, Upgrade, UpgradeKind, WorkloadData,
+};
 
-use crate::cloudspec_goldens::{seed_placement, served};
+use crate::cloudspec_goldens::{ready_command, seed_placement, selector_values, served};
 use crate::host_paths::World;
 
 /// The workloads of the state file of a stopped control host, by component name.
@@ -80,11 +82,17 @@ fn refusing(bytes: &[u8], objects: &[&str]) -> Vec<u8> {
 /// What the coverage refuses is applied nowhere: `node-daemon` (`weft_run_as_not_deployer`) and
 /// `build-job` (`weft_process_shape_unsupported`) get no workload (build-job is a link end only),
 /// and links[3] to links[5] (to node-daemon) are not recorded.
+///
+/// Since cloudspec 0319367 (`story:cloudspec-goldens-single-rules`): pool-daemon carries the
+/// reload by `HUP` and the parity of the four toolchain facts with the nodes of pool `build`
+/// (`weft.parity/0`, the scope `build-node`); its `http` ready check, which the coverage refuses
+/// (`parts.pool-daemon.checks.ready`, `weft_check_unsupported`), is not applied: the process has
+/// no check. It names no limits, priority or environment file, and gets none.
 #[test]
 fn the_host_daemon_golden_applies_its_mapped_part_with_volumes_ports_and_links_on_their_carriers() {
     let host = ControlHost::start();
     let world = ProcessWorld::new(&host.client());
-    let (mut host, _) = seed_placement(host);
+    let (mut host, pool_id) = seed_placement(host);
     let answer = world.apply(&host.client(), &cloudspec::golden("host-daemon"));
     assert_eq!(answer.status, 202, "{}", answer.body);
     let parts: Vec<&str> = answer.body["parts"]
@@ -168,6 +176,36 @@ fn the_host_daemon_golden_applies_its_mapped_part_with_volumes_ports_and_links_o
             ("web".to_owned(), Some(9090), None, None),
         ],
         "{daemon:?}"
+    );
+    assert_eq!(
+        selector_values(daemon),
+        BTreeMap::from([
+            ("weft.placement/host".to_owned(), json!("workstation")),
+            (
+                "weft.parity/0".to_owned(),
+                json!({
+                    "facts": ["rustc_commit", "rust_targets", "go_version", "node_version"],
+                    "peers": [{"pool": pool_id}],
+                })
+            ),
+        ])
+    );
+    assert_eq!(
+        daemon.upgrade,
+        Some(Upgrade {
+            kind: UpgradeKind::Reload,
+            signal: Some("HUP".to_owned()),
+            new_pid: None,
+        })
+    );
+    assert_eq!(process.checks, Vec::new(), "the refused ready check");
+    assert_eq!(
+        (
+            &daemon.limits,
+            &daemon.process_priority,
+            &daemon.environment_files
+        ),
+        (&None, &None, &None)
     );
     let names: BTreeMap<String, String> = ComponentStorage::list(&ports)
         .into_iter()
@@ -297,6 +335,113 @@ fn nothing_the_coverage_refuses_inside_a_mapped_part_reaches_its_workload() {
         "{daemon:?}"
     );
     assert_eq!(port_names(daemon), vec!["web".to_owned()], "{daemon:?}");
+}
+
+/// The class of outcome 2 among the single rules cloudspec 0319367 maps
+/// (`story:cloudspec-goldens-single-rules`): what its coverage still refuses inside a mapped
+/// process part is not applied, and the rest of each rule is. A process part with limits of 500
+/// millis, 256 MiB and 4096 open files, a `ready` check of kind `exec` and an `alive` check of
+/// kind `http`, a required environment file and an optional one naming `${instance}`, and a stop
+/// that kills `mixed` after 5 s, whose coverage refuses `limits.open_files`
+/// (`weft_open_files_unsupported`), `checks.alive` (`weft_check_unsupported`),
+/// `environment_files[1]` (a path naming `${instance}`) and `stop.kill` (`weft_stop_unsupported`),
+/// defines its workload with the two ceilings, the `ready` check alone, the first file alone and
+/// the 5 s grace with no kill scope.
+#[test]
+fn nothing_the_coverage_refuses_of_a_single_rule_reaches_its_workload() {
+    let mut host = ControlHost::start();
+    let client = host.client();
+    let world = ProcessWorld::new(&client);
+    let mut part = cloudspec::process_part();
+    part["limits"] = json!({"cpu_millis": 500, "memory_mib": 256, "open_files": 4096});
+    part["checks"] = json!({
+        "ready": {"kind": "exec", "command": ["poold", "status"]},
+        "alive": {"kind": "http", "port": 8080, "path": "/alive"},
+    });
+    part["environment_files"] = json!([
+        {"path": "/etc/poold/env"},
+        {"path": "/etc/poold/${instance}.env", "optional": true},
+    ]);
+    part["stop"] = json!({"grace": "5s", "kill": "mixed"});
+    let bytes = refusing(
+        &cloudspec::submission_with_part("daemon", &part),
+        &[
+            "parts.daemon.limits.open_files",
+            "parts.daemon.checks.alive",
+            "parts.daemon.environment_files[1]",
+            "parts.daemon.stop.kill",
+        ],
+    );
+    let answer = world.apply(&client, &bytes);
+    assert_eq!(answer.status, 202, "{}", answer.body);
+
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let workloads = workloads(&ports);
+    let daemon = &workloads["daemon"];
+    assert_eq!(
+        daemon.limits,
+        Some(Limits {
+            cpu_millis: Some(500),
+            memory_mib: Some(256),
+            open_files: None,
+        }),
+        "{daemon:?}"
+    );
+    let checks = &daemon.processes[0].checks;
+    assert_eq!(checks, &vec![ready_command(&["poold", "status"])]);
+    assert!(
+        !checks
+            .iter()
+            .any(|check| check.role == CheckRole::Alive || check.kind == CheckKind::Http),
+        "{checks:?}"
+    );
+    assert_eq!(
+        daemon.environment_files,
+        Some(vec![EnvironmentFile {
+            path: "/etc/poold/env".to_owned(),
+            optional: None,
+        }])
+    );
+    let stop = daemon.stop.as_ref().expect("the stop");
+    assert_eq!(
+        (stop.grace.as_deref(), &stop.kill),
+        (Some("5s"), &None),
+        "{stop:?}"
+    );
+}
+
+/// The whole-part refusal of the class: a process part whose `upgrade` reloads to a new process
+/// ID (`new_pid: true`) is refused as a whole by cloudspec 0319367 (`parts.<key>` and
+/// `parts.<key>.upgrade.reload.new_pid`). The apply takes the coverage's word: it answers `202`,
+/// defines no workload and adds no component, rather than checking the refused part and answering
+/// `422` `ReloadNewPidUnsupported` (which it answers for such a part the coverage maps).
+#[test]
+fn a_part_refused_for_a_reload_to_a_new_pid_reaches_no_workload() {
+    let mut host = ControlHost::start();
+    let client = host.client();
+    let world = ProcessWorld::new(&client);
+    let mut part = cloudspec::process_part();
+    part["upgrade"] = json!({"reload": {"signal": "USR2", "new_pid": true}});
+    let submission = cloudspec::submission_with_part("daemon", &part);
+    let mapped = world.apply(&client, &submission);
+    assert_eq!(mapped.status, 422, "{}", mapped.body);
+    assert_eq!(
+        mapped.body,
+        json!({"refusal": "ReloadNewPidUnsupported", "part": "daemon"})
+    );
+    let bytes = refusing(
+        &submission,
+        &["parts.daemon", "parts.daemon.upgrade.reload.new_pid"],
+    );
+    let answer = world.apply(&client, &bytes);
+    assert_eq!(answer.status, 202, "{}", answer.body);
+    assert_eq!(answer.body["parts"], json!([]), "{}", answer.body);
+
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    assert_eq!(WorkloadStorage::list(&ports), Vec::new());
+    assert_eq!(ComponentStorage::list(&ports), Vec::new());
 }
 
 /// slot's architecture as cloudspec reads it (the copy `story:slot-node-network` tests with).
