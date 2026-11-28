@@ -94,8 +94,13 @@ none is written before the specification of what it implements.
 - `website/`: the public documentation site (Docusaurus 3.10.2, `@beyond10x/docs-system`, setup
   copied from spindle), published at `https://beyond10x.github.io/weft/` by
   `.github/workflows/pages.yml` (builds on pull requests and `main`, uploads on `main`) and
-  `b10x-docs-site.yml` (deploys). Build: `slot --timeout 15m npm ci` then `slot npm run build`
-  inside `website/`. The site is public: it names no person, session, private repository or
+  `b10x-docs-site.yml` (deploys). Build and check it as the forge's job "Build documentation"
+  does: `slot --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the Playwright
+  browser, the build, the ux run of `website/ux/` with its baseline ratchet, the typecheck).
+  `task check` runs it through `tools/check.d/45-docs-site.sh` when `website/` changed. The
+  forge's npm 10 fetches the git dependency `@beyond10x/docs-system` without a setting; npm 12
+  refuses it unless `website/.npmrc` (`allow-git=root`) allows it. Never change the user's or the
+  machine's npm configuration for it. The site is public: it names no person, session, private repository or
   host. A page about something not built carries a `:::caution[Planned]` banner.
   `tools/planning-only.sh` lets a `website/`-only change skip the code gate; `--docs` is the
   docs build's filter, where a `website/` path builds.
