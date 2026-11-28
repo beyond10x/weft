@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "479b88acd7c2ef1492fd87b97ab9ff737021eebbe45c68b44e635d55401fce3f",
+  "after": "ead2c2b80e485b7a0ad4408c21d8eae2a7867e2d065100a12f171d2e8f06100e",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
@@ -623,7 +623,6 @@
     "command/weft.infrastructure.RecordNodeObservation/outcome-payload-changed/ready",
     "command/weft.infrastructure.RecordNodeObservation/outcome-sets-changed/observed",
     "command/weft.infrastructure.RecordNodeObservation/outcome-sets-changed/ready",
-    "command/weft.infrastructure.ScaleControlPlane/outcome-added/unknown-cloud",
     "command/weft.infrastructure.ScaleControlPlane/outcome-condition-changed/local-has-one-replica",
     "command/weft.infrastructure.ScaleControlPlane/outcome-subject-changed/scaled",
     "command/weft.infrastructure.SetCloudPolicy/outcome-added/weakened-from-process-sandbox",
