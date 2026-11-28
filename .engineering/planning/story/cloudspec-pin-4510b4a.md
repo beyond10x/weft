@@ -8,7 +8,7 @@ relations:
 - decomposes: epic:cloudspec-submission
 - serves: vision:weft
 - depends_on: story:cloudspec-goldens-env-process
-revision: 1
+revision: 2
 ---
 ## Epic
 
@@ -20,11 +20,18 @@ differ between the two commits (between 59129eb and 73bb2b4 alone: 5 files under
 
 ## Outcome
 
-1. `CLOUDSPEC_REV` names 4510b4a or a later cloudspec main commit, through `task vendor-update`;
+1. `CLOUDSPEC_REV` names 4d32491 or a later cloudspec main commit, through `task vendor-update`;
    `ess/cloud/` and `ess/cloud/cloud.lock` follow; weft's own files follow every changed block
    field and command.
 2. The pin exception in weft-cloudspec's golden tests is removed; `goldens.lock` names the same
-   commit as `CLOUDSPEC_REV`.
+   commit as `CLOUDSPEC_REV`, with the goldens at that commit.
+4. The block changes of cloudspec 4d32491 are followed (as cloudspec listed them): SubmitDeploymentSource
+   takes a required `scopes` list for Cloudspec sources and none for other kinds
+   (`ScopesOnlyForCloudspec`); ProvisionNode and ProvisionPoolNode take a `name` unique per cloud
+   (`name-taken`), and weft's node name stops being the node id; plans refuse an unknown placement
+   pool or host and an unplaced per scope (the apply-time refusals of slot-node-pool-placement move
+   there); a Link names exactly one of `port` and `to_port` (`port-form`), and the hand-written
+   `to_port` column of slot-node-network moves onto the vendored Link.
 3. The cloudspec-sim experiments pass at the new pin.
 
 ## Scope

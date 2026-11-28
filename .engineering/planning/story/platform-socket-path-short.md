@@ -2,14 +2,15 @@
 format: aep.planning-md/3
 id: story:platform-socket-path-short
 kind: story
-status: active
+status: implemented
 title: weft-platform tests bind their sockets under a short path, so the gate passes in a long worktree path
 relations:
 - serves: vision:weft
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:45:05Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:45:05Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T19:14:20Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

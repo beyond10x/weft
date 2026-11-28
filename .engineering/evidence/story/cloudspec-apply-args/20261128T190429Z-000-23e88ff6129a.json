@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-28T19:04:29Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-apply-args",
+  "kind": "story",
+  "revision": 2,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's order relayed from the owner: epic cloudspec-submission; defects found by earlier stories are fixed ahead of the next feature"
+  }
+}

@@ -7,7 +7,14 @@ title: 'goldens.lock moves to cloudspec 73bb2b4: host-daemon changed, process an
 relations:
 - decomposes: epic:cloudspec-submission
 - serves: vision:weft
-revision: 4
+scope:
+- confidence: cited
+  path: product/cloud/crates/weft-cloudspec/tests/
+- confidence: cited
+  path: product/cloud/crates/weft-testkit/tests/cloudspec_goldens.rs
+- confidence: cited
+  path: tests/fixtures/cloudspec/
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T18:36:14Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 - {from: "proposed", to: "active", at: "2026-11-28T18:36:14Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
