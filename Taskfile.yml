@@ -9,7 +9,7 @@ tasks:
     cmds: [{task: check}]
 
   check:
-    desc: The gate, locally and in CI. Validate the ESS specification, hold its layers and its stamped time, test the CI path filter, check the docs claims, test the root workspace, self-test the test budget, then the hooks of tools/check.d.
+    desc: The gate, locally and in CI. Validate the ESS specification, hold its layers and its stamped time, test the CI path filter, check the docs claims, test the root workspace, self-test the test budget, then the hooks of tools/check.d (the docs site of tools/docs-site.sh among them, when website/ changed).
     cmds:
       - task: spec
       - task: layers
@@ -81,15 +81,21 @@ tasks:
       - npm --prefix website ci
       - npm --prefix website run build -- --out-dir '{{.ROOT_DIR}}/target/website-docs'
 
+  docs-site:
+    desc: The documentation site as the forge's docs job (Build documentation of .github/workflows/pages.yml) builds and checks it, with tools/docs-site.sh. npm ci in website/ (website/.npmrc lets npm 12 fetch the git dependency, as npm 10 of the forge does), the Playwright browser, the build with baseUrl /weft/, the ux run (layout, accessibility, screen-only user, baseline ratchet; killed at 120 s) and the typecheck. task check runs it through tools/check.d/45-docs-site.sh when website/ changed. Run as slot --timeout 15m task docs-site.
+    cmds:
+      - tools/docs-site.sh
+
   kpis:
     desc: Print every KPI measured on this machine, one line each with its value, unit and command (tools/kpis.sh, the hooks of tools/kpis.d). Measures, so it runs without slot; never part of check.
     cmds:
       - tools/kpis.sh
 
   ci-paths:
-    desc: Test the planning-only path filter of the CI gate on both sides.
+    desc: Test the planning-only path filter of the CI gate and the docs-site filter of the local gate (tools/docs-site.sh --changed) on both sides.
     cmds:
       - tools/test-planning-only.sh
+      - tools/test-docs-site-paths.sh
 
   docs-check:
     desc: Hold the docs claims KPIs at 0 (docs.dead-repo-links, docs.planned-without-banner, repo.agents-md-dead-paths, docs.status-claims-false). Self-tests the hooks of tools/docs-check.d on their fixture trees, then runs them on the tree (tools/check-docs.sh); no network, seconds.
