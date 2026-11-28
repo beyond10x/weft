@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:stop-grace-overflow
 kind: story
-status: active
+status: implemented
 title: A stop grace or restart delay near the u64 limit does not panic the agent
 relations:
 - serves: vision:weft
@@ -15,10 +15,11 @@ scope:
   path: product/cloud/crates/weft-agent/tests/process.rs
 - confidence: cited
   path: product/cloud/crates/weft-platform/src/local/workloads.rs
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T22:26:15Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T22:26:16Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:41:55Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
