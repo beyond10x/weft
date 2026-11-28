@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-28T21:00:50Z",
+  "actor": "human:operator",
+  "artifact": "story:slot-node-single-rules",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#42, merged 53f0b29; main Gate run 46188562148 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46188562148"
+  }
+}

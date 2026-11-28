@@ -13,7 +13,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use weft_client::Expect;
 use weft_impl::Ports;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
 use weft_platform::node::{
@@ -26,6 +25,7 @@ use weft_types::behaviour::NodeSessionStorage;
 use crate::host_paths::{
     deployer, follow, follow_with, lines, text_of, wait_until, workload_of, World,
 };
+use crate::release_live::wait_release;
 
 /// slot's parity (`docs/design/cloudspec/slot.architecture.yaml` of slot): the scopes
 /// `workstation` and `build-node` hold the same toolchains.
@@ -96,53 +96,6 @@ fn started(stub: &StubWorkloads) -> Vec<(WorkloadKey, WorkloadSpec)> {
             _ => None,
         })
         .collect()
-}
-
-/// `command` as the ReleaseController in the world's scope answers `outcome`.
-fn as_release_controller(w: &World, command: &str, input: Value, outcome: &str) {
-    let body = w
-        .client
-        .command(
-            command,
-            "weft.actors.ReleaseController",
-            w.process.caller.clone(),
-            input,
-        )
-        .expect("the control host answers")
-        .body;
-    assert_eq!(body["outcome"], json!(outcome), "{command}: {body}");
-}
-
-/// Ends the release `applied` answered as the ReleaseController ends it once the new instances
-/// are ready: each running rollout step `CompleteRolloutStep` with its one replica, then
-/// `MarkReleaseLive`. No controller of the control host runs these yet; the step is the
-/// controller's, done here so that a second release of the same environment may start.
-fn go_live(w: &World, applied: &Value) {
-    let release_id = applied["release_id"].as_str().expect("a release id");
-    let steps = w
-        .client
-        .view(
-            "weft.deployments.ReleaseSteps",
-            &[("release_id", release_id)],
-        )
-        .ok_body(200);
-    for step in steps["rows"].as_array().expect("rows") {
-        if step["state"] != "Running" {
-            continue;
-        }
-        as_release_controller(
-            w,
-            "weft.deployments.CompleteRolloutStep",
-            json!({"step_id": step["step_id"], "workload_id": step["workload_id"], "ready_replicas": 1}),
-            "succeeded",
-        );
-    }
-    as_release_controller(
-        w,
-        "weft.deployments.MarkReleaseLive",
-        json!({"release_id": release_id}),
-        "live",
-    );
 }
 
 /// Waits until an instance of `workload` reads `Running` on `node`.
@@ -232,8 +185,10 @@ fn a_process_part_starts_with_its_limits_priority_and_files_and_a_second_release
     );
 
     // The second release of the environment starts once the first went live; until then the
-    // control host refuses it as `ReleaseInProgress`.
-    go_live(&w, &first.body);
+    // control host refuses it as `ReleaseInProgress`. The control host's release controller takes
+    // it live once its instance is Ready (`story:release-controller-loop`).
+    let first_release = first.body["release_id"].as_str().expect("a release id");
+    wait_release(&w, first_release, "Live", &report);
     let second = apply(&w, &parts, &Value::Null);
     assert_eq!(second.status, 202, "{}", second.body);
     let second_workload = workload_of(&second.body, "tool");

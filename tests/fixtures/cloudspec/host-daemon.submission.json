@@ -224,9 +224,9 @@
     "steps": [
       {
         "counts": {
-          "mapped": 14,
+          "mapped": 31,
           "mapped_with_loss": 1,
-          "refused": 24
+          "refused": 7
         },
         "entries": [
           {
@@ -257,76 +257,76 @@
             "status": "mapped_with_loss"
           },
           {
-            "note": "weft does not run this yet: a host process carrying a field weft does not apply and would drop (pool-daemon, workload kind process, shape daemon; a socket port)",
+            "note": "a program run on its scope's host (pool-daemon, workload kind process, shape daemon)",
             "object": "parts.pool-daemon",
-            "rule": "weft_process_field_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
           },
           {
-            "note": "weft does not run this yet: a unix socket or FIFO port on the host (jobs, unix ${runtime_dir}/poold/jobs.sock)",
+            "note": "a unix socket or FIFO a host process serves at its path (jobs, unix ${runtime_dir}/poold/jobs.sock)",
             "object": "parts.pool-daemon.ports[0]",
-            "rule": "weft_socket_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
           },
           {
-            "note": "weft does not run this yet: the activation of a unix socket or FIFO port (jobs, activation none)",
+            "note": "a unix socket or FIFO the process creates itself (activation none) (jobs, activation none)",
             "object": "parts.pool-daemon.ports[0].activation",
-            "rule": "weft_socket_activation_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.ServedPort.activation None"
           },
           {
-            "note": "weft does not run this yet: a path in the deploying user's runtime directory or home (${runtime_dir}/poold/jobs.sock)",
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${runtime_dir}/poold/jobs.sock)",
             "object": "parts.pool-daemon.ports[0].unix",
-            "rule": "weft_deployer_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
           },
           {
-            "note": "weft does not run this yet: a unix socket or FIFO port on the host (jobserver, fifo ${home}/.local/state/poold/jobserver.fifo)",
+            "note": "a unix socket or FIFO a host process serves at its path (jobserver, fifo ${home}/.local/state/poold/jobserver.fifo)",
             "object": "parts.pool-daemon.ports[1]",
-            "rule": "weft_socket_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
           },
           {
-            "note": "weft does not run this yet: the activation of a unix socket or FIFO port (jobserver, activation none)",
+            "note": "a unix socket or FIFO the process creates itself (activation none) (jobserver, activation none)",
             "object": "parts.pool-daemon.ports[1].activation",
-            "rule": "weft_socket_activation_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.ServedPort.activation None"
           },
           {
-            "note": "weft does not run this yet: a path in the deploying user's runtime directory or home (${home}/.local/state/poold/jobserver.fifo)",
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${home}/.local/state/poold/jobserver.fifo)",
             "object": "parts.pool-daemon.ports[1].fifo",
-            "rule": "weft_deployer_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
           },
           {
-            "note": "weft does not run this yet: an inbound endpoint (web, port 9090)",
+            "note": "a TCP port a host process serves, with its bind (loopback or all) and protocol (web, tcp 9090, bind loopback, protocol http)",
             "object": "parts.pool-daemon.ports[2]",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
           },
           {
-            "note": "weft does not run this yet: a host directory mounted into a workload (${home}/checkouts)",
+            "note": "a host directory a host process sees at its own path (mount same) (${home}/checkouts)",
             "object": "parts.pool-daemon.volumes[0]",
-            "rule": "weft_host_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.volumes"
           },
           {
-            "note": "weft does not run this yet: a path in the deploying user's runtime directory or home (${home}/checkouts)",
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${home}/checkouts)",
             "object": "parts.pool-daemon.volumes[0].host_path",
-            "rule": "weft_deployer_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
           },
           {
-            "note": "weft does not run this yet: a host directory mounted into a workload (${home}/.local/state/poold)",
+            "note": "a host directory a host process sees at its own path (mount same) (${home}/.local/state/poold)",
             "object": "parts.pool-daemon.volumes[1]",
-            "rule": "weft_host_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.volumes"
           },
           {
-            "note": "weft does not run this yet: a path in the deploying user's runtime directory or home (${home}/.local/state/poold)",
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${home}/.local/state/poold)",
             "object": "parts.pool-daemon.volumes[1].host_path",
-            "rule": "weft_deployer_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
           },
           {
             "note": "the argv of a host process (4 words)",
@@ -335,7 +335,7 @@
             "to": "cloud.workloads.Process.command"
           },
           {
-            "note": "the host user a host process runs as (run_as) (pool-daemon as deployer)",
+            "note": "the host user a host process runs as: the deployer (pool-daemon as deployer)",
             "object": "parts.pool-daemon.run_as",
             "status": "mapped",
             "to": "cloud.workloads.Workload.run_as"
@@ -353,16 +353,16 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a host directory mounted into a workload (${home}/checkouts)",
+            "note": "a host directory a host process sees at its own path (mount same) (${home}/checkouts)",
             "object": "parts.build-job.volumes[0]",
-            "rule": "weft_host_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.volumes"
           },
           {
-            "note": "weft does not run this yet: a path in the deploying user's runtime directory or home (${home}/checkouts)",
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${home}/checkouts)",
             "object": "parts.build-job.volumes[0].host_path",
-            "rule": "weft_deployer_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
           },
           {
             "note": "the argv of a host process (2 words)",
@@ -371,28 +371,28 @@
             "to": "cloud.workloads.Process.command"
           },
           {
-            "note": "the host user a host process runs as (run_as) (build-job as deployer)",
+            "note": "the host user a host process runs as: the deployer (build-job as deployer)",
             "object": "parts.build-job.run_as",
             "status": "mapped",
             "to": "cloud.workloads.Workload.run_as"
           },
           {
-            "note": "a program run on its scope's host (node-daemon, workload kind process, shape daemon)",
+            "note": "weft does not run this yet: a host process run as a named host user other than the deployer (weft refuses it at start today: NotServed run_as) (node-daemon, workload kind process, shape daemon)",
             "object": "parts.node-daemon",
-            "status": "mapped",
-            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+            "rule": "weft_run_as_not_deployer",
+            "status": "refused"
           },
           {
-            "note": "weft does not run this yet: an inbound endpoint (ssh, port 22)",
+            "note": "a TCP port a host process serves, with its bind (loopback or all) and protocol (ssh, tcp 22, bind all, protocol ssh)",
             "object": "parts.node-daemon.ports[0]",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
           },
           {
-            "note": "weft does not run this yet: a host directory mounted into a workload (/srv/pool/work)",
+            "note": "a host directory a host process sees at its own path (mount same) (/srv/pool/work)",
             "object": "parts.node-daemon.volumes[0]",
-            "rule": "weft_host_path_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.volumes"
           },
           {
             "note": "the argv of a host process (2 words)",
@@ -401,10 +401,10 @@
             "to": "cloud.workloads.Process.command"
           },
           {
-            "note": "the host user a host process runs as (run_as) (node-daemon as builder)",
+            "note": "weft does not run this yet: a host process run as a named host user other than the deployer (weft refuses it at start today: NotServed run_as) (node-daemon as builder)",
             "object": "parts.node-daemon.run_as",
-            "status": "mapped",
-            "to": "cloud.workloads.Workload.run_as"
+            "rule": "weft_run_as_not_deployer",
+            "status": "refused"
           },
           {
             "note": "an external part: never deployed (session)",
@@ -417,39 +417,39 @@
             "status": "mapped"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (session->pool-daemon:job)",
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (session->pool-daemon:job, carried by jobs, unix)",
             "object": "links[0]",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (build-job->pool-daemon:job-slot)",
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (build-job->pool-daemon:job-slot, carried by jobserver, fifo)",
             "object": "links[1]",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (operator->pool-daemon:view)",
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (operator->pool-daemon:view, carried by web, tcp 9090)",
             "object": "links[2]",
-            "rule": "weft_network_unsupported",
-            "status": "refused"
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
           },
           {
-            "note": "weft does not run this yet: a network path between parts (pool-daemon->node-daemon:job)",
+            "note": "weft does not run this yet: a network path between parts that no served port carries: no port its to_port names on the target, no TCP port of its protocol and no only TCP port on its serving end (weft answers 422 LinkPortNotServed) (pool-daemon->node-daemon:job; the part node-daemon is refused)",
             "object": "links[3]",
-            "rule": "weft_network_unsupported",
+            "rule": "weft_link_port_not_served",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a data set moved over a link (pool-daemon->node-daemon:tree, data push)",
+            "note": "weft does not run this yet: a data link no served port carries: weft moves a data link over a port its serving end serves and has no port per protocol (weft answers 422 LinkPortNotServed) (pool-daemon->node-daemon:tree, data push; the part node-daemon is refused)",
             "object": "links[4]",
-            "rule": "weft_data_link_unsupported",
+            "rule": "weft_data_link_port",
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a data set moved over a link (pool-daemon->node-daemon:products, data pull)",
+            "note": "weft does not run this yet: a data link no served port carries: weft moves a data link over a port its serving end serves and has no port per protocol (weft answers 422 LinkPortNotServed) (pool-daemon->node-daemon:products, data pull; the part node-daemon is refused)",
             "object": "links[5]",
-            "rule": "weft_data_link_unsupported",
+            "rule": "weft_data_link_port",
             "status": "refused"
           },
           {

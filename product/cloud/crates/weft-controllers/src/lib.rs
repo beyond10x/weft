@@ -10,7 +10,8 @@
 //!
 //! Steps, in the order [`tick`] runs them: [`replicas`] (R1 level), [`per_node`] (one instance
 //! per node of a placed scope), [`placement`] (the Scheduler's decision step), [`repair`] (R4
-//! level). A step that retries a subject waits between its attempts ([`waits`]).
+//! level), [`release`] (R1 level: rollout steps completed, releases marked live). A step that
+//! retries a subject waits between its attempts ([`waits`]).
 
 use serde_json::Value;
 use weft_impl::{Ports, System};
@@ -21,6 +22,7 @@ use weft_types::actor::{Actor, Caller};
 
 pub mod per_node;
 pub mod placement;
+pub mod release;
 pub mod repair;
 pub mod replicas;
 pub mod waits;
@@ -62,6 +64,7 @@ pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
     sent.extend(per_node::tick(system, context));
     sent.extend(placement::tick(system, context));
     sent.extend(repair::tick(system, context));
+    sent.extend(release::tick(system, context));
     sent
 }
 
