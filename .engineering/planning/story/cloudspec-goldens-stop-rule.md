@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-goldens-stop-rule
 kind: story
-status: active
+status: implemented
 title: 'cloudspec goldens at 5aa070f: the stop rule reaches weft'
 relations:
 - serves: vision:weft
@@ -13,10 +13,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: tests/fixtures/cloudspec/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T22:31:16Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T22:31:16Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:41:55Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
