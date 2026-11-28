@@ -20,6 +20,46 @@ pub const FORMAT: &str = "cloudspec-weft-submission/1";
 /// The members of a submission; a document has exactly these.
 const MEMBERS: [&str; 5] = ["format", "architecture", "binding", "coverage", "digests"];
 
+/// The kinds of a workload part: cloudspec's `format.json` maps each to the block `workloads`
+/// (`story:cloudspec-parts-by-kind`). weft's one list of them.
+pub const WORKLOAD_KINDS: [&str; 6] = [
+    "service",
+    "process",
+    "agent",
+    "frontend",
+    "snippet",
+    "ess_system",
+];
+
+/// The kind of a scope part, the one kind of the block `scope`.
+pub const SCOPE_KIND: &str = "scope";
+
+/// The block of `part`, a part of an architecture: its `block` where it names one
+/// (`cloudspec-architecture/1`), else the block of its `kind` (`cloudspec-architecture/2` names a
+/// kind and no block): `workloads` for one of [`WORKLOAD_KINDS`], `scope` for [`SCOPE_KIND`],
+/// `None` for another kind or none.
+fn block_of(part: &Value) -> Option<&str> {
+    if let Some(block) = part.get("block") {
+        return block.as_str();
+    }
+    match part.get("kind").and_then(Value::as_str)? {
+        kind if WORKLOAD_KINDS.contains(&kind) => Some("workloads"),
+        SCOPE_KIND => Some("scope"),
+        _ => None,
+    }
+}
+
+/// Whether `part` is a workload part: `block: workloads`, or no block and a kind of
+/// [`WORKLOAD_KINDS`].
+pub fn is_workload(part: &Value) -> bool {
+    block_of(part) == Some("workloads")
+}
+
+/// Whether `part` is a scope part: `block: scope`, or no block and `kind: scope`.
+pub fn is_scope(part: &Value) -> bool {
+    block_of(part) == Some("scope")
+}
+
 /// A member of the submission that carries a digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Member {
@@ -337,13 +377,13 @@ impl Submission {
         &self.source_digest
     }
 
-    /// The placement of the scope part `scope` (`parts.<scope>` with `block: scope`): its
-    /// `host` or its `pool` by name (`weft.scope.Placement`; `lease` is not read here). `None` for
-    /// a scope with no placement, for one that names neither, and for a key that is not a scope
-    /// part.
+    /// The placement of the scope part `scope` (`parts.<scope>`, a scope part by [`is_scope`]):
+    /// its `host` or its `pool` by name (`weft.scope.Placement`; `lease` is not read here). `None`
+    /// for a scope with no placement, for one that names neither, and for a key that is not a
+    /// scope part.
     pub fn placement(&self, scope: &str) -> Option<Placement> {
         let part = self.architecture.get("parts")?.get(scope)?;
-        if part.get("block").and_then(Value::as_str) != Some("scope") {
+        if !is_scope(part) {
             return None;
         }
         let placement = part.get("placement")?;

@@ -179,6 +179,22 @@ pub(crate) fn served(workload: &WorkloadData) -> Vec<Served> {
 /// names the data link and declares nothing.
 #[test]
 fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border_and_egress() {
+    assert_the_process_golden_applies(&cloudspec::golden("process"));
+}
+
+/// `story:cloudspec-parts-by-kind`, acceptance 1: the `process` golden with its parts told by
+/// `kind` alone (no `block`, its scopes `kind: scope`, as `cloudspec-architecture/2` writes them)
+/// applies the same three daemons, scope placements, parity, links, border and egress claim as
+/// the golden itself.
+#[test]
+fn the_process_golden_with_parts_told_by_kind_alone_applies_the_same_daemons_and_placements() {
+    assert_the_process_golden_applies(&cloudspec::by_kind(&cloudspec::golden("process")));
+}
+
+/// The applied plan of `bytes`, the `process` golden or a copy that keeps its meaning, is the
+/// one [`the_process_golden_applies_three_placed_daemons_with_their_ports_links_border_and_egress`]
+/// names.
+fn assert_the_process_golden_applies(bytes: &[u8]) {
     let host = ControlHost::start();
     let world = ProcessWorld::new(&host.client());
     let (mut host, pool_id) = seed_placement(host);
@@ -197,7 +213,7 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
         }),
         "defined",
     );
-    let answer = world.apply(&host.client(), &cloudspec::golden("process"));
+    let answer = world.apply(&host.client(), bytes);
     assert_eq!(answer.status, 202, "{}", answer.body);
     let parts: Vec<&str> = answer.body["parts"]
         .as_array()

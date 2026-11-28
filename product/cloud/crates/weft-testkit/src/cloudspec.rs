@@ -132,6 +132,32 @@ pub fn submission_of(architecture: &Value, refused: &[&str]) -> Vec<u8> {
     serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
 }
 
+/// The submission `bytes` with its parts told by `kind` alone, as `cloudspec-architecture/2`
+/// writes them (`story:cloudspec-parts-by-kind`): each part's `block` dropped, a part of
+/// `block: scope` given `kind: scope`, and the architecture digest of the copy, so the
+/// submission route takes it.
+///
+/// # Panics
+///
+/// When `bytes` are not a submission with parts.
+pub fn by_kind(bytes: &[u8]) -> Vec<u8> {
+    let mut doc: Value = serde_json::from_slice(bytes).expect("the submission is JSON");
+    for part in doc["architecture"]["parts"]
+        .as_object_mut()
+        .expect("the submission has parts")
+        .values_mut()
+    {
+        let part = part.as_object_mut().expect("a part is an object");
+        if part.remove("block") == Some(json!("scope")) {
+            part.insert("kind".to_owned(), json!("scope"));
+        }
+    }
+    doc["digests"]["architecture"] = json!(weft_cloudspec::digest(
+        weft_cloudspec::canonical(&doc["architecture"]).as_bytes()
+    ));
+    serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
+}
+
 /// The process part of `story:slot-node-process`'s acceptance, run as `deployer`: `command`,
 /// `environment` (one value a number, as cloudspec writes `POOLD_SLOTS: 8`), one privileged
 /// `prestart` step, `stop: {grace: 2s, kill: group}` and `restart: {policy: always, delay: 1s,
