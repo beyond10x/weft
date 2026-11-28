@@ -1,0 +1,385 @@
+{
+  "about": "UX ratchet of the consoles (product/console/ux/). Scenarios: each screen-only user task (screen_only.actions, screen_only.looks, layout_shift: the shift from the loading state of each page to its settled layout, summed over the pages of the task; the worst over the gating viewports and themes) and each page as page.<app>-<page> (axe.moderate and axe.minor: violation nodes of that impact, the worst over the gating viewports and themes). Every key is lower-is-better. Tolerances: counts 0, layout_shift 0.01. A value worse than on origin/main carries a decision id. Write an improvement in with `node ux/ratchet.ts update` after a full run.",
+  "scenarios": {
+    "find-host": {
+      "layout_shift": {
+        "value": 0.099,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 5,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 10,
+        "tolerance": 0
+      }
+    },
+    "firing-alert": {
+      "layout_shift": {
+        "value": 0.406,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "open-service": {
+      "layout_shift": {
+        "value": 0.449,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 3,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 4,
+        "tolerance": 0
+      }
+    },
+    "page.account-catalog": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-environments.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-formations": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-formations.config": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-formations.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-formations.network": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-home": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-instances": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-instances.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-managed": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-managed.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-releases": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-releases.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-secrets": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-services": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-usage": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-workloads": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.account-workloads.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-inventory": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-join_tokens": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-node_pools": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-nodes": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-nodes.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-overview": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-placements": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-platform": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-priority_classes": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-quotas": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-scheduling": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-tenants": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-tenants.detail": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-zones": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "row-action": {
+      "layout_shift": {
+        "value": 0.406,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 6,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 12,
+        "tolerance": 0
+      }
+    }
+  },
+  "tolerances": {
+    "counts": 0,
+    "layout_shift": 0.01
+  }
+}

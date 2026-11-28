@@ -27,6 +27,23 @@ none is written before the specification of what it implements.
   `slot --here` (a remote slot node does not sync `node_modules` back). Where ess-ui/1 cannot
   express something, a host slot names it with a `reason`; do not work around it inside a
   document. Page: `website/docs/run/consoles.md`.
+- `product/console/ux/`: the fast loop of the UI iteration loop on both consoles, run by `task
+  console-ux` (`product/console/ux/run.sh`, the last step of `task check`; config
+  `product/console/playwright.ux.config.ts`). `adapter.ts` is the only file that knows the consoles
+  (pages from `ui/*.ui.yaml`, detail ids from the fixtures, viewports, themes, the always-visible
+  elements, the screen-only user's tasks); a self-test fails when another file of the harness
+  imports from the console. L2 (`layout.spec.ts`): every page at 1280x720 and 390x844, light and
+  dark: no horizontal page scroll, nothing past its box, text cut off only with its full value in a
+  title, a table that scrolls sideways shows a cue and takes a Tab stop, the app header, the
+  navigation (or its drawer button) and the account menu fully in view and not covered, axe-core
+  (WCAG 2.2 AA tags) with no serious or critical violation; 1440x900 and 768x1024 are recorded, not
+  gated. L3 (`tasks.spec.ts`, `bot.ts`): a deterministic user that clicks only controls in view and
+  not covered, found by role and name. The ratchet (`ratchet.ts`) holds
+  `product/console/ux/baseline.json`: a worse value, an improvement not written in (`node
+  ux/ratchet.ts update` after a full run), a missing value, or a value worse than the baseline on
+  the main branch of origin without a `decision` id fails. The run writes its output under
+  target/console/ux. Each test ends within 60 s, the run within 120 s; a new page or task adds its
+  baseline values in the same change.
 - `target/generated/`: the code ESS synthesizes from `ess/`, not committed; `tools/synth.sh`
   writes `target/generated/`, cached by the digest of its sources. Crates use it through path dependencies, so a cargo
   command in the root workspace fails with "failed to read
