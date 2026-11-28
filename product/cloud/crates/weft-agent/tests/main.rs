@@ -307,6 +307,7 @@ mod join {
                         kvm_present: Some(true),
                         gpu_passthrough: None,
                     },
+                    deployer: None,
                 })
             }
         }
@@ -390,6 +391,7 @@ mod join {
                         kvm_present: Some(false),
                         gpu_passthrough: Some(false),
                     },
+                    deployer: None,
                 })
             }
         }
@@ -761,6 +763,7 @@ mod follow {
                         kvm_present: Some(false),
                         gpu_passthrough: Some(false),
                     },
+                    deployer: None,
                 })
             }
         }

@@ -1731,6 +1731,7 @@ mod ready {
                     last_seen_at: at(-1),
                     ended_at: None,
                     end_reason: None,
+                    deployer: None,
                 },
             },
         );

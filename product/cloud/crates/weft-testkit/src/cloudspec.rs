@@ -44,7 +44,18 @@ pub fn submission_with_part(key: &str, part: &Value) -> Vec<u8> {
 ///
 /// When the golden is not the JSON this expects.
 pub fn submission_with_parts(parts: &[(&str, Value)]) -> Vec<u8> {
+    submission_with(parts, &[])
+}
+
+/// As [`submission_with_parts`], with `links` as the architecture's `links`
+/// (`story:slot-node-host-paths`: the data links of slot).
+///
+/// # Panics
+///
+/// When the golden is not the JSON this expects.
+pub fn submission_with(parts: &[(&str, Value)], links: &[Value]) -> Vec<u8> {
     let mut doc: Value = serde_json::from_slice(&golden("snippet")).expect("the golden is JSON");
+    doc["architecture"]["links"] = Value::Array(links.to_vec());
     let held = doc["architecture"]["parts"]
         .as_object_mut()
         .expect("the golden has parts");

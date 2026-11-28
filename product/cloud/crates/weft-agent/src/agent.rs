@@ -9,9 +9,9 @@
 //!    observed now on its own clock (`ready` the first time, `observed` after), then
 //!    `weft.inventory.ReportNodeCapacity` with its capacity at the same instant (`reported`; the
 //!    blocks split the capacity out of the node, story:cloud-blocks-layer-refactor-pin).
-//! 4. A `hello` frame on the node channel (`POST /node/hello`); its answer is a line of the
-//!    report file. As the protocol model says (`protocols/node-channel.yaml`): a session opens
-//!    (`session-welcomed`); a refusal ends the agent with a failure (`session-refused`, the node
+//! 4. A `hello` frame on the node channel (`POST /node/hello`) with the deployer its `NodeFacts`
+//!    port observed (`story:slot-node-host-paths`); its answer is a line of the report file. As
+//!    the protocol model says (`protocols/node-channel.yaml`): a session opens (`session-welcomed`); a refusal ends the agent with a failure (`session-refused`, the node
 //!    closes); a lost connection, no answer at all, is dialed again after the redial delay,
 //!    3000 ms (`lose-transport-dialing`, `redial`).
 //!
@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use weft_client::{Addresses, Answer, Client};
-use weft_platform::node::{Capacity, Exec, Isolation, NodeFacts, Workloads};
+use weft_platform::node::{Capacity, Deployer, Exec, Isolation, NodeFacts, Workloads};
 
 use crate::follow::Follower;
 use crate::records::ControlRecords;
@@ -181,7 +181,11 @@ pub fn run_with(
     )?;
     expect(&reported, "ReportNodeCapacity", &["reported"])?;
 
-    let hello = json!({"node_id": options.node_id, "agent_version": VERSION});
+    let hello = json!({
+        "node_id": options.node_id,
+        "agent_version": VERSION,
+        "deployer": facts.deployer.as_ref().map(deployer),
+    });
     loop {
         match client.post("/node/hello", &hello) {
             Ok(answer) if answer.status == 200 => {
@@ -247,6 +251,17 @@ fn capacity(capacity: &[Capacity]) -> Value {
         .iter()
         .map(|amount| json!({"resource_class": amount.resource_class, "amount": amount.amount}))
         .collect()
+}
+
+/// The deployer as the `hello` frame names it (`weft.nodes.Deployer`,
+/// `story:slot-node-host-paths`): its user name, home and runtime directory, each path as text (a
+/// path not in UTF-8 lossily).
+fn deployer(deployer: &Deployer) -> Value {
+    json!({
+        "user": deployer.user,
+        "home": deployer.home.to_string_lossy(),
+        "runtime_dir": deployer.runtime_dir.to_string_lossy(),
+    })
 }
 
 /// The isolation facts as `RecordNodeObservation` takes them (`weft.shared.IsolationFacts`).

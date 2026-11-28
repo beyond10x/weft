@@ -10,12 +10,20 @@
 //!    (service and index given): a live instance (`Pending`, `Scheduled`, `Starting`,
 //!    `Running`, `Paused`) of the same service and index; `scope-node-live`, only for a scope
 //!    node (`story:slot-node-pool-placement`): a live instance of the same workload and node;
-//! 3. `created` otherwise: a `Pending` instance with the workload's scope, artifact, isolation
-//!    as its minimum, processes and restart policy, and `InstanceCreated` with the workload's
-//!    identity, claims and priority and the zones of the formation an assignment
-//!    (`weft.architecture.ComponentWorkload`) ties the workload to (none: any zone). With a
-//!    scope node the instance names it, and each `${instance}` of its processes' commands and
-//!    environment values is the node's name ([`crate::placement::with_instance`]).
+//! 3. `no-deployer`, decided here (`story:slot-node-host-paths`): the workload runs as
+//!    `deployer` or names `${home}` or `${runtime_dir}` ([`crate::placement::names_deployer`]),
+//!    and the node its instance runs on ([`crate::placement::Placed::run_node`]: its scope node,
+//!    or the host of its own scope for a workload `per` another scope) reports no deployer in an
+//!    open session ([`crate::placement::deployer_of`]), or no one node is known (no scope node, or
+//!    an own scope on a pool);
+//! 4. `created` otherwise: a `Pending` instance with the workload's scope, artifact, isolation
+//!    as its minimum, processes, restart policy, host user and host directories, and
+//!    `InstanceCreated` with the workload's identity, claims and priority and the zones of the
+//!    formation an assignment (`weft.architecture.ComponentWorkload`) ties the workload to (none:
+//!    any zone). With a scope node the instance names it, and each `${instance}` of its
+//!    processes' commands and environment values is the node's name
+//!    ([`crate::placement::with_instance`]). Where the workload needs the deployer, its user and
+//!    its two directories are written in ([`crate::placement::with_deployer`]).
 //!
 //! The blocks take `CreateInstance` out of the outcome group `quota`: an instance is created
 //! without a quota check, and `weft.scheduling.PlaceInstance` (`quota-exceeded`, weft's run-time
@@ -31,8 +39,8 @@ use weft_types::shared::{InstanceId, WorkloadId};
 use weft_types::workloads::obligations::CreateInstanceBehavior;
 use weft_types::workloads::{
     CreateInstance, CreateInstanceOutcome, DesiredRun, ForeignOwner, InstanceCreated, InstanceData,
-    InstanceHealth, InstanceSnapshot, InstanceState, NotFound, ReplicaLive, ScopeNodeLive,
-    ServiceNotFound, WorkloadIsRetired, WorkloadNotFound, WorkloadState,
+    InstanceHealth, InstanceSnapshot, InstanceState, NoDeployer, NotFound, ReplicaLive,
+    ScopeNodeLive, ServiceNotFound, WorkloadIsRetired, WorkloadNotFound, WorkloadState,
 };
 
 use crate::context::mint;
@@ -160,6 +168,24 @@ impl CreateInstanceBehavior for Ports {
         }
 
         let workload = workload.data;
+        let deployer = if placement::names_deployer(
+            workload.run_as.as_ref(),
+            &workload.processes,
+            workload.volumes.as_deref(),
+        ) {
+            let run_node = input.scope_node_id.as_ref().and_then(|scope_node| {
+                placement::Placed::of(&workload.settings)
+                    .and_then(|placed| placed.run_node(scope_node))
+            });
+            match run_node.and_then(|node| placement::deployer_of(self, &node)) {
+                Some(deployer) => Some(deployer),
+                None => {
+                    return Ok(CreateInstanceOutcome::NoDeployer { error: NoDeployer });
+                }
+            }
+        } else {
+            None
+        };
 
         // The zones of the formation an assignment ties the workload to (`weft.architecture.ComponentWorkload`;
         // the workload names no formation since story:cloud-blocks-layer-refactor-pin); none: any zone.
@@ -172,6 +198,12 @@ impl CreateInstanceBehavior for Ports {
         let processes = match &input.scope_node_id {
             Some(node) => placement::with_instance(workload.processes, &placement::node_name(node)),
             None => workload.processes,
+        };
+        let (processes, run_as, volumes) = match &deployer {
+            Some(deployer) => {
+                placement::with_deployer(processes, workload.run_as, workload.volumes, deployer)
+            }
+            None => (processes, workload.run_as, workload.volumes),
         };
         let instance_id = InstanceId(Uuid(mint()));
         let created = InstanceCreated {
@@ -215,6 +247,8 @@ impl CreateInstanceBehavior for Ports {
                     health: InstanceHealth::Unknown,
                     processes,
                     restart_policy: workload.restart_policy,
+                    run_as,
+                    volumes,
                     restarts: 0,
                     restarts_in_window: 0,
                     backoff_seconds: None,

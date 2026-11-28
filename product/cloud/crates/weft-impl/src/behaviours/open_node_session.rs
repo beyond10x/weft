@@ -8,7 +8,8 @@
 //!   cluster's `weft.infrastructure.Node` row: refused where the node has no row or is
 //!   `Provisioning` (not joined) or `Gone`;
 //! - `already-open` while the node holds an `Open` session;
-//! - `opened` otherwise: a new `Open` session, opened now, last seen at the receipt instant.
+//! - `opened` otherwise: a new `Open` session, opened now, last seen at the receipt instant, with
+//!   the deployer the node reported (`story:slot-node-host-paths`).
 
 use weft_types::behaviour::{NodeSessionStorage, NodeStorage};
 use weft_types::infrastructure::NodeState;
@@ -74,6 +75,7 @@ impl OpenNodeSessionBehavior for Ports {
                     last_seen_at: input.received_at.0,
                     ended_at: None,
                     end_reason: None,
+                    deployer: input.deployer.clone(),
                 },
             },
         );
