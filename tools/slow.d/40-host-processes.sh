@@ -12,8 +12,9 @@
 #   1. The daemon: $WEFT_HOST_PROCESS_DAEMON (a path relative to the repository root is taken
 #      from there), else substrate-daemon from PATH, on the machine the job runs on. It must
 #      serve host processes (ADR 0036, substrate-wire 0.30.0): its machine facts publish
-#      process.host. No release of substrate carries them yet: point the variable at a build of
-#      substrate's main.
+#      process.host. Without the variable and without one on PATH, the hook downloads substrate
+#      0.29.0 (the x86_64 musl daemon, checked against the digest in this file) into
+#      target/host-processes/release.
 #   2. It runs as a transient unit of the user's systemd manager with Delegate=yes, as the setup
 #      hook tools/test-setup.d/20-substrate.sh starts its daemon: the unit's cgroup is the
 #      delegated root (--cgroup-root), the daemon itself moves into its child daemon/, and the
@@ -45,12 +46,43 @@ if [ -z "${SLOT_JOB:-}" ] && command -v slot > /dev/null 2>&1; then
   exec slot --timeout 20m "$root/tools/slow.d/40-host-processes.sh"
 fi
 
+dir=$root/target/host-processes
+mkdir -p "$dir"
+
+# The release this lane runs against when WEFT_HOST_PROCESS_DAEMON names no daemon: substrate
+# 0.29.0 serves the host-process routes when its only listener is the unix socket and its
+# delegated cgroup root opens. The archive is checked against the digest written here, not only
+# against the release's own SHA256SUMS.
+release=0.29.0
+asset=substrate-daemon-$release-x86_64-unknown-linux-musl
+asset_sha256=163b214aba056950c2be1519eb947371497916997b53de6e8363fcaa1ac95bd4
+fetch_release() {
+  out=$dir/release/$asset
+  if [ -x "$out/substrate-daemon" ]; then
+    echo "$out/substrate-daemon"
+    return 0
+  fi
+  mkdir -p "$dir/release"
+  archive=$dir/release/$asset.tar.gz
+  curl -fsSL --max-time 120 -o "$archive" \
+    "https://github.com/beyond10x/substrate/releases/download/$release/$asset.tar.gz" ||
+    fail "could not download substrate $release ($asset.tar.gz)" 2
+  got=$(sha256sum < "$archive" | cut -d' ' -f1)
+  [ "$got" = "$asset_sha256" ] ||
+    fail "$asset.tar.gz has sha256 $got, not $asset_sha256" 1
+  tar -xzf "$archive" -C "$dir/release" || fail "could not unpack $asset.tar.gz" 1
+  rm -f "$archive"
+  echo "$out/substrate-daemon"
+}
+
 daemon=${WEFT_HOST_PROCESS_DAEMON:-$(command -v substrate-daemon 2> /dev/null || true)}
 case $daemon in /* | '') ;; *) daemon=$root/$daemon ;; esac
-[ -n "$daemon" ] && [ -x "$daemon" ] ||
-  fail "no substrate-daemon: set WEFT_HOST_PROCESS_DAEMON to a daemon that serves host processes (substrate main)" 2
+if [ -z "$daemon" ]; then
+  daemon=$(fetch_release) || exit $?
+fi
+[ -x "$daemon" ] ||
+  fail "no substrate-daemon at $daemon: set WEFT_HOST_PROCESS_DAEMON to a daemon that serves host processes" 2
 
-dir=$root/target/host-processes
 stamp=$dir/passed
 mkdir -p "$dir"
 sources="product/cloud/crates/weft-platform/src/local/host_process.rs product/cloud/crates/weft-platform/src/local/workloads.rs product/cloud/crates/weft-platform/tests/host_workloads.rs tools/slow.d/40-host-processes.sh"
