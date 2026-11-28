@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use weft_client::Client;
 use weft_platform::node::{Exec, Limits, Process};
 
+use super::supervise::LONGEST;
 use crate::agent::NODE_AGENT;
 
 /// The longest a probe sleeps before it looks at its stop flag again.
@@ -41,10 +42,14 @@ pub(super) struct ReadyCommand {
 /// The `ready` checks of kind `Command` of the process `name` in the row `instance` of
 /// `weft.workloads.Instances` (its own copy of its processes); a check without a command is left
 /// out. Seconds below the contract's least (`period_seconds` and `timeout_seconds` 1) are raised
-/// to it.
+/// to it; seconds past [`LONGEST`] are not understood and take the least too.
 pub(super) fn ready_commands(instance: &Value, name: &str) -> Vec<ReadyCommand> {
-    let seconds =
-        |value: &Value, least: u64| Duration::from_secs(value.as_u64().unwrap_or(least).max(least));
+    let seconds = |value: &Value, least: u64| {
+        let stated = value
+            .as_u64()
+            .filter(|seconds| *seconds <= LONGEST.as_secs());
+        Duration::from_secs(stated.unwrap_or(least).max(least))
+    };
     instance["processes"]
         .as_array()
         .into_iter()
