@@ -6,7 +6,9 @@
 //!   each surface's own document stays at `/openapi/weft-api.json` and
 //!   `/openapi/weft-control.json`;
 //! - `/docs`: both surfaces' documentation, one after the other; each alone at
-//!   `/docs/weft-api` and `/docs/weft-control`.
+//!   `/docs/weft-api` and `/docs/weft-control`. A host started with `--docs-dir` answers `/docs`
+//!   and the rest of `/docs/` with the documentation site instead ([`crate::site`]); those two
+//!   stay here.
 //!
 //! The union is made on the first request for it, not when the host starts: the two documents
 //! are about 7 MB of JSON, and parsing, joining and writing them took about 0.6 s of CPU at

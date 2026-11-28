@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! weft --state <path> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>]
+//!      [--docs-dir <dir>]
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -19,6 +20,11 @@
 //!
 //! Every `--tick-ms` milliseconds (default 200, at least 1) the controllers run once
 //! ([`weft_bin::Host::tick`]) under the same lock as the requests.
+//!
+//! With `--docs-dir <dir>` the built documentation site in `<dir>` is served under `/docs/`
+//! ([`weft_bin::site`]); `/docs/weft-api` and `/docs/weft-control` keep their markdown answers.
+//! A `<dir>` that is not a directory is refused (exit 2). Without it `/docs` is the markdown of
+//! both API documents ([`weft_bin::contract`]).
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -30,6 +36,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use weft_bin::site::Site;
+use weft_bin::Reply;
+
 /// Whether this build trusts the caller header.
 const TRUST_CALLERS: bool = cfg!(feature = "test-callers");
 
@@ -39,6 +48,7 @@ struct Options {
     listen: String,
     port: u16,
     tick: Duration,
+    docs: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
@@ -47,6 +57,7 @@ fn options() -> Result<Options, String> {
     let mut listen = "127.0.0.1".to_owned();
     let mut port = 0;
     let mut tick_ms = 200;
+    let mut docs = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -54,6 +65,7 @@ fn options() -> Result<Options, String> {
             "--state" => state = Some(PathBuf::from(value("--state")?)),
             "--log" => log = Some(PathBuf::from(value("--log")?)),
             "--listen" => listen = value("--listen")?,
+            "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
             "--port" => {
                 let text = value("--port")?;
                 port = text
@@ -83,6 +95,7 @@ fn options() -> Result<Options, String> {
         listen,
         port,
         tick: Duration::from_millis(tick_ms),
+        docs,
     })
 }
 
@@ -90,7 +103,14 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>]");
+            eprintln!("weft: {error}\nusage: weft --state <path> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]");
+            return ExitCode::from(2);
+        }
+    };
+    let site = match options.docs.as_deref().map(Site::open).transpose() {
+        Ok(site) => site,
+        Err(error) => {
+            eprintln!("weft: {error}");
             return ExitCode::from(2);
         }
     };
@@ -142,13 +162,15 @@ fn main() -> ExitCode {
             std::thread::sleep(options.tick);
             host.tick();
         });
-        weft_bin::serve(&listener, |request| {
-            if request.path.starts_with(node_channel::PREFIX) {
-                node_channel::answer(host, request)
+        weft_bin::serve(&listener, |request| -> Reply {
+            if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
+                reply
+            } else if request.path.starts_with(node_channel::PREFIX) {
+                node_channel::answer(host, request).into()
             } else if request.path.starts_with(cloudspec::PREFIX) {
-                cloudspec::answer(host, request, TRUST_CALLERS)
+                cloudspec::answer(host, request, TRUST_CALLERS).into()
             } else {
-                host.handle(request, TRUST_CALLERS)
+                host.handle(request, TRUST_CALLERS).into()
             }
         });
     });

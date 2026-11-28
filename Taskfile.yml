@@ -73,6 +73,14 @@ tasks:
         mv Taskfile.yml.new Taskfile.yml
         tools/check-vendor-lock.sh
 
+  website-docs:
+    desc: Build the documentation site for the control host into target/website-docs, with baseUrl /docs/ (WEFT_DOCS_BASE_URL), where weft --docs-dir target/website-docs serves it; the GitHub Pages build keeps /weft/. Runs npm ci in website/, which fetches from the network, so never part of check.
+    env:
+      WEFT_DOCS_BASE_URL: /docs/
+    cmds:
+      - npm --prefix website ci
+      - npm --prefix website run build -- --out-dir '{{.ROOT_DIR}}/target/website-docs'
+
   kpis:
     desc: Print every KPI measured on this machine, one line each with its value, unit and command (tools/kpis.sh, the hooks of tools/kpis.d). Measures, so it runs without slot; never part of check.
     cmds:
