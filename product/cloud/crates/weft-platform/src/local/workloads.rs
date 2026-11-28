@@ -21,6 +21,14 @@
 //!   10 s, then `cgroup.kill`); a waiting restart is dropped.
 //! - [`Workloads::processes`] reads `cgroup.procs` of the record's cgroup beneath the daemon's
 //!   delegated cgroup root ([`HostWorkloadsConfig::cgroup_root`]), the root of the tree first.
+//! - Limits and priority (`story:slot-node-single-rules`, decision A): right after the command's
+//!   record started, `cpu.max`, `memory.max` and `cpu.weight` are written into its cgroup from the
+//!   spec's `cpu_millis`, `memory_mib` and priority (`HostWorkloads::confine`); the process runs
+//!   those first milliseconds without them, and a write that fails stops the record and fails the
+//!   start. An open-file limit is refused `NotServed` with the field `limits.open_files`: it must
+//!   be set before the program runs, and substrate's start takes none.
+//! - [`Workloads::signal`] sends the signal to the leader of the command's cgroup, the first of
+//!   `processes`, a process of the daemon's uid; nothing starts again.
 //! - Leases: one thread renews every live record at half its TTL. A record whose renewal is
 //!   refused is renewed no more, and its next observe reports it as the daemon ended it.
 
@@ -276,6 +284,9 @@ impl Drop for HostWorkloads {
     }
 }
 
+/// The period of `cpu.max`, in µs: the kernel's default, 100 ms.
+const CPU_PERIOD_US: u64 = 100_000;
+
 fn not_served(operation: &str) -> WorkloadError {
     WorkloadError::Shared(Refusal::NotServed {
         operation: operation.to_owned(),
@@ -395,7 +406,45 @@ impl HostWorkloads {
         if spec.prestart.iter().any(|step| step.privileged) {
             return Err(not_served("prestart.privileged"));
         }
+        // The open-file limit must be set before the program runs, and substrate's start takes
+        // none (`story:slot-node-single-rules`, decision A).
+        if spec.limits.open_files.is_some() {
+            return Err(not_served("limits.open_files"));
+        }
         check_stop(&spec.stop)
+    }
+
+    /// Writes the ceilings and the CPU share of `spec` into the record's cgroup `cgroup`, beneath
+    /// the delegated root (`story:slot-node-single-rules`, decision A): `cpu.max` from
+    /// `cpu_millis` (a quota of `cpu_millis × 100` µs in each period of [`CPU_PERIOD_US`]),
+    /// `memory.max` from `memory_mib` in bytes, `cpu.weight` from the priority
+    /// ([`crate::node::CpuPriority::weight`]). Each file only when the spec names its value. The
+    /// process runs from its start until the write without them.
+    ///
+    /// # Errors
+    ///
+    /// The file that could not be written, with what the file system said.
+    fn confine(&self, cgroup: &str, spec: &WorkloadSpec) -> Result<(), String> {
+        let dir = self.config().cgroup_root.join(cgroup);
+        let mut files = Vec::new();
+        if let Some(millis) = spec.limits.cpu_millis {
+            files.push((
+                "cpu.max",
+                format!("{} {CPU_PERIOD_US}", millis.saturating_mul(100)),
+            ));
+        }
+        if let Some(mib) = spec.limits.memory_mib {
+            files.push(("memory.max", mib.saturating_mul(1024 * 1024).to_string()));
+        }
+        if let Some(priority) = spec.priority {
+            files.push(("cpu.weight", priority.weight().to_string()));
+        }
+        for (file, value) in files {
+            let path = dir.join(file);
+            std::fs::write(&path, format!("{value}\n"))
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(())
     }
 
     fn observation(&self, key: &WorkloadKey) -> Result<Observation, WorkloadError> {
@@ -532,6 +581,15 @@ impl HostWorkloads {
                     id: record.id.clone(),
                     cgroup: record.cgroup_name(),
                 };
+                if let Err(reason) = self.confine(&current.cgroup, &spec) {
+                    // A ceiling the start named cannot be held: the command does not run on
+                    // without it (default deny).
+                    self.shared.release(&record.id);
+                    let _ = self.shared.client.stop(&record.id);
+                    let reason = format!("the limits of the record's cgroup: {reason}");
+                    self.failed(key, generation, StartFailure::Command { reason });
+                    return Ok(());
+                }
                 let mut entries = self.entries();
                 if let Some(entry) = entries
                     .get_mut(key)
@@ -801,5 +859,34 @@ impl Workloads for HostWorkloads {
                 detail: format!("{}: {error}", path.display()),
             })),
         }
+    }
+
+    /// Sends the signal `name` to the leader of the command's cgroup, the first of
+    /// [`Workloads::processes`] (`story:slot-node-single-rules`): a process of the daemon's uid,
+    /// which is this agent's, so no right beyond its own is needed. Nothing is started again.
+    fn signal(&self, key: &WorkloadKey, name: &str) -> Result<Observation, WorkloadError> {
+        let invalid = |reason: String| {
+            WorkloadError::Shared(Refusal::Invalid {
+                field: "signal".to_owned(),
+                reason,
+            })
+        };
+        let number =
+            crate::node::signal_number(name).ok_or_else(|| invalid(format!("no signal {name}")))?;
+        let leader = self
+            .processes(key)?
+            .first()
+            .copied()
+            .ok_or_else(|| invalid(format!("the command of {key} does not run")))?;
+        let pid = libc::pid_t::try_from(leader)
+            .map_err(|_| invalid(format!("the process {leader} has no pid of this host")))?;
+        // SAFETY: kill(2) takes two integers and touches no memory of this process.
+        if unsafe { libc::kill(pid, number) } != 0 {
+            let error = std::io::Error::last_os_error();
+            return Err(WorkloadError::Shared(Refusal::Unavailable {
+                detail: format!("kill -{name} {leader}: {error}"),
+            }));
+        }
+        self.observation(key)
     }
 }

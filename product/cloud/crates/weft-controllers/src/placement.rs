@@ -20,6 +20,13 @@
 //!   node, or for a workload `per` another scope a node of its own scope. It is never offered
 //!   another node (decision D-S2 A). For a workload of a pool scope the input's `node_pool_id` is
 //!   that pool, so `PlaceInstance` refuses `node-pool-differs` on a node outside it.
+//! - An instance of a workload held to a parity (`story:slot-node-single-rules`,
+//!   [`weft_impl::placement::Parity`]) has as candidates only the nodes whose named facts (their
+//!   open session's, [`weft_impl::placement::facts_of`]) equal those the `Ready` nodes of each
+//!   other scope of the parity report; a node that reports none of a fact does not match. Each
+//!   node so left out is kept as a `ParityMismatch` refusal of the instance
+//!   ([`weft_impl::placement::refuse_parity`]: the fact, its value there and the other scope's),
+//!   and a request with no candidate left waits as an attempt that placed nothing.
 //! - A gang member is skipped: a gang is placed and bound whole (`weft.scheduling.BindGang`),
 //!   which this step does not do.
 //! - A request whose attempt placed nothing waits before its next attempt ([`crate::waits`]),
@@ -29,7 +36,7 @@
 
 use serde_json::{json, Value};
 use weft_impl::context::timestamp;
-use weft_impl::placement::Placed;
+use weft_impl::placement::{self, Parity, Placed};
 use weft_impl::System;
 use weft_system::SystemEvent;
 use weft_types::accounts::AccountSnapshot;
@@ -170,6 +177,25 @@ fn placement_of(
     Placed::of(&workload.data.settings).map(|placed| (placed, instance.data.scope_node_id.clone()))
 }
 
+/// The parities the workload of `row`'s instance is held to ([`Parity::of`],
+/// `story:slot-node-single-rules`); none for an instance not recorded.
+fn parities_of(
+    row: &PendingRequests,
+    instances: &[InstanceSnapshot],
+    workloads: &[WorkloadSnapshot],
+) -> Vec<Parity> {
+    instances
+        .iter()
+        .find(|instance| instance.data.instance_id == row.instance_id)
+        .and_then(|instance| {
+            workloads
+                .iter()
+                .find(|workload| workload.data.workload_id == instance.data.workload_id)
+        })
+        .map(|workload| Parity::of(&workload.data.settings))
+        .unwrap_or_default()
+}
+
 /// One attempt per pending request that is due: the commands sent. A view the system cannot
 /// read sends nothing.
 pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
@@ -213,6 +239,7 @@ pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
             continue;
         };
         let placement = placement_of(row, &instances, &workloads);
+        let parities = parities_of(row, &instances, &workloads);
         let candidates: Vec<_> = admitted(row.min_isolation)
             .iter()
             .flat_map(|level| {
@@ -238,6 +265,44 @@ pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
             })
             .collect();
         if candidates.is_empty() {
+            continue;
+        }
+        // story:slot-node-single-rules: a node whose facts break a parity of the workload is no
+        // candidate; the refusal is kept, and the request waits as an attempt that placed nothing.
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|(_, node)| {
+                let mismatch = placement::parity_mismatch(
+                    &parities,
+                    &node.node_id,
+                    |scope| {
+                        nodes
+                            .iter()
+                            .filter(|peer| {
+                                peer.state == NodeState::Ready
+                                    && scope.holds(&peer.node_id, peer.node_pool_id.as_ref())
+                            })
+                            .map(|peer| peer.node_id.clone())
+                            .collect()
+                    },
+                    |id| placement::facts_of(context.ports, id),
+                );
+                match mismatch {
+                    Some(mismatch) => {
+                        placement::refuse_parity(
+                            context.ports,
+                            &row.instance_id,
+                            &node.node_id,
+                            &mismatch,
+                        );
+                        false
+                    }
+                    None => true,
+                }
+            })
+            .collect();
+        if candidates.is_empty() {
+            waits.failed(subject);
             continue;
         }
         let decided_at = timestamp(context.now());

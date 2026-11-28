@@ -82,6 +82,25 @@ pub fn submission_with(parts: &[(&str, Value)], links: &[Value]) -> Vec<u8> {
     serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
 }
 
+/// The submission `bytes` with `value` as the member `name` of its architecture
+/// (`story:slot-node-single-rules`: an architecture's `parity`), its coverage marking it `mapped`,
+/// and the architecture digest of the copy, so the submission route takes it.
+///
+/// # Panics
+///
+/// When `bytes` are not a submission this module wrote.
+pub fn with_architecture_member(bytes: &[u8], name: &str, value: &Value) -> Vec<u8> {
+    let mut doc: Value = serde_json::from_slice(bytes).expect("the submission is JSON");
+    doc["architecture"][name] = value.clone();
+    if let Some(entries) = doc["coverage"]["steps"][0]["entries"].as_array_mut() {
+        entries.push(json!({"note": "a test member", "object": name, "status": "mapped"}));
+    }
+    doc["digests"]["architecture"] = json!(weft_cloudspec::digest(
+        weft_cloudspec::canonical(&doc["architecture"]).as_bytes()
+    ));
+    serde_json::to_vec_pretty(&doc).expect("a JSON value writes")
+}
+
 /// The `snippet` golden with `architecture` as its whole architecture (`story:slot-node-network`:
 /// slot's architecture with its border), its coverage marking each part `mapped`, or `refused`
 /// where `refused` names it, and the architecture digest of the copy, so the submission route

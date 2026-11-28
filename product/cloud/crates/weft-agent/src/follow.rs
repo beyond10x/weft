@@ -73,6 +73,13 @@
 //! process's prestart steps; once a process ran, the agent holds it, restarts
 //! it by the workload's `restart` and stops it when its assignment is no longer held
 //! (`follow::supervise`, `story:slot-node-process`).
+//!
+//! `story:slot-node-single-rules` adds to such a start: the workload's limits and CPU priority on
+//! the spec; its environment files read before the start, under its own environment
+//! (`crate::env_files`; a file that fails ends the start); a new version of a running process
+//! whose `upgrade` is `Reload` signals it instead of starting one (`follow::reload`); and the
+//! process's `ready` checks of kind `Command` run through the `exec` port once it runs
+//! (`follow::checks`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -92,6 +99,8 @@ use crate::agent::NODE_AGENT;
 use crate::records::{NodeRecords, UNKEPT};
 use crate::report::Report;
 
+mod checks;
+mod reload;
 mod supervise;
 
 use supervise::Supervised;
@@ -344,7 +353,7 @@ impl<'a> Follower<'a> {
             taken.done.insert(instance_id.clone());
             self.start(scope, pass, instance, &run, instance_id)?;
         }
-        self.tend(&assignments)
+        self.tend(scope, &assignments)
     }
 
     /// Starts the processes of `instance`, whose workload runs as `run` (its row of
@@ -415,10 +424,16 @@ impl<'a> Follower<'a> {
         if specs.is_empty() {
             self.ran(&start);
         }
+        let files = crate::env_files::of_run(run);
         for (key, spec) in specs {
+            // story:slot-node-single-rules: a new version of a running process may reload it.
+            if self.reloaded(workloads, &start, run, &key) {
+                continue;
+            }
             let start = Arc::clone(&start);
             let held = Supervised::new(&start, instance, run, key.clone());
-            scope.spawn(move || self.supervise(workloads, &start, &key, &spec, held));
+            let files = files.clone();
+            scope.spawn(move || self.supervise(workloads, &start, &key, &spec, &files, held));
         }
         Ok(())
     }
@@ -438,6 +453,7 @@ impl<'a> Follower<'a> {
         start: &Arc<Start>,
         key: &WorkloadKey,
         spec: &WorkloadSpec,
+        files: &[crate::env_files::EnvironmentFile],
         held: Supervised,
     ) {
         let instance_id = &start.instance_id;
@@ -451,6 +467,30 @@ impl<'a> Follower<'a> {
             self.ended(start, false);
             return;
         }
+        // story:slot-node-single-rules: the environment files, read now, under the workload's own
+        // environment; a file that fails ends the start as a failed prestart step does.
+        let spec = match crate::env_files::read(files) {
+            Ok(variables) => WorkloadSpec {
+                env: crate::env_files::merged(variables, &spec.env),
+                ..spec.clone()
+            },
+            Err(error) => {
+                eprintln!("weft-agent: the workload {key} of {instance_id} did not start: {error}");
+                for line in [
+                    self.write(|report| {
+                        report.environment_file_failed(instance_id, &key.process, &error)
+                    }),
+                    self.write(|report| report.refused(instance_id, "workload-failed")),
+                ] {
+                    if let Err(error) = line {
+                        eprintln!("weft-agent: {instance_id}: {error}");
+                    }
+                }
+                self.ended(start, false);
+                return;
+            }
+        };
+        let spec = &spec;
         let mut answer = workloads.start(key, spec);
         loop {
             let code = match answer {

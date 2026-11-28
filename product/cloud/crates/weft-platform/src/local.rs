@@ -34,7 +34,7 @@ pub mod stub {
         /// A start took effect with this spec.
         Started {
             key: WorkloadKey,
-            spec: WorkloadSpec,
+            spec: Box<WorkloadSpec>,
         },
         /// Prestart step `step` (from 0) ran.
         Prestart {
@@ -54,6 +54,8 @@ pub mod stub {
             rule: StopRule,
             end: StopEnd,
         },
+        /// The signal `signal` reached the running command (`story:slot-node-single-rules`).
+        Signalled { key: WorkloadKey, signal: String },
     }
 
     struct Entry {
@@ -292,7 +294,7 @@ pub mod stub {
             );
             inner.events.push(StubEvent::Started {
                 key: key.clone(),
-                spec: spec.clone(),
+                spec: Box::new(spec.clone()),
             });
             inner.launch(key, WorkloadState::Starting);
             Ok(inner.entry(key)?.observation())
@@ -342,6 +344,33 @@ pub mod stub {
                 }
                 _ => {}
             }
+            Ok(inner.entry(key)?.observation())
+        }
+
+        /// Records the signal of a running workload and changes nothing else: no restart, so
+        /// `restarts` stays as it was (`story:slot-node-single-rules`).
+        fn signal(&self, key: &WorkloadKey, name: &str) -> Result<Observation, WorkloadError> {
+            if crate::node::signal_number(name).is_none() {
+                return Err(WorkloadError::Shared(Refusal::Invalid {
+                    field: "signal".to_owned(),
+                    reason: format!("no signal {name}"),
+                }));
+            }
+            let mut inner = self.lock();
+            let running = matches!(
+                inner.entry(key)?.state,
+                WorkloadState::Starting | WorkloadState::Running
+            );
+            if !running {
+                return Err(WorkloadError::Shared(Refusal::Invalid {
+                    field: "signal".to_owned(),
+                    reason: format!("the command of {key} does not run"),
+                }));
+            }
+            inner.events.push(StubEvent::Signalled {
+                key: key.clone(),
+                signal: name.to_owned(),
+            });
             Ok(inner.entry(key)?.observation())
         }
 

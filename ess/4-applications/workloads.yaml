@@ -145,6 +145,12 @@ entities:
         type: Optional<weft.workloads.RunAs>
       - name: volumes
         type: Optional<List<weft.workloads.HostPathMount>>
+      # story:slot-node-single-rules: the environment files the node reads before each start,
+      # copied from the workload at create as `volumes` is, each `${home}` and `${runtime_dir}` of a
+      # path written as the deployer's (UNMAPPED, as `processes`). Only the paths are kept: the
+      # values in the files are read on the node and never recorded here.
+      - name: environment_files
+        type: Optional<List<weft.workloads.EnvironmentFile>>
       # story:slot-node-network: the ports the instance serves, copied from the workload at create
       # as `volumes` is, each `${home}` and `${runtime_dir}` of a unix or FIFO path written as the
       # deployer's (UNMAPPED, as `processes`); and what its node last observed of them
@@ -774,6 +780,8 @@ commands:
           volumes: {related: {via: input.workload_id, field: volumes}}
           # story:slot-node-network: with the deployer written in, as `volumes`.
           ports: {related: {via: input.workload_id, field: ports}}
+          # story:slot-node-single-rules: with the deployer written in, as `volumes`.
+          environment_files: {related: {via: input.workload_id, field: environment_files}}
           restarts: 0
           restarts_in_window: 0
         emits: [weft.workloads.InstanceCreated]
@@ -2118,6 +2126,23 @@ views:
       - name: restart
         type: Optional<weft.workloads.ProcessRestart>
         field: {related: {via: workload_id, field: restart}}
+      # story:slot-node-single-rules: the ceilings and the CPU share the node sets on the process,
+      # the environment files it reads before each start (the instance's, with the deployer
+      # written in), how a new version takes over (`Reload`: the node signals the running process
+      # of the same identity instead of starting it again), and that identity.
+      - name: limits
+        type: Optional<weft.workloads.Limits>
+        field: {related: {via: workload_id, field: limits}}
+      - name: process_priority
+        type: Optional<weft.workloads.ProcessPriority>
+        field: {related: {via: workload_id, field: process_priority}}
+      - {name: environment_files, type: Optional<List<weft.workloads.EnvironmentFile>>}
+      - name: upgrade
+        type: Optional<weft.workloads.Upgrade>
+        field: {related: {via: workload_id, field: upgrade}}
+      - name: identity
+        type: Optional<weft.shared.WorkloadIdentity>
+        field: {related: {via: workload_id, field: identity}}
       - {name: state, type: weft.workloads.Instance.State}
 
   # The invariants read restarts and restarts_in_window; the isolation guard reads
@@ -2145,6 +2170,9 @@ views:
       # reported of them.
       - {name: ports, type: Optional<List<weft.workloads.ServedPort>>}
       - {name: port_observations, type: Optional<List<weft.workloads.PortObservation>>}
+      # story:slot-node-single-rules: the environment files the node reads before each start, by
+      # path; their values are never recorded here.
+      - {name: environment_files, type: Optional<List<weft.workloads.EnvironmentFile>>}
       - {name: state, type: weft.workloads.Instance.State}
 
   # Section 14 R6 (line 590), level form: pending instances asked to stop (StopAccountInstances);

@@ -4,7 +4,9 @@
 //! from the context clock.
 //!
 //! `POST /node/hello` with `{"node_id": "...", "agent_version": "...", "deployer": {...} | null}`
-//! (the deployer the node observed, `story:slot-node-host-paths`; absent: none) is recorded as
+//! (the deployer the node observed, `story:slot-node-host-paths`; absent: none), and `"facts":
+//! {"<name>": "<value>", ...}` (the named facts it read from its fact file,
+//! `story:slot-node-single-rules`; absent: none) is recorded as
 //! commands sent in this process as the ControlPlane, the one actor granted them, with
 //! `received_at` stamped on receipt (`ess/5-runtime/nodes.yaml`):
 //!
@@ -110,6 +112,7 @@ fn hello(host: &Host, request: &Request) -> Result<Response, Response> {
                 "agent_version": agent_version,
                 "received_at": received_at.0,
                 "deployer": frame.get("deployer").cloned().unwrap_or(Value::Null),
+                "facts": frame.get("facts").cloned().unwrap_or(Value::Null),
             }),
         );
         let body: Value = serde_json::from_str(&answer.body).unwrap_or(Value::Null);

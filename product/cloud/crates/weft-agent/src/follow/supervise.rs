@@ -30,15 +30,18 @@
 //!   with the workload's grace and kill scope, recorded with `weft.node.StopProcess`, reported,
 //!   and no longer held: it is started nowhere else.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::thread::Scope;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use weft_platform::node::{
-    HostVolume, KillScope, Observation, PrestartStep, ProcessExit, RestartMode, RestartRule,
-    StopRule, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
+    CpuPriority, HostVolume, KillScope, Observation, PrestartStep, ProcessExit, ProcessLimits,
+    RestartMode, RestartRule, StopRule, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
 };
 
+use super::checks::{self, Probe, ReadyCommand};
 use super::{lock, Follower, Start};
 
 /// Whether the row of `weft.workloads.NodeInstanceRuns` names a workload of package kind
@@ -70,6 +73,19 @@ pub(super) fn run_spec(mut spec: WorkloadSpec, process: &Value, run: &Value) -> 
     }
     if !run["stop"].is_null() {
         spec = spec.stop(stop_rule(&run["stop"]));
+    }
+    // story:slot-node-single-rules: the ceilings and the CPU share of the workload.
+    let limit = |name: &str| run["limits"][name].as_u64();
+    spec = spec.limits(ProcessLimits {
+        cpu_millis: limit("cpu_millis"),
+        memory_mib: limit("memory_mib"),
+        open_files: limit("open_files"),
+    });
+    if let Some(priority) = run["process_priority"]["cpu"]
+        .as_str()
+        .and_then(CpuPriority::from_name)
+    {
+        spec = spec.priority(priority);
     }
     if process["role"] == "Main" {
         for step in run["prestart"].as_array().into_iter().flatten() {
@@ -107,18 +123,28 @@ struct Backoff {
 
 /// One process started through the `workloads` port that ran and that this run holds.
 pub(super) struct Supervised {
-    instance_id: String,
+    pub(super) instance_id: String,
     /// The start of its instance, whose exit bookkeeping an end of this process counts in.
-    start: Arc<Start>,
-    process: String,
-    key: WorkloadKey,
+    pub(super) start: Arc<Start>,
+    pub(super) process: String,
+    /// The key the port holds it under: the first instance's assignment and the process name.
+    pub(super) key: WorkloadKey,
+    /// The assignment it runs for: its key's, or the one of the instance a reload handed it to
+    /// (`story:slot-node-single-rules`); stopped once that one is no longer held.
+    pub(super) follows: String,
+    /// Its workload's identity: a new version of the same identity whose `upgrade` is `Reload`
+    /// signals this process instead of starting one ([`super::reload`]).
+    pub(super) identity: Option<String>,
+    /// Its `ready` checks of kind `Command`, and the stop flag of their probes once started.
+    pub(super) checks: Vec<ReadyCommand>,
+    pub(super) probing: Option<Arc<AtomicBool>>,
     stop: StopRule,
     /// The workload's own restart rule, which the agent applies.
     restart: RestartRule,
     backoff: Backoff,
     phase: Phase,
     /// Its `weft.node.LocalProcess`, once `StartProcess` was answered.
-    local_process_id: Option<String>,
+    pub(super) local_process_id: Option<String>,
     /// The restarts so far, and the instants of those within the policy's window.
     restarts: u32,
     restarted_at: Vec<Instant>,
@@ -133,6 +159,10 @@ impl Supervised {
             instance_id: start.instance_id.clone(),
             start: Arc::clone(start),
             process: key.process.clone(),
+            follows: key.assignment.clone(),
+            identity: run["identity"].as_str().map(str::to_owned),
+            checks: checks::ready_commands(instance, &key.process),
+            probing: None,
             key,
             stop: stop_rule(&run["stop"]),
             restart: restart_rule(&run["restart"]),
@@ -142,6 +172,27 @@ impl Supervised {
             restarts: 0,
             restarted_at: Vec::new(),
         }
+    }
+}
+
+impl Supervised {
+    /// Whether its command runs or is being started again: a reload can signal it.
+    pub(super) fn runs(&self) -> bool {
+        matches!(self.phase, Phase::Up | Phase::Starting)
+    }
+
+    /// Hands the process to the instance of `start`, held by the assignment `assignment`, after a
+    /// reload signalled it (`story:slot-node-single-rules`): its exits count for that instance
+    /// from now on, it is stopped once that assignment is no longer held, its local process is
+    /// recorded again for it, and its probes start again for it.
+    pub(super) fn hand_to(&mut self, start: &Arc<Start>, assignment: &str) {
+        if let Some(probing) = self.probing.take() {
+            probing.store(true, Ordering::SeqCst);
+        }
+        self.instance_id = start.instance_id.clone();
+        self.start = Arc::clone(start);
+        self.follows = assignment.to_owned();
+        self.local_process_id = None;
     }
 }
 
@@ -163,19 +214,24 @@ impl Follower<'_> {
     /// One pass over the held processes: each whose assignment is no longer held, or is ordered
     /// stopped, is stopped and dropped; every other one is observed. `assignments` are this
     /// node's `Active` assignments.
-    pub(super) fn tend(&self, assignments: &[Value]) -> Result<(), String> {
+    pub(super) fn tend<'scope>(
+        &'scope self,
+        scope: &'scope Scope<'scope, '_>,
+        assignments: &[Value],
+    ) -> Result<(), String> {
         let held = std::mem::take(&mut *lock(&self.supervised));
         let mut kept = Vec::with_capacity(held.len());
         for mut process in held {
             let assignment = assignments
                 .iter()
-                .find(|row| row["assignment_id"] == process.key.assignment.as_str());
+                .find(|row| row["assignment_id"] == process.follows.as_str());
             if assignment.is_none_or(|row| row["desired"] == "Stop") {
                 if !self.stopped(&process)? {
                     kept.push(process);
                 }
                 continue;
             }
+            self.probe(scope, &mut process);
             let Some(workloads) = self.workloads else {
                 kept.push(process);
                 continue;
@@ -188,6 +244,30 @@ impl Follower<'_> {
         }
         lock(&self.supervised).extend(kept);
         Ok(())
+    }
+
+    /// Starts the probes of the `ready` checks of `process` on threads of `scope`
+    /// (`story:slot-node-single-rules`, [`checks::run`]) once it is seen `running` and its
+    /// instance was recorded `Running`, unless they run already.
+    fn probe<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>, process: &mut Supervised) {
+        if process.checks.is_empty()
+            || process.probing.is_some()
+            || process.phase != Phase::Up
+            || !lock(&process.start.end).running
+        {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        for check in &process.checks {
+            let probe = Probe {
+                instance_id: process.instance_id.clone(),
+                process: process.process.clone(),
+                check: check.clone(),
+                stop: Arc::clone(&stop),
+            };
+            scope.spawn(move || checks::run(self.client, self.node_id, self.exec, &probe));
+        }
+        process.probing = Some(stop);
     }
 
     /// What `observation` of `process` asks of the agent.
@@ -303,11 +383,11 @@ impl Follower<'_> {
 
     /// The local process of `process`: recorded with `weft.node.StartProcess` the first time it
     /// is asked for; `None` while that is refused.
-    fn local_process(&self, process: &mut Supervised) -> Option<String> {
+    pub(super) fn local_process(&self, process: &mut Supervised) -> Option<String> {
         if process.local_process_id.is_none() {
             match self.records.start_process(
                 self.node_id,
-                &process.key.assignment,
+                &process.follows,
                 &process.instance_id,
                 &process.process,
             ) {
@@ -322,6 +402,9 @@ impl Follower<'_> {
     /// whether it is no longer held (a refusal other than an unknown workload keeps it, to stop
     /// again in the next pass).
     fn stopped(&self, process: &Supervised) -> Result<bool, String> {
+        if let Some(probing) = &process.probing {
+            probing.store(true, Ordering::SeqCst);
+        }
         let end = match self
             .workloads
             .map(|workloads| workloads.stop(&process.key, &process.stop))
