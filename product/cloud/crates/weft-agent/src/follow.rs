@@ -27,7 +27,8 @@
 //!    it ran). A refused start, or a start that ends `failed`, `stopped` or `unknown`, is one
 //!    report line with its code ([`workload_refusal_code`]) and is not started again.
 //! 4. `weft.workloads.RecordInstanceRunning` as the NodeAgent, once every process of the instance
-//!    is `running`, or has `exited` before the agent saw it `running` (it ran).
+//!    is `running`, or has `exited` before the agent saw it `running` (it ran); a process of a
+//!    process workload once `weft.node.StartProcess` of it was sent (`follow::supervise`).
 //! 5. The exit code and output of each process that `exited`, one line of the report file.
 //! 6. `weft.workloads.RecordInstanceExited` with exit code 0 as the NodeAgent
 //!    (`story:cloudspec-submission-job-exit`), once every process of an instance whose restart
@@ -459,10 +460,13 @@ impl<'a> Follower<'a> {
                         ..
                     },
                 ) => {
-                    self.ran(start);
+                    // Held first, so `StartProcess` is answered before the instance can read
+                    // `Running`: an assignment released once it reads `Running` finds the
+                    // process recorded (`story:released-assignment-start-race`).
                     if let Err(error) = self.hold(held, &observation) {
                         eprintln!("weft-agent: {instance_id}: {error}");
                     }
+                    self.ran(start);
                     return;
                 }
                 Ok(Observation {

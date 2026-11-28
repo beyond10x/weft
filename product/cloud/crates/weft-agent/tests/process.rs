@@ -86,15 +86,24 @@ fn report_path(name: &str) -> PathBuf {
 struct HostRecords {
     records: ControlRecords<'static>,
     calls: Mutex<Vec<(&'static str, String)>>,
+    /// How long each `StartProcess` waits before it reaches the control host.
+    start_delay: Duration,
 }
 
 impl HostRecords {
     /// Records on `host`.
     fn leaked(host: &ControlHost) -> &'static Self {
+        Self::slow(host, Duration::ZERO)
+    }
+
+    /// Records on `host` whose `StartProcess` waits `start_delay` before it reaches the control
+    /// host: a slow answer, as on a loaded control host.
+    fn slow(host: &ControlHost, start_delay: Duration) -> &'static Self {
         let client: &'static Client = Box::leak(Box::new(Client::new(host.address())));
         Box::leak(Box::new(Self {
             records: ControlRecords::new(client),
             calls: Mutex::default(),
+            start_delay,
         }))
     }
 
@@ -127,6 +136,7 @@ impl NodeRecords for HostRecords {
         instance_id: &str,
         process: &str,
     ) -> Result<String, String> {
+        std::thread::sleep(self.start_delay);
         let answered = self
             .records
             .start_process(node_id, assignment_id, instance_id, process);
@@ -785,6 +795,23 @@ fn an_exit_0_under_never_is_kept_down_and_recorded_exited() {
 /// port with the workload's grace (`5m`) and kill scope (`Mixed`), and starts it nowhere else.
 #[test]
 fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_scope() {
+    released_stops_its_process(Duration::ZERO, "released");
+}
+
+/// `story:released-assignment-start-race`: the instance reads `Running` only once the node's
+/// records hold its process (`weft.node.StartProcess` answered), so an assignment released after
+/// the instance reads `Running` finds its process recorded and stopped, however slowly the
+/// control host answers `StartProcess` (here 300 ms later). Before, the agent recorded the
+/// instance `Running` first, and a release in between made `StartProcess` answer 409
+/// `assignment-not-held`.
+#[test]
+fn a_released_assignment_stops_its_process_also_when_its_start_is_recorded_slowly() {
+    released_stops_its_process(Duration::from_millis(300), "released-slow");
+}
+
+/// The released-assignment case, with `StartProcess` answered `start_delay` late, writing to the
+/// report named `name`.
+fn released_stops_its_process(start_delay: Duration, name: &str) {
     let (mut rows, placed) = seeds::process_on_one_node(
         HostProcess {
             stop: Some(Stop {
@@ -797,26 +824,23 @@ fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_sco
     );
     lease_ended(&mut rows);
     let host = ControlHost::start_seeded(rows);
-    let records = HostRecords::leaked(&host);
+    let records = HostRecords::slow(&host, start_delay);
     let client = host.client();
     let seq = host.last_seq();
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
-    let (report, exec) = follow(
-        &host,
-        &placed.node_id,
-        Some(stub),
-        Some(records),
-        "released",
-    );
+    let (report, exec) = follow(&host, &placed.node_id, Some(stub), Some(records), name);
     wait_until(
         "the instance does not read Running",
         || format!("{:?} {:?}", stub.events(), lines(&report)),
         || state(&client, &placed.instance_id) == json!("Running"),
     );
-    wait_until(
-        "no StartProcess record",
-        || format!("{:?}", records.calls()),
-        || calls(records, "StartProcess") == vec!["started".to_owned()],
+    // `story:released-assignment-start-race`: an instance that reads `Running` has its process
+    // recorded already, so the release below cannot overtake `StartProcess`.
+    assert_eq!(
+        calls(records, "StartProcess"),
+        vec!["started".to_owned()],
+        "{:?}",
+        records.calls()
     );
     let released = client
         .command(

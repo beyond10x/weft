@@ -10,7 +10,9 @@
 //!   step that fails ends the start in `failed`, a report line with the failure, and the instance
 //!   does not reach `Running`.
 //! - A process that ran is recorded in the node's own records with `weft.node.StartProcess`
-//!   ([`NodeRecords`](crate::records::NodeRecords)) and observed once a pass. Every process
+//!   ([`NodeRecords`](crate::records::NodeRecords)) before its instance is recorded `Running`
+//!   (`story:released-assignment-start-race`: an assignment released once the instance reads
+//!   `Running` finds its process recorded), and observed once a pass. Every process
 //!   started through the port is held so, a `Service` replica's too: its workload names no
 //!   `restart`, so an exit keeps it down.
 //! - An exit that keeps a process down (by the workload's `restart`, or under `Never`) ends it
