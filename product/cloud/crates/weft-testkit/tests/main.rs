@@ -27,6 +27,7 @@ mod release_later_steps;
 mod release_live;
 mod release_steps;
 mod secret_store;
+mod short_dir;
 mod single_rules;
 mod state_upgrade;
 mod step_refusal;
