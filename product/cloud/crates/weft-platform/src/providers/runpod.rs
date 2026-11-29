@@ -25,6 +25,9 @@ use super::{
 /// The adapter's name in a config entry.
 pub const ADAPTER: &str = "runpod";
 
+/// What Runpod may contribute.
+pub const CONTRIBUTES: [Contribution; 2] = [Contribution::Machines, Contribution::Offerings];
+
 /// Runpod's GraphQL endpoint.
 pub const DEFAULT_BASE_URL: &str = "https://api.runpod.io/graphql";
 
@@ -192,7 +195,15 @@ impl Runpod {
 }
 
 impl Adapter for Runpod {
-    fn verify(&self, contributes: &[Contribution], secret: &Secret) -> Result<Listing, Failure> {
+    fn verify(
+        &self,
+        contributes: &[Contribution],
+        secret: Option<&Secret>,
+    ) -> Result<Listing, Failure> {
+        // The registry builds a Runpod adapter only for a config that names its secret.
+        let Some(secret) = secret else {
+            return Err(Failure::CredentialRefused);
+        };
         let account = self.query(CHECK, secret)?;
         if account["myself"]["id"].as_str().is_none() {
             return Err(Failure::UnexpectedAnswer);

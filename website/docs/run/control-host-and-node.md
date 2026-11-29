@@ -63,6 +63,8 @@ listening 127.0.0.1:8080 callers=test-header
 | `--port <n>` | `0`, an ephemeral port | The port. |
 | `--tick-ms <n>` | `200` | The controllers run once every `n` milliseconds. |
 | `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](#providers)). A file the control host refuses stops the start (exit 2). |
+| `--secret-store <dir>` | none | The secret store: an encrypted file and its key of mode 0600 in `<dir>` ([Secrets](#secrets)). A store that does not open stops the start (exit 2). |
+| `--secret-scope <scope_id>` | none | With `--secret-store`: the scope whose secrets the providers read. |
 
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
 `test-header` for the test build and `none` otherwise. A bad argument exits 2.
@@ -87,7 +89,9 @@ counts as no caller.
 ## Providers
 
 A provider is an outside service that contributes `machines` (GPU instance types), `offerings`
-(hosted `model_endpoint` endpoints) or both. Runpod is the only adapter so far. The control host
+(hosted `model_endpoint` endpoints) or `credentials` (members of the credential pool). The adapters
+are `runpod` (`machines`, `offerings`) and `claude` (`credentials`, `offerings`); an entry that
+names another contribution is refused at start, and the message names it. The control host
 registers the providers listed in the file that `--providers` names:
 
 ```yaml
@@ -99,11 +103,25 @@ registers the providers listed in the file that `--providers` names:
     base_url: https://api.runpod.io/graphql
 ```
 
-`secret` names the provider's key. It is never the key itself. `settings` is optional. The control
-host reads the file again every second, and a provider removed from it is `Retired`.
+```yaml
+- name: claude
+  adapter: claude
+  contributes: [credentials]
+  settings:
+    members:
+      - {secret: claude-token-a, model: claude-sonnet-4-5, cap: 4}
+      - {secret: claude-token-b, model: claude-sonnet-4-5, cap: 4}
+```
 
-No secret store is built yet, so no secret resolves. Every provider stays `Registered` with the
-reason `secret-missing`, and the control host never calls one. A provider becomes `Ready` only when
+`secret` names the provider's key. It is never the key itself; Runpod needs one, Claude only with
+`offerings`. Each Claude member names its own secret, the model it serves and its cap. `settings`
+is optional for Runpod. The control host reads the file again every second, and a provider removed
+from it is `Retired`.
+
+A secret resolves only from the secret store, in the scope `--secret-scope` names
+([Secrets](#secrets)). While any of its secrets is missing, a provider stays `Registered` with the
+reason `secret-missing`, and the control host never calls it; each Claude member shows its own
+state. A value entered into the store makes the control host check its providers again. A provider becomes `Ready` only when
 its secret resolves and its check passes. It becomes `Failing` when the check fails.
 
 `GET /weft/providers` lists them for the caller `weft.actors.ClusterOperator`. Any other caller
@@ -112,11 +130,38 @@ gets `403`:
 ```shell-session
 $ curl -s -H 'X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}' \
     http://127.0.0.1:8080/weft/providers
-{"rows":[{"adapter":"runpod","contributes":["machines","offerings"],"machines":[],"name":"runpod","offerings":[],"reason":"secret-missing","secret":"runpod-api-key","state":"Registered"}]}
+{"rows":[{"adapter":"runpod","contributes":["machines","offerings"],"machines":[],"members":[],"name":"runpod","offerings":[],"reason":"secret-missing","secret":"runpod-api-key","state":"Registered"}]}
 ```
 
 No answer contains a secret's value. The design, with every state and reason, is
 [`docs/provider-registry.md`](https://github.com/beyond10x/weft/blob/main/docs/provider-registry.md).
+
+## Secrets
+
+With `--secret-store <dir>` the control host keeps secret values in an encrypted file in `<dir>`
+(`secrets.store`, ChaCha20-Poly1305), its key in `secrets.key` beside it, both of mode 0600. The
+API never answers a value, and no log line or event holds one.
+
+The operator enters each value with one command, which reads it from standard input and does not
+echo it on a terminal:
+
+```shell-session
+$ weft secret set claude-token-a --control http://127.0.0.1:8080 --scope <scope_id>
+value of secret claude-token-a (not shown):
+secret claude-token-a version 3f0c2a5e-8f0b-4d43-9a57-2d1c6f8e4b10
+```
+
+It creates the secret in the scope when it has none of that name and sends
+`weft.secrets.AddSecretVersion`; it prints the name and the version only. On the local weft,
+`tools/local-weft.sh secret <name>` prints this command with the address and scope filled in.
+
+A grant (`weft.secrets.GrantSecret`, mode `EnvVar`) delivers a secret to the processes of one
+workload identity. When such an instance starts, the control host records one
+`weft.secrets.SecretDelivery` per grant and writes the values as `NAME=value` lines into the
+instance's first environment file, created with mode 0600; the node agent reads it as it starts the
+process, and the control host removes it once the start is over. A file that exists is not
+written. The delivery needs a trust domain (`weft.identity.CreateTrustDomain`), under which the
+control host issues the instance's identity document.
 
 ## Prepare a node
 

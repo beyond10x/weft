@@ -6,6 +6,7 @@
 
 pub mod gpu;
 pub mod host_process;
+pub mod secret_store;
 pub mod substrate;
 pub mod workloads;
 

@@ -1470,6 +1470,7 @@ dependencies = [
 name = "weft-bin"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "pulldown-cmark",
  "serde_json",
  "weft-cloudspec",
@@ -1538,6 +1539,7 @@ dependencies = [
  "weft-cloudspec",
  "weft-control",
  "weft-edge",
+ "weft-platform",
  "weft-system",
  "weft-types",
 ]
@@ -1548,6 +1550,7 @@ version = "0.1.0"
 dependencies = [
  "b10x-substrate-sdk",
  "libc",
+ "ring",
  "serde_json",
  "serde_norway",
  "tokio",

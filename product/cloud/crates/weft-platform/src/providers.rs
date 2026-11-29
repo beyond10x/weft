@@ -20,6 +20,7 @@
 //! reason, error or status names a value. The registry is not an ESS entity yet: the design file
 //! says how it maps onto cloudspec's layer-2 provider.
 
+pub mod claude;
 pub mod http;
 pub mod runpod;
 
@@ -45,7 +46,7 @@ pub const REMOVED_FROM_CONFIG: &str = "removed-from-config";
 pub const INVALID_CONFIG: &str = "invalid-config";
 
 /// The adapters a config entry may name.
-pub const ADAPTERS: [&str; 1] = [runpod::ADAPTER];
+pub const ADAPTERS: [&str; 2] = [runpod::ADAPTER, claude::ADAPTER];
 
 /// What a provider contributes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,22 +55,45 @@ pub enum Contribution {
     Machines,
     /// Hosted endpoints of a contract (`model_endpoint`).
     Offerings,
+    /// Members of the credential pool: each a secret with the model it serves and its cap.
+    Credentials,
 }
 
 impl Contribution {
+    /// Every contribution, in the order the messages name them.
+    pub const ALL: [Self; 3] = [Self::Machines, Self::Offerings, Self::Credentials];
+
     /// The word of the config and of the route.
     pub fn name(self) -> &'static str {
         match self {
             Self::Machines => "machines",
             Self::Offerings => "offerings",
+            Self::Credentials => "credentials",
         }
     }
 
     fn from_name(word: &str) -> Option<Self> {
-        [Self::Machines, Self::Offerings]
+        Self::ALL
             .into_iter()
             .find(|contribution| contribution.name() == word)
     }
+}
+
+/// What the adapter `adapter` may contribute; empty for a name not in [`ADAPTERS`].
+pub fn contributions_of(adapter: &str) -> &'static [Contribution] {
+    match adapter {
+        runpod::ADAPTER => &runpod::CONTRIBUTES,
+        claude::ADAPTER => &claude::CONTRIBUTES,
+        _ => &[],
+    }
+}
+
+fn words(contributions: &[Contribution]) -> String {
+    contributions
+        .iter()
+        .map(|contribution| contribution.name())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The state of a provider (cloudspec's draft story `providers-contribute`).
@@ -111,6 +135,12 @@ impl Secret {
     pub(crate) fn expose(&self) -> &str {
         &self.0
     }
+
+    /// The value, for a delivery only: the environment file a start reads
+    /// (`story:ports-cloud-secret-store-local`). Nothing else reads it out.
+    pub fn reveal_for_delivery(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for Secret {
@@ -123,6 +153,12 @@ impl fmt::Debug for Secret {
 pub trait SecretSource: Send + Sync {
     /// The secret named `name`; `None` when the source holds none of that name.
     fn resolve(&self, name: &str) -> Option<Secret>;
+
+    /// A number that changes when what the source holds may have changed (a value added), so the
+    /// control host checks its providers again; a source that never changes answers 0.
+    fn generation(&self) -> u64 {
+        0
+    }
 }
 
 /// The source of a control host with no secret store: every name is missing. Which store holds a
@@ -218,12 +254,54 @@ impl Failure {
 
 /// One provider's calls: its check, then the listing of what it contributes.
 pub trait Adapter: Send + Sync {
-    /// Checks `secret` with the provider, then lists what `contributes` names.
+    /// Checks `secret` (the provider's own, when its config names one) with the provider, then
+    /// lists what `contributes` names.
     ///
     /// # Errors
     ///
     /// The [`Failure`] of the first call that failed.
-    fn verify(&self, contributes: &[Contribution], secret: &Secret) -> Result<Listing, Failure>;
+    fn verify(
+        &self,
+        contributes: &[Contribution],
+        secret: Option<&Secret>,
+    ) -> Result<Listing, Failure>;
+}
+
+/// One member of a provider of `credentials`, as its config names it: a secret by name, the model
+/// the credential serves and the live sessions it takes at most.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberConfig {
+    /// The member's id: its secret's name.
+    pub member_id: String,
+    /// The secret that holds the credential, by name; never a value.
+    pub secret: String,
+    /// The model the credential serves.
+    pub model: String,
+    /// The live sessions the member takes at most.
+    pub cap: u64,
+}
+
+/// What the registry holds of one member: its config, and its state and reason, which follow its
+/// own secret only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberStatus {
+    pub member: MemberConfig,
+    /// Registered while its secret does not resolve (`secret-missing`), Ready once it does.
+    pub state: State,
+    pub reason: Option<String>,
+}
+
+impl MemberStatus {
+    fn to_json(&self) -> Value {
+        json!({
+            "member_id": self.member.member_id,
+            "secret": self.member.secret,
+            "model": self.member.model,
+            "cap": self.member.cap,
+            "state": self.state.name(),
+            "reason": self.reason,
+        })
+    }
 }
 
 /// One entry of the config.
@@ -235,10 +313,32 @@ pub struct ProviderConfig {
     pub adapter: String,
     /// What it contributes, in the config's order, without repeats.
     pub contributes: Vec<Contribution>,
-    /// The name of its secret, never a value.
-    pub secret: String,
+    /// The name of its own secret, never a value. Runpod needs one; Claude needs one with
+    /// `offerings` (the hosted API's key).
+    pub secret: Option<String>,
     /// The adapter's own settings, checked by the adapter.
     pub settings: Map<String, Value>,
+}
+
+impl ProviderConfig {
+    /// The members its settings name (Claude's `settings.members`); none for another adapter.
+    pub fn members(&self) -> Vec<MemberConfig> {
+        match self.adapter.as_str() {
+            claude::ADAPTER => claude::Settings::read(0, &self.settings, &self.contributes)
+                .map(|settings| settings.members)
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Every secret name the provider needs: its own, then each member's.
+    pub fn secret_names(&self) -> Vec<String> {
+        self.secret
+            .iter()
+            .cloned()
+            .chain(self.members().into_iter().map(|member| member.secret))
+            .collect()
+    }
 }
 
 /// A config the registry refuses: the entry (by its index) and the field, and why.
@@ -285,14 +385,16 @@ impl std::error::Error for ConfigError {}
 const KEYS: [&str; 5] = ["name", "adapter", "contributes", "secret", "settings"];
 
 /// The entries of a config file: a YAML list (JSON is YAML too) of objects with `name`,
-/// `adapter`, `contributes` (`machines`, `offerings` or both), `secret` (a name) and, optionally,
-/// the adapter's `settings`.
+/// `adapter`, `contributes` (what the adapter may contribute: `machines`, `offerings`,
+/// `credentials`), `secret` (a name; required by Runpod, and by Claude with `offerings`) and,
+/// optionally, the adapter's `settings`.
 ///
 /// # Errors
 ///
 /// A file that is not a list, an entry that lacks a field or has one this function does not know,
-/// an adapter not in [`ADAPTERS`], an empty or repeated contribution or one of another word, a
-/// name used twice, or a setting the adapter refuses.
+/// an adapter not in [`ADAPTERS`], an empty or repeated contribution, one of another word or one
+/// the adapter does not make (named in the message), a missing secret the adapter needs, a name
+/// used twice, or a setting the adapter refuses.
 pub fn parse_config(text: &str) -> Result<Vec<ProviderConfig>, ConfigError> {
     let value: Value = serde_norway::from_str(text)
         .map_err(|error| ConfigError::file(format!("not YAML or JSON: {error}")))?;
@@ -351,9 +453,13 @@ fn parse_entry(index: usize, entry: &Value) -> Result<ProviderConfig, ConfigErro
             ConfigError::field(
                 index,
                 "contributes",
-                "required, a non-empty list of machines and offerings",
+                format!(
+                    "required, a non-empty list of what {adapter} contributes ({})",
+                    self::words(contributions_of(&adapter))
+                ),
             )
         })?;
+    let allowed = contributions_of(&adapter);
     let mut contributes = Vec::with_capacity(words.len());
     for word in words {
         let contribution = word
@@ -363,9 +469,20 @@ fn parse_entry(index: usize, entry: &Value) -> Result<ProviderConfig, ConfigErro
                 ConfigError::field(
                     index,
                     "contributes",
-                    format!("{word} is neither machines nor offerings"),
+                    format!("{word} is none of {}", self::words(&Contribution::ALL)),
                 )
             })?;
+        if !allowed.contains(&contribution) {
+            return Err(ConfigError::field(
+                index,
+                "contributes",
+                format!(
+                    "{} is not a contribution of {adapter} ({})",
+                    contribution.name(),
+                    self::words(allowed)
+                ),
+            ));
+        }
         if contributes.contains(&contribution) {
             return Err(ConfigError::field(
                 index,
@@ -375,7 +492,20 @@ fn parse_entry(index: usize, entry: &Value) -> Result<ProviderConfig, ConfigErro
         }
         contributes.push(contribution);
     }
-    let secret = text("secret")?;
+    let secret = match object.get("secret") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(text("secret")?),
+    };
+    let needs_secret = match adapter.as_str() {
+        runpod::ADAPTER => Some("required, a non-empty string"),
+        claude::ADAPTER if contributes.contains(&Contribution::Offerings) => {
+            Some("required with offerings: the name of the hosted API's key")
+        }
+        _ => None,
+    };
+    if let (None, Some(reason)) = (&secret, needs_secret) {
+        return Err(ConfigError::field(index, "secret", reason));
+    }
     let settings = match object.get("settings") {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(settings)) => settings.clone(),
@@ -387,8 +517,15 @@ fn parse_entry(index: usize, entry: &Value) -> Result<ProviderConfig, ConfigErro
             ));
         }
     };
-    // Only one adapter exists; its settings are checked here, so a bad one is refused at start.
-    runpod::Settings::read(index, &settings)?;
+    // The adapter's settings are checked here, so a bad one is refused at start.
+    match adapter.as_str() {
+        runpod::ADAPTER => {
+            runpod::Settings::read(index, &settings)?;
+        }
+        _ => {
+            claude::Settings::read(index, &settings, &contributes)?;
+        }
+    }
     Ok(ProviderConfig {
         name,
         adapter,
@@ -405,13 +542,15 @@ pub struct ProviderStatus {
     pub name: String,
     pub adapter: String,
     pub contributes: Vec<Contribution>,
-    /// The secret's name.
-    pub secret: String,
+    /// The name of its own secret, when its config names one.
+    pub secret: Option<String>,
     pub state: State,
     /// Why it is in its state; `None` for Ready.
     pub reason: Option<String>,
     pub machines: Vec<MachineType>,
     pub offerings: Vec<Offering>,
+    /// The members of a provider of `credentials`, in the config's order.
+    pub members: Vec<MemberStatus>,
 }
 
 impl ProviderStatus {
@@ -426,6 +565,7 @@ impl ProviderStatus {
             "reason": self.reason,
             "machines": self.machines.iter().map(MachineType::to_json).collect::<Vec<_>>(),
             "offerings": self.offerings.iter().map(Offering::to_json).collect::<Vec<_>>(),
+            "members": self.members.iter().map(MemberStatus::to_json).collect::<Vec<_>>(),
         })
     }
 
@@ -488,6 +628,10 @@ impl Registry {
                     Some(REMOVED_FROM_CONFIG),
                     Listing::default(),
                 );
+                for member in &mut entry.status.members {
+                    member.state = State::Retired;
+                    member.reason = Some(REMOVED_FROM_CONFIG.to_owned());
+                }
             }
             entries.push(entry);
         }
@@ -496,14 +640,35 @@ impl Registry {
 
     fn entry(&self, config: ProviderConfig) -> Entry {
         let adapter = match config.adapter.as_str() {
-            runpod::ADAPTER => runpod::Settings::read(0, &config.settings)
+            runpod::ADAPTER if config.secret.is_some() => {
+                runpod::Settings::read(0, &config.settings)
+                    .ok()
+                    .map(|settings| {
+                        Box::new(runpod::Runpod::new(settings, Arc::clone(&self.http)))
+                            as Box<dyn Adapter>
+                    })
+            }
+            claude::ADAPTER => claude::Settings::read(0, &config.settings, &config.contributes)
                 .ok()
+                .filter(|_| {
+                    config.secret.is_some()
+                        || !config.contributes.contains(&Contribution::Offerings)
+                })
                 .map(|settings| {
-                    Box::new(runpod::Runpod::new(settings, Arc::clone(&self.http)))
+                    Box::new(claude::Claude::new(settings, Arc::clone(&self.http)))
                         as Box<dyn Adapter>
                 }),
             _ => None,
         };
+        let members = config
+            .members()
+            .into_iter()
+            .map(|member| MemberStatus {
+                member,
+                state: State::Registered,
+                reason: Some(UNCHECKED.to_owned()),
+            })
+            .collect();
         let status = ProviderStatus {
             name: config.name.clone(),
             adapter: config.adapter.clone(),
@@ -513,6 +678,7 @@ impl Registry {
             reason: Some(UNCHECKED.to_owned()),
             machines: Vec::new(),
             offerings: Vec::new(),
+            members,
         };
         Entry {
             config,
@@ -521,27 +687,50 @@ impl Registry {
         }
     }
 
-    /// Checks every provider that is not Retired: one whose secret does not resolve is
-    /// Registered (`secret-missing`) and is not called; otherwise its adapter checks it and lists
-    /// what it contributes, Ready on success and Failing with the failure's reason otherwise.
+    /// Checks every provider that is not Retired. Each member is Registered (`secret-missing`)
+    /// while its own secret does not resolve and Ready once it does. A provider any of whose
+    /// secrets (its own, its members') does not resolve is Registered (`secret-missing`) and is
+    /// not called; otherwise its adapter checks it and lists what it contributes, Ready on
+    /// success and Failing with the failure's reason otherwise.
     pub fn refresh(&mut self) {
         for entry in &mut self.entries {
             if entry.status.state == State::Retired {
                 continue;
             }
-            let Some(secret) = self.secrets.resolve(&entry.config.secret) else {
+            let mut missing = false;
+            for member in &mut entry.status.members {
+                if self.secrets.resolve(&member.member.secret).is_some() {
+                    member.state = State::Ready;
+                    member.reason = None;
+                } else {
+                    missing = true;
+                    member.state = State::Registered;
+                    member.reason = Some(SECRET_MISSING.to_owned());
+                }
+            }
+            let secret = match &entry.config.secret {
+                Some(name) => match self.secrets.resolve(name) {
+                    Some(secret) => Some(secret),
+                    None => {
+                        missing = true;
+                        None
+                    }
+                },
+                None => None,
+            };
+            if missing {
                 entry
                     .status
                     .set(State::Registered, Some(SECRET_MISSING), Listing::default());
                 continue;
-            };
+            }
             let Some(adapter) = &entry.adapter else {
                 entry
                     .status
                     .set(State::Failing, Some(INVALID_CONFIG), Listing::default());
                 continue;
             };
-            match adapter.verify(&entry.config.contributes, &secret) {
+            match adapter.verify(&entry.config.contributes, secret.as_ref()) {
                 Ok(listing) => entry.status.set(State::Ready, None, listing),
                 Err(failure) => {
                     entry

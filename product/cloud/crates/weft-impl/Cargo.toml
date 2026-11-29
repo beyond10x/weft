@@ -19,6 +19,7 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 uuid = { version = "1", features = ["v4"] }
 weft-api = { path = "../../../../target/generated/crates/weft-api" }
 weft-cloudspec = { path = "../weft-cloudspec" }
+weft-platform = { path = "../weft-platform" }
 weft-control = { path = "../../../../target/generated/crates/weft-control" }
 weft-edge = { path = "../../../../target/generated/crates/weft-edge" }
 weft-system = { path = "../../../../target/generated/crates/weft-system" }
