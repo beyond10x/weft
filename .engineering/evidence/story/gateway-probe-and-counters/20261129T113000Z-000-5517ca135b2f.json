@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T11:30:00Z",
+  "actor": "human:operator",
+  "artifact": "story:gateway-probe-and-counters",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's ask of 2026-11-29 relayed by cloudspec (test the gateway; request counts and status codes); the operator's standing order to decide implementation forks"
+  }
+}
