@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:local-model-runtime
 kind: story
-status: draft
+status: active
 title: A local model runtime part on the host, routed by the gateway; the first real run that needs no credential
 relations:
 - decomposes: epic:model-gateway
@@ -11,14 +11,23 @@ relations:
 - depends_on: story:cloudspec-pin-2dd4ca8
 scope:
 - confidence: cited
+  path: Taskfile.yml
+- confidence: cited
+  path: ess/
+- confidence: cited
   path: product/cloud/crates/weft-bin/src/cloudspec_apply.rs
 - confidence: cited
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
+  path: quality/spec-diff-acknowledgements.json
+- confidence: cited
   path: tests/fixtures/cloudspec/
 - confidence: cited
   path: website/docs/run/
-revision: 6
+revision: 11
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T04:33:01Z", actor: "human:operator", revision: 10}
+- {from: "proposed", to: "active", at: "2026-11-29T04:33:01Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Found
 
