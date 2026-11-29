@@ -629,6 +629,7 @@ components:
         - weft.resources.RestoreVolume
         - weft.resources.DeleteVolumeSnapshot
         - weft.resources.ReportBucketProvisioned
+        - weft.resources.ReportBucketObjects
         - weft.resources.ReportFilesystemProvisioned
         - weft.resources.ReportVolumeProvisioned
         - weft.resources.ReportVolumeSnapshotTaken
@@ -995,6 +996,7 @@ components:
         - weft.resources.BucketCreated
         - weft.resources.BucketDeleted
         - weft.resources.BucketFailed
+        - weft.resources.BucketObjectsReported
         - weft.resources.BucketProvisioned
         - weft.resources.FilesystemCreated
         - weft.resources.FilesystemDeleted

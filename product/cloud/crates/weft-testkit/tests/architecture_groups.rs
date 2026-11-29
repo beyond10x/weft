@@ -153,10 +153,15 @@ fn published(body: &Value, field: &str) -> String {
         .to_owned()
 }
 
-/// The input of `CreateGroup`: group `name` in `formation`, acting in `scope`, inside the part
-/// `site`.
+/// The input of `CreateGroup`: group `name` in `formation`, acting in `scope`, at the top.
 fn create(formation: &str, scope: &str, name: &str) -> Value {
-    json!({"formation_id": formation, "scope_id": scope, "name": name, "summary": "the shop's backend", "parent": "site"})
+    json!({"formation_id": formation, "scope_id": scope, "name": name, "summary": "the shop's backend"})
+}
+
+/// The input of `CreateGroup`: group `name` in `formation`, acting in `scope`, inside the part
+/// `parent`.
+fn create_in(formation: &str, scope: &str, name: &str, parent: &str) -> Value {
+    json!({"formation_id": formation, "scope_id": scope, "name": name, "summary": "the shop's backend", "parent": parent})
 }
 
 /// The input of `RemoveGroup`.
@@ -164,17 +169,19 @@ fn remove(formation: &str, scope: &str, group: &str) -> Value {
     json!({"formation_id": formation, "scope_id": scope, "group_id": group})
 }
 
-/// Acceptance 1: a group created reads back with the values sent; a second of the same name in
-/// the same formation is refused `name-taken`, and in another formation the name is free.
+/// Acceptance 1: a group created reads back with the values sent (its parent the formation's
+/// scope, named by the account, cloudspec 3f39b49); a second of the same name in the same
+/// formation is refused `name-taken`, and in another formation the name is free.
 #[test]
 fn create_group_reads_back_and_a_second_of_the_same_name_is_name_taken() {
     let w = World::new();
+    let scope_name = w.path.account_id.clone();
     let body = w.send(
         &w.caller,
         CREATE_GROUP,
-        &create(&w.site, w.scope(), "backend"),
+        &create_in(&w.site, w.scope(), "backend", &scope_name),
     );
-    assert_eq!(body["outcome"], json!("created"), "{body}");
+    assert_eq!(body["outcome"], json!("created-in-scope"), "{body}");
     let event = &body["published"][0];
     assert_eq!(
         event["event"],
@@ -195,7 +202,7 @@ fn create_group_reads_back_and_a_second_of_the_same_name_is_name_taken() {
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert_eq!(
         groups[0],
-        json!({"group_id": id, "formation_id": w.site, "name": "backend", "summary": "the shop's backend", "parent": "site"}),
+        json!({"group_id": id, "formation_id": w.site, "name": "backend", "summary": "the shop's backend", "parent": scope_name}),
     );
     let row = GroupStorage::get(&w.ports(), &GroupId(Uuid(id.clone()))).expect("the group row");
     assert_eq!(row.data.name.0, "backend");
@@ -310,8 +317,8 @@ fn remove_group_emits_group_removed_and_the_row_is_gone() {
 }
 
 /// Acceptance 2 and outcome 3: every refusal of `RemoveGroup` in declaration order, and no row
-/// deleted. `no-such-group` names the case `unknown-group` answers first (a group no row
-/// carries), so no request reaches it.
+/// deleted. cloudspec 3f39b49 removed `no-such-group` and declares `unknown-group` before
+/// `no-such-formation`, so a missing group answers before a missing formation.
 #[test]
 fn remove_group_answers_each_guard_in_declaration_order() {
     let w = World::new();
@@ -326,10 +333,16 @@ fn remove_group_answers_each_guard_in_declaration_order() {
         "not-callers-scope",
         "NoSuchFormation",
     );
-    // A missing formation answers before a missing group.
+    // A missing group answers before a missing formation.
     refuses(
         &w.caller,
         remove(&mint(), w.scope(), &mint()),
+        "unknown-group",
+        "NoSuchGroup",
+    );
+    refuses(
+        &w.caller,
+        remove(&mint(), w.scope(), &group),
         "no-such-formation",
         "NoSuchFormation",
     );
@@ -381,4 +394,160 @@ fn remove_group_answers_each_guard_in_declaration_order() {
         GroupStorage::get(&w.ports(), &GroupId(Uuid(group))).is_some(),
         "a refusal deleted the group"
     );
+}
+
+/// cloudspec 3f39b49, GroupParentNotAdmitted: a group sits at the top (no parent, `created`), in
+/// a group of its formation (`created-in-group`) or in the formation's scope, named by the
+/// account (`created-in-scope`); a parent that names the group itself is refused `parent-itself`,
+/// and any other name, a group of another formation among them, `unknown-parent`. No refusal
+/// writes a row.
+#[test]
+fn create_group_admits_a_parent_of_its_formation_or_its_scope() {
+    let w = World::new();
+    let scope_name = w.path.account_id.clone();
+    let refused = "GroupParentNotAdmitted";
+
+    let top = w.send(&w.caller, CREATE_GROUP, &create(&w.site, w.scope(), "shop"));
+    assert_eq!(top["outcome"], json!("created"), "{top}");
+    let inner = w.send(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "cart", "shop"),
+    );
+    assert_eq!(inner["outcome"], json!("created-in-group"), "{inner}");
+    let in_scope = w.send(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "ops", &scope_name),
+    );
+    assert_eq!(in_scope["outcome"], json!("created-in-scope"), "{in_scope}");
+    let parents: Vec<(Value, Value)> = w
+        .groups(&w.site)
+        .into_iter()
+        .map(|row| (row["name"].clone(), row["parent"].clone()))
+        .collect();
+    assert!(
+        parents.contains(&(json!("cart"), json!("shop")))
+            && parents.contains(&(json!("ops"), json!(scope_name))),
+        "{parents:?}"
+    );
+
+    w.refuses(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "loop", "loop"),
+        "parent-itself",
+        refused,
+    );
+    w.refuses(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "lost", "nowhere"),
+        "unknown-parent",
+        refused,
+    );
+    let other = w.formation("other");
+    w.group(&other, "elsewhere");
+    w.refuses(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "lost", "elsewhere"),
+        "unknown-parent",
+        refused,
+    );
+    w.refuses(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "lost", "site"),
+        "unknown-parent",
+        refused,
+    );
+}
+
+/// cloudspec 3f39b49: `parent-itself` is an input refusal, after `not-callers-scope` and before
+/// the formation is read; `unknown-parent` is the last branch, after `retired` and `name-taken`.
+#[test]
+fn create_group_reads_the_parent_in_contract_order() {
+    let w = World::new();
+    let refuses = |caller: &Value, input: Value, outcome: &str, error: &str| {
+        w.refuses(caller, CREATE_GROUP, &input, outcome, error);
+    };
+
+    refuses(
+        &w.other,
+        create_in(&w.site, w.scope(), "a", "a"),
+        "not-callers-scope",
+        "NoSuchFormation",
+    );
+    refuses(
+        &w.caller,
+        create_in(&mint(), w.scope(), "a", "a"),
+        "parent-itself",
+        "GroupParentNotAdmitted",
+    );
+    w.group(&w.site, "taken");
+    refuses(
+        &w.caller,
+        create_in(&w.site, w.scope(), "taken", "nowhere"),
+        "name-taken",
+        "GroupNameTaken",
+    );
+    let retired = w.formation("retired");
+    w.retire_formation(&retired);
+    refuses(
+        &w.caller,
+        create_in(&retired, w.scope(), "b", "nowhere"),
+        "retired",
+        "FormationStateConflict",
+    );
+}
+
+/// cloudspec 3f39b49, GroupHoldsGroups: a group that another group of its formation names as its
+/// parent is not removed; once the inner group is removed, it is. A group of another formation
+/// with that parent name holds nothing, and a group of another formation answers
+/// `foreign-group` before what it holds is read.
+#[test]
+fn remove_group_refuses_a_group_that_holds_groups() {
+    let w = World::new();
+    let outer = w.group(&w.site, "outer");
+    let inner_body = w.send(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&w.site, w.scope(), "inner", "outer"),
+    );
+    assert_eq!(
+        inner_body["outcome"],
+        json!("created-in-group"),
+        "{inner_body}"
+    );
+    let inner = published(&inner_body, "group_id");
+    let other = w.formation("other");
+    w.group(&other, "outer");
+    let namesake = w.send(
+        &w.caller,
+        CREATE_GROUP,
+        &create_in(&other, w.scope(), "beside", "outer"),
+    );
+    assert_eq!(namesake["outcome"], json!("created-in-group"), "{namesake}");
+
+    w.refuses(
+        &w.caller,
+        REMOVE_GROUP,
+        &remove(&other, w.scope(), &outer),
+        "foreign-group",
+        "NoSuchGroup",
+    );
+    w.refuses(
+        &w.caller,
+        REMOVE_GROUP,
+        &remove(&w.site, w.scope(), &outer),
+        "holds-groups",
+        "GroupHoldsGroups",
+    );
+
+    let removed = w.send(&w.caller, REMOVE_GROUP, &remove(&w.site, w.scope(), &inner));
+    assert_eq!(removed["outcome"], json!("removed"), "{removed}");
+    let removed = w.send(&w.caller, REMOVE_GROUP, &remove(&w.site, w.scope(), &outer));
+    assert_eq!(removed["outcome"], json!("removed"), "{removed}");
+    assert!(w.groups(&w.site).is_empty());
 }
