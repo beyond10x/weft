@@ -10,8 +10,10 @@
 //!
 //! Steps, in the order [`tick`] runs them: [`replicas`] (R1 level), [`per_node`] (one instance
 //! per node of a placed scope), [`placement`] (the Scheduler's decision step), [`repair`] (R4
-//! level), [`release`] (R1 level: rollout steps completed, releases marked live). A step that
-//! retries a subject waits between its attempts ([`waits`]).
+//! level), [`release`] (R1 level: rollout steps completed, releases marked live),
+//! [`scale_refusal`] (the level step of component `control` of cloudspec: the open scale requests
+//! of a pool whose machine failed refused). A step that retries a subject waits between its
+//! attempts ([`waits`]).
 
 use serde_json::Value;
 use weft_impl::{Ports, System};
@@ -25,6 +27,7 @@ pub mod placement;
 pub mod release;
 pub mod repair;
 pub mod replicas;
+pub mod scale_refusal;
 pub mod waits;
 
 /// What a tick's steps read besides the system's views.
@@ -65,6 +68,7 @@ pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
     sent.extend(placement::tick(system, context));
     sent.extend(repair::tick(system, context));
     sent.extend(release::tick(system, context));
+    sent.extend(scale_refusal::tick(system, context));
     sent
 }
 

@@ -10,16 +10,19 @@
 //!    `below-runtime-isolation` (story:cloud-blocks-layer-refactor-pin: the checks of the
 //!    formation, environment, revision and component are `weft.architecture.AssignWorkload`'s,
 //!    the workload names only its component-level `identity`);
-//! 3. the external branches ahead of `defined`, decided from the `weft.artifacts.Artifact` row
+//! 3. `identity-held` (cloudspec 74a1185, `story:workload-identity-unique`): a `Defined` workload
+//!    of the same scope holds the identity; nothing is written. A new revision retires the holder
+//!    first (`weft.workloads.RetireWorkload`; the apply route `replace` of `weft-bin`);
+//! 4. the external branches ahead of `defined`, decided from the `weft.artifacts.Artifact` row
 //!    of the same store: `no-artifact`, `artifact-foreign` (registered to another scope),
 //!    `artifact-revoked`, `artifact-kind` (an artifact kind other than the package kind, the
 //!    same variant name);
-//! 4. the external branch `over-quota` of the outcome group `quota`, decided from the rows of
+//! 5. the external branch `over-quota` of the outcome group `quota`, decided from the rows of
 //!    the same store ([`crate::quota::exceeded_alone`]): the claims of one instance of the
 //!    workload alone would take the scope's quota, or a quota above it, past its limit. What the
 //!    scope's live instances hold does not count; `CreateInstance` asks for each instance. It
 //!    is answered before `defined`, the branch the contract takes "otherwise" (its default);
-//! 5. `defined`: a `Defined` workload with the values sent.
+//! 6. `defined`: a `Defined` workload with the values sent.
 
 use crate::behaviour::{ArtifactStorage, Context, RuntimeStorage, WorkloadStorage};
 use weft_types::artifacts::{ArtifactKind, ArtifactState};
@@ -29,7 +32,7 @@ use weft_types::shared::{IsolationLevel, WorkloadId};
 use weft_types::workloads::obligations::DefineWorkloadBehavior;
 use weft_types::workloads::{
     ArtifactIsRevoked, ArtifactKindMismatch, ArtifactNotFound, BoxPackageKind, Check, CheckKind,
-    DefineWorkload, DefineWorkloadOutcome, InvalidCheck, InvalidRestartPolicy,
+    DefineWorkload, DefineWorkloadOutcome, IdentityHeld, InvalidCheck, InvalidRestartPolicy,
     IsolationBelowMinimum, NoMainProcess, NotFound, PackageKind, ProcessRole, QuotaExceeded,
     RestartPolicy, RunAsMissing, RuntimeIsRetired, RuntimeKindUnsupported, RuntimeNotFound,
     RuntimeState, SettingsShapeMismatch, ShapeKind, ShapeSettings, SpecKindNotRunnable,
@@ -121,6 +124,15 @@ impl DefineWorkloadBehavior for Ports {
         if below(input.isolation, runtime.data.minimum_isolation) {
             return Ok(DefineWorkloadOutcome::BelowRuntimeIsolation {
                 error: IsolationBelowMinimum,
+            });
+        }
+        if WorkloadStorage::list(self).iter().any(|workload| {
+            workload.state == WorkloadState::Defined
+                && workload.data.scope_id == input.scope_id
+                && workload.data.identity == input.identity
+        }) {
+            return Ok(DefineWorkloadOutcome::IdentityHeld {
+                error: IdentityHeld,
             });
         }
 

@@ -321,6 +321,9 @@ errors:
   # weft@6798e7d:ess/5-runtime/scheduling.yaml:505
   - name: weft.scheduling.ScaleAlreadyRequested
     summary: A scale-down of this node is requested already and not yet answered.
+  # story:level-steps: RecordScaleRefused names its reason.
+  - name: weft.scheduling.ReasonRequired
+    summary: A refused scale request is recorded with the reason it was refused, and none was given.
 
 events:
   # weft@6798e7d:ess/5-runtime/scheduling.yaml:509
@@ -669,6 +672,7 @@ commands:
           entity: weft.scheduling.SchedulingRequest
           where:
             all:
+              - "defined(gang_id)"
               - "gang_id == input.gang_id"
               - {state: [Unschedulable]}
           exists: true
@@ -681,7 +685,7 @@ commands:
           ended_at: {generated: true}
         affects:
           - entity: weft.scheduling.SchedulingRequest
-            where: {all: ["gang_id == input.gang_id", "state == Pending"]}
+            where: {all: ["defined(gang_id)", "gang_id == input.gang_id", "state == Pending"]}
             moves: weft.scheduling.SchedulingRequest.place
         emits: [weft.scheduling.GangBound]
         payload:
@@ -709,7 +713,7 @@ commands:
           ended_at: {generated: true}
         affects:
           - entity: weft.scheduling.SchedulingRequest
-            where: {all: ["gang_id == input.gang_id", "state == Pending"]}
+            where: {all: ["defined(gang_id)", "gang_id == input.gang_id", "state == Pending"]}
             moves: weft.scheduling.SchedulingRequest.declare_unschedulable
             sets:
               unschedulable_reason: GangIncomplete
@@ -754,7 +758,7 @@ commands:
         when_related: {via: input.for_request, predicate: state != Unschedulable}
         error: weft.scheduling.ScaleNotNeeded
       - name: quota-bound
-        when_related: {via: input.for_request, predicate: unschedulable_reason == QuotaExceeded}
+        when_related: {via: input.for_request, predicate: {all: [defined(unschedulable_reason), unschedulable_reason == QuotaExceeded]}}
         error: weft.scheduling.QuotaExceeded
       - name: pool-deleted
         when_related: {via: input.node_pool_id, predicate: state != Active}
@@ -792,7 +796,7 @@ commands:
       - name: already-requested
         when_related:
           entity: weft.scheduling.ScaleRequest
-          where: {all: ["node_id == input.node_id", "state == Requested"]}
+          where: {all: ["defined(node_id)", "node_id == input.node_id", "state == Requested"]}
           exists: true
         error: weft.scheduling.ScaleAlreadyRequested
       # The node's existence and pool (weft.infrastructure.Node node_pool_id) and the pool's bounds
@@ -861,13 +865,20 @@ commands:
         error: weft.scheduling.StateConflict
 
   # weft@6798e7d:ess/5-runtime/scheduling.yaml:1694
+  # story:level-steps: the input is `reason`, as the level step of the control component reads it
+  # from a row of ScaleRequestsOfFailedPools, where `detail` names the request's own field. A
+  # field a view reads through a reference is Optional in ess 0.99.18 even where the view's filter
+  # holds it defined, so `reason` is Optional here and a request without one is refused.
   - name: weft.scheduling.RecordScaleRefused
     naming:
       display: Record a scale request refused
     input:
       - {name: scale_id, type: weft.shared.ScaleRequestId}
-      - {name: detail, type: String}
+      - {name: reason, type: Optional<String>}
     outcomes:
+      - name: no-reason
+        when: not defined(input.reason)
+        error: weft.scheduling.ReasonRequired
       - name: no-such-scale
         unknown_instance: true
         error: weft.scheduling.NotFound
@@ -876,12 +887,12 @@ commands:
         instance: scale_id
         sets:
           answered_at: {generated: true}
-          detail: input.detail
+          detail: input.reason
         emits: [weft.scheduling.ScaleRefused]
         payload:
           weft.scheduling.ScaleRefused:
             scale_id: input.scale_id
-            detail: input.detail
+            detail: input.reason
       - name: wrong-state
         wrong_state: true
         error: weft.scheduling.StateConflict
@@ -992,3 +1003,18 @@ views:
       - {name: answered_at, type: Optional<Timestamp>}
       - {name: detail, type: Optional<String>}
       - {name: state, type: weft.scheduling.ScaleRequest.State}
+
+  # story:level-steps: the open scale requests of a pool whose machine the provider could not make
+  # (weft.infrastructure.NodePool machine_failure), with the reason the provider gave. The
+  # level step of the control component (blocks/components.yaml) runs RecordScaleRefused once per
+  # row; a refused request leaves the view, so the rounds end.
+  - name: weft.scheduling.ScaleRequestsOfFailedPools
+    source: weft.scheduling.ScaleRequest
+    consistency: read_your_writes
+    filter: {all: [state == Requested, defined(node_pool_id.machine_failure)]}
+    fields:
+      - {name: scale_id, type: weft.shared.ScaleRequestId}
+      - {name: node_pool_id, type: weft.shared.NodePoolId}
+      - name: reason
+        type: Optional<String>
+        field: {related: {via: node_pool_id, field: machine_failure}}

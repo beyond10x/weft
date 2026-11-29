@@ -613,7 +613,8 @@ fn a_member_with_a_cap_of_one_serves_invocations_one_after_the_other() {
 /// and its `remaining` by the tokens spent, and records what it spent; a session that is not
 /// bound, or bound to another member, is refused `not_bound`. Expiring a session bound within the
 /// pool's idle limit of 30 minutes is refused `not_idle`; one bound longer ago expires to `Ended`
-/// and lowers `live` only. `BindSession` takes `used_at`.
+/// and lowers `live` only. `BindSession` takes an optional `used_at` (cloudspec 74a1185); a
+/// session bound without one is not idle.
 #[test]
 fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
     let now = now();
@@ -655,8 +656,11 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
     );
     // An unknown session is not bound either.
     refused(command("EndSession", end("nope", "a", 10, 1)), "not_bound");
-    // BindSession without used_at does not read.
-    let (status, answer) = command("BindSession", json!({"session_id": "s1", "model": "m@1"}));
+    // A used_at that is not a count of seconds does not read.
+    let (status, answer) = command(
+        "BindSession",
+        json!({"session_id": "s1", "model": "m@1", "used_at": "now"}),
+    );
     assert_eq!(
         (status, &answer["error"]),
         (400, &json!("bad_input")),
@@ -754,6 +758,68 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
         "not_pending",
     );
     assert_eq!(host.member("a")["live"], 0);
+
+    // cloudspec 74a1185: `used_at` is Optional. A session bound without it (as the level step of
+    // credential-pool binds) has no `used_at`, and ExpireSession does not take it as idle.
+    for (session, used_at) in [("s3", None), ("s4", Some(Value::Null))] {
+        command(
+            "OpenSession",
+            json!({"session_id": session, "model": "m@1"}),
+        );
+        let mut bind = json!({"session_id": session, "model": "m@1"});
+        if let Some(used_at) = used_at {
+            bind["used_at"] = used_at;
+        }
+        let (status, bound) = command("BindSession", bind);
+        assert_eq!(
+            (status, &bound["outcome"]),
+            (200, &json!("bound")),
+            "{bound}"
+        );
+        assert_eq!(bound["row"]["used_at"], Value::Null, "{bound}");
+        let member = bound["row"]["member_id"].clone();
+        refused(
+            command(
+                "ExpireSession",
+                json!({"session_id": session, "member_id": member}),
+            ),
+            "not_idle",
+        );
+    }
+}
+
+/// cloudspec 74a1185 (`story:level-steps`) gives component `credential-pool` a level step,
+/// `weft.credentials.PendingSessions` -> `weft.credentials.BindSession` as `weft.actors.Instance`
+/// every `PT1S`. The pool runs no level step: it refuses this one by name, as the ESS generators
+/// of 0.99.18 refuse a step (`step_loop_deferred`, with its form, component, command and actor),
+/// on its standard error before it listens; a `Pending` session stays `Pending` until a caller
+/// sends `BindSession`.
+#[test]
+fn the_pool_refuses_the_level_step_of_credential_pool_by_name() {
+    let dir = TempDir::new();
+    let log = dir.path().join("pool.log");
+    let pool = Program::start(
+        POOL,
+        &["--listen".into(), "127.0.0.1:0".into()],
+        &[],
+        log.clone(),
+    );
+    let text = std::fs::read_to_string(&log).expect("the pool's log reads");
+    let refusal = "credential-pool: refused step_loop_deferred: form level, component \
+                   credential-pool, view weft.credentials.PendingSessions, command \
+                   weft.credentials.BindSession, actor weft.actors.Instance, every PT1S";
+    assert!(
+        text.lines().any(|line| line == refusal),
+        "no refusal line in {text:?}"
+    );
+    let base = pool.url();
+    post(
+        &base,
+        "/commands/OpenSession",
+        &json!({"session_id": "s1", "model": "m@1"}),
+    );
+    let (_, sessions) = get(&base, "/views/Sessions");
+    assert_eq!(sessions[0]["state"], "Pending", "{sessions}");
 }
 
 /// A request with neither `Content-Length` nor `Transfer-Encoding` has no body (RFC 9112 § 6.3):

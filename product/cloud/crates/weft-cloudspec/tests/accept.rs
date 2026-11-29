@@ -417,8 +417,8 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(accepted("snippet").placement("jobs"), None);
 }
 
-/// cloudspec 0b54f0c (`story:local-model-runtime`, `story:binding-environment`): the
-/// model-gateway-host golden carries its binding `model-gateway-host-a`, which gives each of the
+/// cloudspec 0b54f0c, unchanged at 74a1185 (`story:local-model-runtime`,
+/// `story:binding-environment`): the model-gateway-host golden carries its binding `model-gateway-host-a`, which gives each of the
 /// three processes (gateway, local-models, pool) its command, the pool its environment file and
 /// local-models the variable `MODELS_DIR`; cloudspec maps all 25 objects, the three commands, the
 /// pool's environment file and the variable with `source: binding`, and writes the variable into

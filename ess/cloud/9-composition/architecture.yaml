@@ -1225,7 +1225,7 @@ commands:
         error: weft.architecture.EnvironmentStateConflict
       - name: not-yet
         when_subject:
-          predicate: expires_at > now
+          predicate: {all: [defined(expires_at), expires_at > now]}
         error: weft.architecture.EnvironmentStateConflict
       - name: expired
         moves: weft.architecture.Environment.retire

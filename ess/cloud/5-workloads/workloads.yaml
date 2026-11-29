@@ -718,8 +718,16 @@ entities:
   # Sketch lines 205-211: "Three independent axes: Package, Shape, Claims", for one component (section
   # 3 line 164). One Workload is one component of one formation revision applied to one
   # environment.
-  # OPEN: whether a workload belongs to a FormationRevision (immutable) or to the live release of an
-  # environment. Smallest answer: a new revision defines a new workload and retires the old one.
+  # story:workload-identity-unique: a workload belongs to one revision. A new revision first
+  # retires the workload that holds the identity (RetireWorkload), then defines its own
+  # (DefineWorkload). An identity is held by at most one Defined workload of a scope:
+  # DefineWorkload refuses one a Defined workload of the scope holds (IdentityHeld). DefineWorkload
+  # is the only command that creates a workload, `scope_id` and `identity` are never changed, and
+  # Retired is terminal, so that refusal keeps the rule.
+  # OPEN (ESS gap): the rule "no two Defined workloads of one scope share an identity" is not
+  # written as an invariant below. An entity invariant reads its own row only; a quantifier over
+  # the rows of an entity (`in: {entity: weft.workloads.Workload}`) is refused there
+  # (ESS-ENTITY-009, ess 0.99.14). The invariant goes here when ESS reads other rows in one.
   # cloudspec (layer rule): which revision, environment and component a workload realizes is the
   # composition's record (weft.architecture.ComponentWorkload, layer 9), not a field here.
   # weft@6798e7d:ess/4-applications/workloads.yaml:394
@@ -1510,6 +1518,11 @@ errors:
     summary: >-
       The workload asks for isolation None and names no host user to run as (run_as), and nothing
       was defined.
+  # story:workload-identity-unique: one Defined workload per identity in a scope.
+  - name: weft.workloads.IdentityHeld
+    summary: >-
+      A Defined workload of the scope already holds this identity; retire it first, and nothing
+      was defined.
 
   # weft@6798e7d:ess/4-applications/workloads.yaml:1350
   - name: weft.workloads.SpecKindNotRunnable
@@ -2254,6 +2267,19 @@ commands:
                   - input.isolation: {in: [ProcessSandbox, None]}
               - all: [minimum_isolation == ProcessSandbox, input.isolation == None]
         error: weft.workloads.IsolationBelowMinimum
+      # story:workload-identity-unique: an identity is held by at most one Defined workload of a
+      # scope. A new revision retires the workload that holds it (RetireWorkload) and then defines
+      # its own; a Retired workload holds no identity.
+      - name: identity-held
+        when_related:
+          entity: weft.workloads.Workload
+          where:
+            all:
+              - scope_id == input.scope_id
+              - identity == input.identity
+              - state == Defined
+          exists: true
+        error: weft.workloads.IdentityHeld
       # The artifact is held by the artifacts domain (weft.artifacts); an external check answers
       # after every check on this domain's own records.
       # Kept external, though the fact is a row of weft.artifacts (layer 4): with these four as
@@ -2323,7 +2349,8 @@ commands:
             shape: input.shape
             isolation: input.isolation
 
-  # Sketch lines 205-211; a new revision retires the workload it replaces (OPEN on Workload).
+  # Sketch lines 205-211; a new revision retires the workload it replaces before it defines its
+  # own under the same identity (see Workload).
   # weft@6798e7d:ess/4-applications/workloads.yaml:2288
   - name: weft.workloads.RetireWorkload
     naming:
@@ -3201,7 +3228,7 @@ commands:
         when_subject: {predicate: not defined(backoff_until)}
         error: weft.workloads.StateConflict
       - name: not-yet
-        when_subject: {predicate: backoff_until > now}
+        when_subject: {predicate: {all: [defined(backoff_until), backoff_until > now]}}
         error: weft.workloads.DeadlineNotReached
       - name: ended
         updates: weft.workloads.Service
