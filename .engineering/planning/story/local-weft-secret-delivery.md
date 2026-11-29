@@ -18,12 +18,14 @@ scope:
 - confidence: cited
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
+  path: quality/spec-diff-acknowledgements.json
+- confidence: cited
   path: tools/check.d/47-local-weft-selftest.sh
 - confidence: cited
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:27:07Z", actor: "human:operator", revision: 9}
 - {from: "proposed", to: "active", at: "2026-11-29T10:27:07Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"approval":1}}}
