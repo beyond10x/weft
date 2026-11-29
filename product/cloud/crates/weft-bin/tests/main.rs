@@ -138,13 +138,21 @@ mod docs_site {
 
         /// `GET path`: the status, the content type and the body.
         fn get(&self, path: &str) -> (u16, String, Vec<u8>) {
+            self.get_accepting(path, None)
+        }
+
+        /// `GET path` with the header `Accept: <accept>` where one is given.
+        fn get_accepting(&self, path: &str, accept: Option<&str>) -> (u16, String, Vec<u8>) {
+            let accept = accept
+                .map(|accept| format!("Accept: {accept}\r\n"))
+                .unwrap_or_default();
             let mut stream = TcpStream::connect(self.address).expect("the host accepts");
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
                 .expect("a read timeout");
             write!(
                 stream,
-                "GET {path} HTTP/1.1\r\nHost: weft\r\nConnection: close\r\n\r\n"
+                "GET {path} HTTP/1.1\r\nHost: weft\r\n{accept}Connection: close\r\n\r\n"
             )
             .expect("the request is sent");
             let mut answer = Vec::new();
@@ -295,6 +303,202 @@ mod docs_site {
         let (status, _, body) = host.get("/docs/weft-api");
         assert_eq!(status, 200);
         assert_eq!(text(&body), weft_api::DOCS);
+    }
+
+    /// What a browser sends in `Accept`.
+    const BROWSER: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+    /// The three routes of the two documents, each with its Markdown.
+    fn documents() -> [(&'static str, String); 3] {
+        [
+            (
+                "/docs",
+                format!("{}\n\n{}", weft_api::DOCS, weft_control::DOCS),
+            ),
+            ("/docs/weft-api", weft_api::DOCS.to_owned()),
+            ("/docs/weft-control", weft_control::DOCS.to_owned()),
+        ]
+    }
+
+    /// The domain pages of the generated documentation: the route each is served at and the
+    /// Markdown line that names its domain (`` `weft.access` is one of weft's bounded contexts``).
+    fn domain_pages() -> Vec<(String, String)> {
+        weft_api::DOCS
+            .lines()
+            .chain(weft_control::DOCS.lines())
+            .filter(|line| line.contains("` is one of weft's bounded contexts"))
+            .map(|line| {
+                let domain = line
+                    .strip_prefix('`')
+                    .and_then(|rest| rest.split('`').next())
+                    .expect("the line starts with the domain");
+                (
+                    format!("/docs/{}", domain.replace('.', "-")),
+                    line.to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// The value of every `href` attribute of `html`.
+    fn hrefs(html: &str) -> Vec<String> {
+        html.split("href=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .map(|href| href.replace("&amp;", "&"))
+            .collect()
+    }
+
+    /// `GET /docs` (and each document alone) from a browser: HTML rendered from the Markdown,
+    /// with every heading of it, no script or style from elsewhere, and links that each answer
+    /// `200` on this host and land on an `id` of the page they name.
+    #[test]
+    fn a_browser_gets_the_docs_as_html_whose_every_link_answers() {
+        let scratch = Scratch::new();
+        let host = Host::start(&scratch, &[]);
+        let mut targets = std::collections::BTreeMap::<String, Vec<String>>::new();
+        let mut sources: Vec<(String, String)> = documents()
+            .into_iter()
+            .map(|(path, markdown)| (path.to_owned(), markdown))
+            .collect();
+        for (route, _) in domain_pages() {
+            let (_, _, body) = host.get_accepting(&route, Some("text/markdown"));
+            sources.push((route, text(&body)));
+        }
+        for (path, markdown) in &sources {
+            let path = path.as_str();
+            let (status, content_type, body) = host.get_accepting(path, Some(BROWSER));
+            assert_eq!(status, 200, "{path}");
+            assert_eq!(content_type, "text/html; charset=utf-8", "{path}");
+            let html = text(&body);
+            assert!(html.starts_with("<!DOCTYPE html>"), "{path}");
+            assert!(html.contains("<h1"), "{path}: no <h1>");
+            for title in markdown.lines().filter_map(|line| line.strip_prefix("# ")) {
+                assert!(
+                    html.contains(&format!(">{title}</h1>")),
+                    "{path}: the heading `{title}` is not rendered"
+                );
+            }
+            for outside in ["<script", "<link", "<img", "<iframe", "<object", "<embed"] {
+                assert!(
+                    !html.contains(outside),
+                    "{path}: the page holds `{outside}`"
+                );
+            }
+            let (head, _) = html.split_once("<body").expect("the page has a body");
+            assert_eq!(html.matches("<style").count(), 1, "{path}: one stylesheet");
+            for outside in ["@import", "url("] {
+                assert!(
+                    !head.contains(outside),
+                    "{path}: the stylesheet holds `{outside}`"
+                );
+            }
+            for href in hrefs(&html) {
+                assert!(
+                    !href.contains(".md"),
+                    "{path}: a link to a Markdown file is left: {href}"
+                );
+                let (page, fragment) = match href.split_once('#') {
+                    Some((page, fragment)) => (page.to_owned(), Some(fragment.to_owned())),
+                    None => (href.clone(), None),
+                };
+                if page.is_empty() {
+                    let fragment = fragment.expect("an empty link has a fragment");
+                    assert!(
+                        html.contains(&format!("id=\"{fragment}\"")),
+                        "{path}: #{fragment} names no heading of the page"
+                    );
+                    continue;
+                }
+                assert!(
+                    page == "/docs" || page.starts_with("/docs/"),
+                    "{path}: {href} is not a docs route of the host"
+                );
+                targets.entry(page).or_default().extend(fragment);
+            }
+        }
+        assert!(
+            targets.contains_key("/docs/weft-scope") && targets.contains_key("/docs"),
+            "{:?}",
+            targets.keys().collect::<Vec<_>>()
+        );
+        for (page, fragments) in &targets {
+            let (status, content_type, body) = host.get_accepting(page, Some(BROWSER));
+            assert_eq!(status, 200, "{page}: {}", text(&body));
+            assert_eq!(content_type, "text/html; charset=utf-8", "{page}");
+            let html = text(&body);
+            for fragment in fragments {
+                assert!(
+                    html.contains(&format!("id=\"{fragment}\"")),
+                    "{page}#{fragment} names no heading of {page}"
+                );
+            }
+        }
+    }
+
+    /// A tool that asks for Markdown, or does not ask for HTML, gets the Markdown verbatim.
+    #[test]
+    fn a_tool_gets_the_docs_as_markdown() {
+        let scratch = Scratch::new();
+        let host = Host::start(&scratch, &[]);
+        for accept in [
+            Some("text/markdown"),
+            None,
+            Some("*/*"),
+            Some("application/json"),
+            Some("text/markdown, text/html;q=0.5"),
+            Some("text/html;q=0"),
+        ] {
+            for (path, markdown) in documents() {
+                let (status, content_type, body) = host.get_accepting(path, accept);
+                assert_eq!(status, 200, "{path} {accept:?}");
+                assert_eq!(
+                    content_type, "text/markdown; charset=utf-8",
+                    "{path} {accept:?}"
+                );
+                assert!(
+                    text(&body) == markdown,
+                    "{path} {accept:?}: not the Markdown"
+                );
+            }
+        }
+    }
+
+    /// Every domain page the documents link to has a route of its own, in Markdown and HTML;
+    /// a host with a documentation site keeps them.
+    #[test]
+    fn every_domain_page_has_a_route_of_its_own() {
+        let scratch = Scratch::new();
+        let site = fixture(&scratch);
+        let pages = domain_pages();
+        assert!(pages.len() > 20, "{pages:?}");
+        for args in [&[][..], &["--docs-dir", site.to_str().expect("UTF-8")]] {
+            let host = Host::start(&scratch, args);
+            for (route, line) in &pages {
+                let (status, content_type, body) = host.get_accepting(route, Some("text/markdown"));
+                assert_eq!(status, 200, "{args:?} {route}: {}", text(&body));
+                assert_eq!(content_type, "text/markdown; charset=utf-8", "{route}");
+                let markdown = text(&body);
+                assert!(markdown.contains(line.as_str()), "{route}: not its page");
+                assert_eq!(
+                    markdown
+                        .matches(" is one of weft's bounded contexts")
+                        .count(),
+                    1,
+                    "{route}: more than one page"
+                );
+                assert!(
+                    weft_api::DOCS.contains(markdown.trim())
+                        || weft_control::DOCS.contains(markdown.trim()),
+                    "{route}: not a part of the generated Markdown"
+                );
+                let (status, content_type, _) = host.get_accepting(route, Some(BROWSER));
+                assert_eq!(status, 200, "{args:?} {route}");
+                assert_eq!(content_type, "text/html; charset=utf-8", "{route}");
+            }
+            let (status, _, _) = host.get_accepting("/docs/weft-no-such-domain", Some(BROWSER));
+            assert_eq!(status, 404, "{args:?}");
+        }
     }
 
     #[test]

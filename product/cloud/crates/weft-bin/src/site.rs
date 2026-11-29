@@ -10,9 +10,9 @@
 //!   path, a symbolic link to a file outside it), a file that does not exist and a directory
 //!   without `index.html` are answered `404`.
 //!
-//! `/docs/weft-api` and `/docs/weft-control` are not the site's: they keep their markdown answers
-//! ([`crate::contract`]). Without `--docs-dir` the site is not consulted and `/docs` is the
-//! contract's markdown, as before.
+//! `/docs/weft-api`, `/docs/weft-control` and the route of each domain page are not the site's:
+//! they keep their answers ([`crate::docs`]). Without `--docs-dir` the site is not consulted and
+//! `/docs` is the generated documentation of both surfaces, as before.
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,6 @@ use crate::Reply;
 
 /// The path the site is served under.
 pub const PREFIX: &str = "/docs";
-
-/// The paths under [`PREFIX`] the contract answers, with or without a site.
-const CONTRACT_PATHS: [&str; 2] = ["/docs/weft-api", "/docs/weft-control"];
 
 /// A built documentation site in a directory.
 #[derive(Debug)]
@@ -54,7 +51,7 @@ impl Site {
     pub fn answer(&self, request: &Request) -> Option<Reply> {
         let rest = request.path.strip_prefix(PREFIX)?;
         if !(rest.is_empty() || rest.starts_with('/'))
-            || CONTRACT_PATHS.contains(&request.path.as_str())
+            || (request.path != PREFIX && crate::docs::docs().serves(&request.path))
         {
             return None;
         }
