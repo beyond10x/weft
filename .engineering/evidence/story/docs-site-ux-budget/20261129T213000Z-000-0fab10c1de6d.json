@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T21:30:00Z",
+  "actor": "human:operator",
+  "artifact": "story:docs-site-ux-budget",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "beyond10x rule Tests stay fast: a step over the budget is a defect fixed before the next feature"
+  }
+}

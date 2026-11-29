@@ -31,17 +31,21 @@
 # workload a replacing apply retired. Then, with the curl stub answering from fixture files
 # (story local-weft-secret-delivery): status prints each provider and member with state, reason
 # and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the
-# credentials members of the providers file (claude-token-a/b, and claude-token-c once for each of
-# its two models as claude-token-c.<model>, provider_id claude) to the copied members file once,
-# and, for each secret the submission grants (model-credential-a/b to gateway, cloudspec 7cc0c24),
-# sends CreateSecret of kind Platform once and no GrantSecret (the apply grants them), writing each
-# identity to tenant.env, and names each member's secret no grant names once (claude-token-a/b/c);
+# credentials members of the providers file (claude-token-a/b, claude-token-c once for each of
+# its two models as claude-token-c.<model>, and claude-acct0 of a member named by account,
+# provider_id claude) to the copied members file once, and, for each secret the submission grants
+# (model-credential-a/b to gateway, cloudspec 7cc0c24), sends CreateSecret of kind Platform once
+# and no GrantSecret (the apply grants them), writing each identity to tenant.env, and names each
+# member's secret once, as granted with the Active grant it holds or as not granted yet: the
+# control host grants it (story claude-member-secrets), and this script sends no grant of it;
 # a second apply sends none of them and adds no member again; an Enabled
 # version entered since applies the same file again, and one already applied does not; an
 # existing environment file of gateway refuses the apply. A providers file whose runpod entry
 # names a pod adds the grant of runpod-api-key to gateway as RUNPOD_API_KEY to the submission,
 # makes that secret once and applies the changed submission; one with no pod adds none (story
-# runpod-key-to-gateway). No apply starts or stops a unit (the
+# runpod-key-to-gateway). A pod that names key_secret adds the grant of that secret as its
+# variable (pod-a-vllm-key as POD_A_VLLM_KEY) the same way, and a key_secret that is no DNS label
+# refuses the apply before it plans (story runpod-pod-command). No apply starts or stops a unit (the
 # control host has no --secret-scope since cloudspec 7cc0c24); a part of the applied release whose
 # instance failed applies the same file again (story state-upgrade-and-restart). probe sends the
 # gateway's POST /probe for each listed model or the one given, prints status, route, member and
@@ -61,12 +65,14 @@ cases=0
 rm -rf "$fx"
 mkdir -p "$fx/bin" "$fx/models" "$fx/bare"
 # The providers file of every case but the choice of the file: Runpod, and Claude with two members
-# of one model each and one member of two models.
+# of one model each, one member of two models and one member named by account (its secret
+# claude-acct0; the label is made up).
 printf '%s\n' '[{"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"], "secret": "runpod-api-key"},
  {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {"members": [
   {"secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4},
   {"secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4},
-  {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2}]}}]' > "$fx/providers.json"
+  {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2},
+  {"account": "acct0", "model": "claude-sonnet-5-5", "cap": 1}]}}]' > "$fx/providers.json"
 local_providers=$fx/providers.json
 # A PATH with no ollama: the tools the script runs before step 0 of apply, and nothing else.
 for tool in dirname basename id grep cat sed; do
@@ -312,21 +318,25 @@ run "apply makes the granted secrets" 0 apply "$architecture" "$binding" && {
   # the submission names their secrets.
   for t in a b; do
     has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
-    has "apply adds the providers' members" "member secret claude-token-$t: no grant names it, so gateway does not get it" "$out"
+    has "apply adds the providers' members" "member secret claude-token-$t: not granted yet: the control host grants it to gateway" "$out"
   done
   # A member of two models: one member of the pool per model, its secret named once.
   for m in opus haiku; do
     has "apply adds a member of two models" "provider claude: member claude-token-c.claude-$m-5-5 (model claude-$m-5-5, cap 2) added to the members of the pool" "$out"
   done
-  [ "$(printf '%s\n' "$out" | grep -c 'member secret claude-token-c: no grant names it')" = 1 ] ||
+  [ "$(printf '%s\n' "$out" | grep -c 'member secret claude-token-c: not granted yet')" = 1 ] ||
     { echo "FAIL: apply adds a member of two models: claude-token-c is not named once: $out"; fail=1; }
+  # A member named by account: its secret is claude-<account>, which the control host makes and
+  # grants; this script makes no secret and sends no grant of it.
+  has "apply adds a member named by account" "provider claude: member claude-acct0 (model claude-sonnet-5-5, cap 1) added to the members of the pool" "$out"
+  has "apply adds a member named by account" "member secret claude-acct0: not granted yet" "$out"
 }
 # provider_members <case>: the copied members file holds the two members of the file and the four
 # of the provider claude (claude-token-c once per model), each once, with its provider_id.
 provider_members() {
   cases=$((cases + 1))
   pm=$(jq -c '[.[] | [.member_id, .secret, .model, .cap, .provider_id]]' "$state/apply/model-gateway-host.members.json" 2> /dev/null)
-  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"],["claude-token-c.claude-opus-5-5","claude-token-c","claude-opus-5-5",2,"claude"],["claude-token-c.claude-haiku-5-5","claude-token-c","claude-haiku-5-5",2,"claude"]]' ] ||
+  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"],["claude-token-c.claude-opus-5-5","claude-token-c","claude-opus-5-5",2,"claude"],["claude-token-c.claude-haiku-5-5","claude-token-c","claude-haiku-5-5",2,"claude"],["claude-acct0","claude-acct0","claude-sonnet-5-5",1,"claude"]]' ] ||
     { echo "FAIL: $1: the copied members file holds $pm"; fail=1; }
 }
 provider_members "the first apply"
@@ -339,6 +349,7 @@ for want in '"scope": "Platform"' '"name": "model-credential-a"' '"name": "model
   has "the secrets" "$want" "$made"
 done
 lacks "the secrets" "claude-token" "$made"
+lacks "the secrets" "claude-acct0" "$made"
 # The runpod entry names no pod: no grant of its key (story runpod-key-to-gateway).
 lacks "the secrets" "runpod-api-key" "$made"
 lacks "the first apply" "runpod-api-key" "$out"
@@ -390,15 +401,17 @@ run "an apply with the same value" 0 apply "$architecture" "$binding" && has "an
 
 # A state upgraded from before the platform mark (weft-impl storage::upgrade): claude-token-a is a
 # Platform secret with the grant an earlier local-weft.sh sent to the gateway, kept; claude-token-b
-# has none. The kept grant is named and its secret's versions are read like a granted one's; the
-# other is named as not granted. No grant is sent.
+# has none. The Active grant is named (whoever wrote it: an earlier build, or the control host
+# since story claude-member-secrets) and its secret's versions are read like a granted one's; the
+# other is named as not granted yet. No grant is sent.
 answer /weft/views/Secrets?scope_id=s-1 '{"rows": [{"secret_id": "sec-ca", "name": "claude-token-a", "scope": "Platform", "state": "Active"}]}'
 answer /weft/views/SecretGrants?secret_id=sec-ca '{"rows": [{"grant_id": "g-ca", "secret_id": "sec-ca", "identity": "w/f/e/gateway", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Active"}, {"grant_id": "g-old", "secret_id": "sec-ca", "identity": "w/f/e/old", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Revoked"}]}'
 answer /weft/views/SecretVersions?secret_id=sec-ca '{"rows": []}'
 : > "$fx/calls"
 run "an apply on an upgraded state" 0 apply "$architecture" "$binding" && {
-  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build" "$out"
-  has "an apply on an upgraded state" "member secret claude-token-b: no grant names it, so gateway does not get it" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A" "$out"
+  lacks "an apply on an upgraded state" "earlier build" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-b: not granted yet" "$out"
   lacks "an apply on an upgraded state" "w/f/e/old" "$out"
   has "an apply on an upgraded state" "not submitted again" "$out"
 }
@@ -434,6 +447,35 @@ done
 has "an apply with a pod named" '"name": "runpod-api-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
 grep -qx secret_runpod_api_key=sec-1 "$state/tenant.env" || { echo "FAIL: tenant.env has no line secret_runpod_api_key=sec-1"; fail=1; }
 has "an apply with a pod named" "--data-binary @$state/apply/model-gateway-host.submission.json" "$(grep '/cloudspec/submissions' "$fx/calls")"
+# story runpod-pod-command: a pod that names key_secret (its vLLM server's key) gives the gateway
+# the grant of that secret as its variable (pod-a-vllm-key as POD_A_VLLM_KEY) beside the entry's
+# runpod-api-key, which it holds already; the secret is made once and the changed submission is
+# applied. Names only, never a value.
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "pod-a-vllm-key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-key.json"
+local_providers=$fx/providers-pod-key.json
+: > "$fx/calls"
+run "an apply with a pod naming key_secret" 0 apply "$architecture" "$binding" && {
+  has "an apply with a pod naming key_secret" "provider runpod: pod pod-a names its key's secret pod-a-vllm-key: the gateway reads it as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "secret pod-a-vllm-key: the submission grants it to gateway as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "applied: release r-2" "$out"
+}
+key_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("POD"))]' \
+  "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
+[ "$key_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"},{"mode":"EnvVar","pin":"Latest","secret":"pod-a-vllm-key","target":"POD_A_VLLM_KEY"}]' ] ||
+  { echo "FAIL: an apply with a pod naming key_secret: the gateway's grants are $key_grants"; fail=1; }
+for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod naming key_secret sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+has "an apply with a pod naming key_secret" '"name": "pod-a-vllm-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "Pod_Key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-bad-key.json"
+local_providers=$fx/providers-pod-bad-key.json
+: > "$fx/calls"
+run "an apply with a pod whose key_secret is no DNS label" 1 apply "$architecture" "$binding" &&
+  has "an apply with a pod whose key_secret is no DNS label" "pod pod-a names the secret 'Pod_Key' as key_secret, and it is not a DNS label" "$err"
+[ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply refused for a key_secret planned"; fail=1; }
 local_providers=$fx/providers-no-pods.json
 : > "$fx/calls"
 run "an apply with no pod named" 0 apply "$architecture" "$binding" && lacks "an apply with no pod named" "runpod-api-key" "$out"

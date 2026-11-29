@@ -26,7 +26,7 @@ use crate::context::mint;
 use crate::Ports;
 
 /// Whether `target` breaks the rule of a file target.
-fn file_not_admitted(target: &str) -> bool {
+pub(crate) fn file_not_admitted(target: &str) -> bool {
     target.chars().count() > 4095
         || ["/", "/proc", "/sys", "/dev", "/run/credentials"].contains(&target)
         || ["/proc/", "/sys/", "/dev/", "/run/credentials/"]
@@ -40,7 +40,7 @@ fn file_not_admitted(target: &str) -> bool {
 }
 
 /// Whether `target` breaks the rule of a variable target.
-fn variable_not_admitted(target: &str) -> bool {
+pub(crate) fn variable_not_admitted(target: &str) -> bool {
     target.is_empty()
         || target.contains(['/', '.', '-'])
         || target.starts_with(|first: char| first.is_ascii_digit())

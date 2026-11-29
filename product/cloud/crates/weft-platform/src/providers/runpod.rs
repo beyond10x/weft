@@ -20,6 +20,14 @@
 //! more before it is sent. Neither the gateway nor the control host calls `start_pod` or
 //! `terminate_pod`.
 //!
+//! The operator's command `weft runpod pods|start|stop|terminate` (`story:runpod-pod-command`)
+//! calls them, and [`Runpod::list_pods`] ([`PODS`]). Its `start` goes through
+//! [`Runpod::start_pod_with_key`]: the pod's vLLM server gets `--max-model-len` and
+//! `--gpu-memory-utilization` when given ([`PodSpec::docker_args`]) and an API key as the
+//! environment variable [`API_KEY_ENV`], which vLLM's server reads when `--api-key` is not given;
+//! the key is not in `dockerArgs`. A pod of `settings.pods` may name the secret of that key
+//! (`key_secret`), which the gateway sends to the pod as its bearer.
+//!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
 //! idle pod with [`Runpod::stop_pod`] and resumes it on a request with [`Runpod::resume_pod`]
@@ -39,7 +47,10 @@
 //! migration guide name `SECURE` and `COMMUNITY`, and its schema reference did not load), and that
 //! `dockerArgs` reaches the image's entrypoint as its arguments (documented as "overrides the
 //! container's default start command"; vLLM's image runs `vllm serve` with them). No live pod was
-//! started to check either.
+//! started to check either. [`PODS`] answered on 2026-11-29 with the fields it names; that the
+//! deploy's answer carries the same `costPerHr` and `machine { gpuDisplayName }` of a pod is
+//! inferred from it, not checked, and that the image's vLLM reads [`API_KEY_ENV`] follows vLLM's
+//! documentation and source, not a started pod.
 
 use std::sync::Arc;
 
@@ -82,6 +93,14 @@ pub const MODEL_PORT: u16 = 8000;
 
 /// The environment variable that names the model in the pod.
 pub const MODEL_ENV: &str = "MODEL_NAME";
+
+/// The environment variable that holds the API key of the pod's vLLM server: vLLM's OpenAI server
+/// takes the key from `--api-key` or, when that is not given, from this variable, and then answers
+/// `401` to a request under `/v1` without `Authorization: Bearer <key>`.
+pub const API_KEY_ENV: &str = "VLLM_API_KEY";
+
+/// The pods of the account (answered on 2026-11-29 by Runpod's GraphQL API).
+pub const PODS: &str = "query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }";
 
 /// Where the pod's volume is mounted.
 pub const VOLUME_MOUNT: &str = "/workspace";
@@ -126,6 +145,10 @@ pub struct PodRoute {
     pub base_url: Option<String>,
     /// The GPUs a resume asks for (default 1).
     pub gpu_count: u64,
+    /// The name of the secret that holds the API key of the pod's vLLM server, when the entry
+    /// names one (`key_secret`, `story:runpod-pod-command`): the gateway sends it as
+    /// `Authorization: Bearer <key>`. Never a value.
+    pub key_secret: Option<String>,
 }
 
 impl PodRoute {
@@ -146,7 +169,18 @@ impl PodRoute {
 }
 
 /// The keys a pod of `settings.pods` may have.
-const POD_ROUTE_KEYS: [&str; 4] = ["id", "model", "base_url", "gpu_count"];
+const POD_ROUTE_KEYS: [&str; 5] = ["id", "model", "base_url", "gpu_count", "key_secret"];
+
+/// Whether `name` is a DNS label, the form of a secret name the local weft grants: lower-case
+/// letters, digits and `-`, not at either end, not empty.
+fn dns_label(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
 
 /// The keys of `settings.scale_down`.
 const SCALE_DOWN_KEYS: [&str; 3] = ["enabled", "idle_seconds", "resume_seconds"];
@@ -171,13 +205,14 @@ fn pod_id_text(id: &str) -> bool {
 /// A value that is not a list of objects, a key not in [`POD_ROUTE_KEYS`], an id that is not a pod
 /// id, a model that is not `<name>@<version>` (both parts non-empty, no space, quote or control
 /// character), a `base_url` that is not `http://` or `https://`, a `gpu_count` that is not a
-/// positive whole number, or an id or model an earlier pod names.
+/// positive whole number, a `key_secret` that is not a DNS label ([`dns_label`]), or an id or
+/// model an earlier pod names.
 fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> {
     let list = value.as_array().ok_or_else(|| {
         ConfigError::field(
             entry,
             "settings.pods",
-            "a list of pods {id, model, base_url, gpu_count}",
+            "a list of pods {id, model, base_url, gpu_count, key_secret}",
         )
     })?;
     let mut pods: Vec<PodRoute> = Vec::with_capacity(list.len());
@@ -187,7 +222,7 @@ fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> 
             ConfigError::field(
                 entry,
                 format!("settings.pods[{index}]"),
-                "an object {id, model, base_url, gpu_count}",
+                "an object {id, model, base_url, gpu_count, key_secret}",
             )
         })?;
         if let Some(key) = object
@@ -197,7 +232,7 @@ fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> 
             return Err(ConfigError::field(
                 entry,
                 at(key),
-                "not a field of a pod (id, model, base_url, gpu_count)",
+                "not a field of a pod (id, model, base_url, gpu_count, key_secret)",
             ));
         }
         let id = object
@@ -246,6 +281,21 @@ fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> 
                 ConfigError::field(entry, at("gpu_count"), "a positive whole number")
             })?,
         };
+        let key_secret = match object.get("key_secret") {
+            None | Some(Value::Null) => None,
+            Some(name) => Some(
+                name.as_str()
+                    .filter(|name| dns_label(name))
+                    .ok_or_else(|| {
+                        ConfigError::field(
+                            entry,
+                            at("key_secret"),
+                            "a secret name: lower-case letters, digits and - inside",
+                        )
+                    })?
+                    .to_owned(),
+            ),
+        };
         if pods.iter().any(|earlier| earlier.id == id) {
             return Err(ConfigError::field(
                 entry,
@@ -265,6 +315,7 @@ fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> 
             model,
             base_url,
             gpu_count,
+            key_secret,
         });
     }
     Ok(pods)
@@ -481,19 +532,21 @@ impl std::fmt::Display for StartError {
 impl std::error::Error for StartError {}
 
 /// The fields a start request may have ([`PodSpec::read`]).
-const POD_FIELDS: [&str; 7] = [
+const POD_FIELDS: [&str; 9] = [
     "name",
     "gpu_type_id",
     "gpu_count",
     "model",
     "volume_gb",
     "container_disk_gb",
+    "max_model_len",
+    "gpu_memory_utilization",
     "cloud_type",
 ];
 
 /// One pod to start: a model served by the entry's image on a chosen GPU type. It has no cloud
 /// type: every pod is deployed on [`CLOUD_TYPE`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PodSpec {
     /// The pod's name in the account.
     pub name: String,
@@ -507,13 +560,19 @@ pub struct PodSpec {
     pub volume_gb: u64,
     /// The container disk, in GB, at least 1.
     pub container_disk_gb: u64,
+    /// vLLM's `--max-model-len`, the longest context it serves, when given; at least 1.
+    pub max_model_len: Option<u64>,
+    /// vLLM's `--gpu-memory-utilization`, the share of GPU memory it takes, when given; above 0
+    /// and at most 1.
+    pub gpu_memory_utilization: Option<f64>,
 }
 
 impl PodSpec {
     /// The pod a start request (a JSON object) names: `gpu_type_id` and `model` (required),
     /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default 50),
-    /// `container_disk_gb` (default 20). `cloud_type` may be given only as `"SECURE"`, and then
-    /// means what its absence means.
+    /// `container_disk_gb` (default 20), `max_model_len` and `gpu_memory_utilization` (default:
+    /// vLLM's own). `cloud_type` may be given only as `"SECURE"`, and then means what its absence
+    /// means.
     ///
     /// # Errors
     ///
@@ -538,7 +597,7 @@ impl PodSpec {
             return Err(StartError::invalid(
                 key,
                 "not a field of a pod start (name, gpu_type_id, gpu_count, model, volume_gb, \
-                 container_disk_gb, cloud_type)",
+                 container_disk_gb, max_model_len, gpu_memory_utilization, cloud_type)",
             ));
         }
         let text = |field: &str, default: Option<&str>| match object.get(field) {
@@ -556,14 +615,29 @@ impl PodSpec {
                 .as_u64()
                 .ok_or_else(|| StartError::invalid(field, "a whole number")),
         };
-        let spec = Self {
-            name: text("name", Some("weft-model"))?,
-            gpu_type_id: text("gpu_type_id", None)?,
-            gpu_count: number("gpu_count", 1)?,
-            model: text("model", None)?,
-            volume_gb: number("volume_gb", 50)?,
-            container_disk_gb: number("container_disk_gb", 20)?,
-        };
+        let spec =
+            Self {
+                name: text("name", Some("weft-model"))?,
+                gpu_type_id: text("gpu_type_id", None)?,
+                gpu_count: number("gpu_count", 1)?,
+                model: text("model", None)?,
+                volume_gb: number("volume_gb", 50)?,
+                container_disk_gb: number("container_disk_gb", 20)?,
+                max_model_len: match object.get("max_model_len") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => {
+                        Some(value.as_u64().ok_or_else(|| {
+                            StartError::invalid("max_model_len", "a whole number")
+                        })?)
+                    }
+                },
+                gpu_memory_utilization: match object.get("gpu_memory_utilization") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(value.as_f64().ok_or_else(|| {
+                        StartError::invalid("gpu_memory_utilization", "a number")
+                    })?),
+                },
+            };
         spec.check()?;
         Ok(spec)
     }
@@ -574,8 +648,8 @@ impl PodSpec {
     ///
     /// [`StartError::Invalid`] for an empty name, GPU type id or model, a name or GPU type id
     /// with a quote, a backslash or a control character, a model with a space, a quote or a
-    /// control character (it is an argument of the start command), a GPU count or container disk
-    /// of 0.
+    /// control character (it is an argument of the start command), a GPU count, container disk or
+    /// `max_model_len` of 0, a `gpu_memory_utilization` that is not above 0 and at most 1.
     pub fn check(&self) -> Result<(), StartError> {
         let label = |c: char| !(c.is_control() || matches!(c, '"' | '\\'));
         if self.name.is_empty() || !self.name.chars().all(label) {
@@ -602,17 +676,84 @@ impl PodSpec {
         if self.container_disk_gb == 0 {
             return Err(StartError::invalid("container_disk_gb", "at least 1"));
         }
+        if self.max_model_len == Some(0) {
+            return Err(StartError::invalid("max_model_len", "at least 1"));
+        }
+        if self
+            .gpu_memory_utilization
+            .is_some_and(|share| !(share > 0.0 && share <= 1.0))
+        {
+            return Err(StartError::invalid(
+                "gpu_memory_utilization",
+                "a share above 0 and at most 1",
+            ));
+        }
         Ok(())
+    }
+
+    /// The arguments of `vllm serve` (the image's entrypoint), as `dockerArgs`: the model, the
+    /// port [`MODEL_PORT`], then `--max-model-len` and `--gpu-memory-utilization` when given. The
+    /// API key is not among them: it is the environment variable [`API_KEY_ENV`], which vLLM's
+    /// server reads, so the start command shows no key.
+    pub fn docker_args(&self) -> String {
+        let mut args = format!("{} --port {MODEL_PORT}", self.model);
+        if let Some(length) = self.max_model_len {
+            args.push_str(&format!(" --max-model-len {length}"));
+        }
+        if let Some(share) = self.gpu_memory_utilization {
+            args.push_str(&format!(" --gpu-memory-utilization {share}"));
+        }
+        args
     }
 }
 
+/// Checks the API key of a pod's vLLM server.
+///
+/// # Errors
+///
+/// [`StartError::Invalid`] for an empty key or one with a space, a quote, a backslash or a control
+/// character; the message names no value.
+fn check_api_key(key: &Secret) -> Result<(), StartError> {
+    let key = key.expose();
+    if key.is_empty() || !key.chars().all(plain) {
+        return Err(StartError::invalid(
+            "vllm_api_key",
+            "a non-empty key without spaces, quotes or control characters",
+        ));
+    }
+    Ok(())
+}
+
 /// A pod as Runpod answered a start or a stop.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pod {
     /// Runpod's id of the pod.
     pub id: String,
     /// The state Runpod moves it to (`RUNNING`, `EXITED`), when it says.
     pub desired_status: Option<String>,
+    /// The hourly cost in US dollars, when Runpod answers `costPerHr`.
+    pub cost_per_hr: Option<f64>,
+    /// The GPU's display name, when Runpod answers `machine { gpuDisplayName }`.
+    pub gpu: Option<String>,
+}
+
+/// A pod of the account as [`PODS`] answers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PodListing {
+    /// Runpod's id of the pod.
+    pub id: String,
+    /// Its name in the account.
+    pub name: String,
+    /// The state Runpod moves it to (`RUNNING`, `EXITED`), when it says.
+    pub desired_status: Option<String>,
+    /// How many GPUs it has, when Runpod says.
+    pub gpu_count: Option<u64>,
+    /// The hourly cost in US dollars, when Runpod says.
+    pub cost_per_hr: Option<f64>,
+    /// The GPU's display name, when Runpod says.
+    pub gpu: Option<String>,
+    /// Whether its machine is in Runpod's secure cloud, when Runpod says.
+    pub secure_cloud: Option<bool>,
 }
 
 /// A GraphQL string literal of `text`: JSON's string escapes are GraphQL's.
@@ -768,23 +909,39 @@ impl Runpod {
     }
 
     /// The `podFindAndDeployOnDemand` mutation that starts `spec` with the entry's image: on
-    /// [`CLOUD_TYPE`], the model as `MODEL_NAME` and as the first argument of `vllm serve`, port
-    /// [`MODEL_PORT`] exposed over HTTP, the volume at [`VOLUME_MOUNT`].
+    /// [`CLOUD_TYPE`], the model as `MODEL_NAME` and as the first argument of `vllm serve`
+    /// ([`PodSpec::docker_args`]), port [`MODEL_PORT`] exposed over HTTP, the volume at
+    /// [`VOLUME_MOUNT`]; no API key.
     pub fn deploy_mutation(&self, spec: &PodSpec) -> String {
-        let args = format!("{} --port {MODEL_PORT}", spec.model);
+        self.deploy_text(spec, None)
+    }
+
+    /// The mutation of [`Runpod::deploy_mutation`], with `api_key` as the pod's [`API_KEY_ENV`]
+    /// when given. The text holds the key: it is sent and never kept or shown.
+    fn deploy_text(&self, spec: &PodSpec, api_key: Option<&Secret>) -> String {
+        let mut env = format!(
+            "{{key: {}, value: {}}}",
+            literal(MODEL_ENV),
+            literal(&spec.model)
+        );
+        if let Some(key) = api_key {
+            env.push_str(&format!(
+                ", {{key: {}, value: {}}}",
+                literal(API_KEY_ENV),
+                literal(key.expose())
+            ));
+        }
         format!(
             "mutation {{ podFindAndDeployOnDemand(input: {{cloudType: {CLOUD_TYPE}, gpuTypeId: {gpu}, \
              gpuCount: {count}, name: {name}, imageName: {image}, dockerArgs: {args}, \
-             env: [{{key: {env}, value: {model}}}], ports: {ports}, volumeInGb: {volume}, \
+             env: [{env}], ports: {ports}, volumeInGb: {volume}, \
              containerDiskInGb: {disk}, volumeMountPath: {mount}}}) \
-             {{ id desiredStatus imageName machineId }} }}",
+             {{ id desiredStatus imageName machineId costPerHr machine {{ gpuDisplayName }} }} }}",
             gpu = literal(&spec.gpu_type_id),
             count = spec.gpu_count,
             name = literal(&spec.name),
             image = literal(&self.settings.image),
-            args = literal(&args),
-            env = literal(MODEL_ENV),
-            model = literal(&spec.model),
+            args = literal(&spec.docker_args()),
             ports = literal(&format!("{MODEL_PORT}/http")),
             volume = spec.volume_gb,
             disk = spec.container_disk_gb,
@@ -801,11 +958,59 @@ impl Runpod {
     /// [`StartError::Failed`] for a call that failed or an answer without the pod's id (Runpod
     /// answers an error when no machine of the type is free).
     pub fn start_pod(&self, spec: &PodSpec, secret: &Secret) -> Result<Pod, StartError> {
+        self.start_pod_with_key(spec, None, secret)
+    }
+
+    /// [`Runpod::start_pod`], with `api_key` as the pod's [`API_KEY_ENV`] when given, so its vLLM
+    /// server answers only a request that carries the key. The same guards hold: the key is
+    /// checked ([`check_api_key`]) and the mutation passes [`secure_only`] before it is sent.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Runpod::start_pod`]; [`StartError::Invalid`] for a key [`check_api_key`]
+    /// refuses, before any call.
+    pub fn start_pod_with_key(
+        &self,
+        spec: &PodSpec,
+        api_key: Option<&Secret>,
+        secret: &Secret,
+    ) -> Result<Pod, StartError> {
         spec.check()?;
-        let mutation = self.deploy_mutation(spec);
+        if let Some(key) = api_key {
+            check_api_key(key)?;
+        }
+        let mutation = self.deploy_text(spec, api_key);
         secure_only(&mutation)?;
         let data = self.query(&mutation, secret).map_err(StartError::Failed)?;
         pod(&data["podFindAndDeployOnDemand"])
+    }
+
+    /// The pods of the account ([`PODS`]), read-only.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Failed`] for a call that failed, or an answer without the list or with a pod
+    /// without an id.
+    pub fn list_pods(&self, secret: &Secret) -> Result<Vec<PodListing>, StartError> {
+        let data = self.query(PODS, secret).map_err(StartError::Failed)?;
+        let unexpected = || StartError::Failed(Failure::UnexpectedAnswer);
+        data["myself"]["pods"]
+            .as_array()
+            .ok_or_else(unexpected)?
+            .iter()
+            .map(|pod| {
+                let id = pod["id"].as_str().ok_or_else(unexpected)?;
+                Ok(PodListing {
+                    id: id.to_owned(),
+                    name: pod["name"].as_str().unwrap_or_default().to_owned(),
+                    desired_status: pod["desiredStatus"].as_str().map(str::to_owned),
+                    gpu_count: pod["gpuCount"].as_u64(),
+                    cost_per_hr: pod["costPerHr"].as_f64(),
+                    gpu: pod["machine"]["gpuDisplayName"].as_str().map(str::to_owned),
+                    secure_cloud: pod["machine"]["secureCloud"].as_bool(),
+                })
+            })
+            .collect()
     }
 
     /// Stops the pod `id` (`podStop`): its GPU is released, its volume kept.
@@ -914,7 +1119,7 @@ fn unknown_or_count(value: &Value) -> Result<Option<u64>, Failure> {
     }
 }
 
-/// The pod of an answer's `podFindAndDeployOnDemand` or `podStop`.
+/// The pod of an answer's `podFindAndDeployOnDemand`, `podStop`, `podResume` or `pod`.
 fn pod(answer: &Value) -> Result<Pod, StartError> {
     let id = answer["id"]
         .as_str()
@@ -922,6 +1127,10 @@ fn pod(answer: &Value) -> Result<Pod, StartError> {
     Ok(Pod {
         id: id.to_owned(),
         desired_status: answer["desiredStatus"].as_str().map(str::to_owned),
+        cost_per_hr: answer["costPerHr"].as_f64(),
+        gpu: answer["machine"]["gpuDisplayName"]
+            .as_str()
+            .map(str::to_owned),
     })
 }
 

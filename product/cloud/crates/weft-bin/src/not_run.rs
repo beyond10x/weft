@@ -8,9 +8,12 @@
 //! - What that format cannot name is one line of weft's own `weft-not-run/1`, with the keys
 //!   `format`, `block`, `name` and `reason` in that order and no other ([`NOT_RUN`]): the
 //!   component `build-pool` itself, its time step `MarkDue` (cloudspec has no record for a time
-//!   step yet), the trace streams of the observability block and the telemetry declarations of an
-//!   architecture. cloudspec has no record of a block a runtime does not run; `weft-not-run/1` is
-//!   weft's until it has one.
+//!   step yet), the trace streams of the observability block, the telemetry declarations of an
+//!   architecture, and the member deliveries of the credentials block
+//!   (`weft.credentials.MemberDelivery`): the control host runs the two grant steps of component
+//!   `credential-pool` over the members of its providers file instead
+//!   ([`crate::member_grants`], `story:claude-member-secrets`). cloudspec has no record of a
+//!   block a runtime does not run; `weft-not-run/1` is weft's until it has one.
 //!
 //! No component of `ess/components.yaml` owns `weft.builds` or accepts `OpenTraceStream` and
 //! `RetireTraceStream`, so the control host has no route for them (`404`); the apply route reads
@@ -129,6 +132,11 @@ pub const NOT_RUN: &[NotRun] = &[
         block: "cloud.observability",
         name: "telemetry",
         reason: "telemetry_declarations_not_run",
+    },
+    NotRun {
+        block: "cloud.credentials",
+        name: "weft.credentials.MemberDelivery",
+        reason: "member_deliveries_from_providers_file",
     },
 ];
 

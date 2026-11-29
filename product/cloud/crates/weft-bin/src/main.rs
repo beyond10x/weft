@@ -5,6 +5,7 @@
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
 //!      [--secret-store <dir>]
 //! weft secret set <name> --control <url> --scope <scope_id>
+//! weft runpod pods|start|stop|terminate …
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -44,6 +45,11 @@
 //! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
 //! again every second.
 //!
+//! The member secrets of the providers' claude members are granted to the platform's part
+//! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
+//! named by account is made ([`weft_bin::member_grants`], `story:claude-member-secrets`); `GET
+//! /weft/managed-secrets` lists the secrets a provider manages.
+//!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
 //! instance through an environment file of mode 0600. A store that does not open stops the start
@@ -52,6 +58,10 @@
 //! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
 //! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
 //! version only.
+//!
+//! `weft runpod pods|start|stop|terminate` lists, starts, stops and removes a pod on Runpod's
+//! secure cloud whose vLLM server takes an API key ([`weft_bin::runpod`]); the Runpod key comes
+//! from `--key-file` or standard input, never from an argument.
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -66,6 +76,7 @@ use std::time::Duration;
 
 use std::sync::OnceLock;
 
+use weft_bin::member_grants;
 use weft_bin::providers::{self, Providers};
 use weft_bin::secrets::StoreSecrets;
 use weft_bin::site::Site;
@@ -175,6 +186,22 @@ fn options() -> Result<Options, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("runpod") {
+        return match weft_bin::runpod::cli(&args[1..]) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(error @ weft_bin::runpod::CliError::Usage(_)) => {
+                eprintln!("weft runpod: {error}\n{}", weft_bin::runpod::USAGE);
+                ExitCode::from(error.code())
+            }
+            Err(error) => {
+                eprintln!("weft runpod: {error}");
+                ExitCode::from(error.code())
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("secret") {
         return match weft_bin::secrets::cli(&args[1..]) {
             Ok(line) => {
@@ -190,7 +217,9 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>");
+            eprintln!(
+                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
+            );
             return ExitCode::from(2);
         }
     };
@@ -270,6 +299,8 @@ fn main() -> ExitCode {
     {
         return ExitCode::FAILURE;
     }
+    host.members()
+        .set(member_grants::member_secrets(&providers.statuses()));
     let host = &host;
     let providers = &providers;
     std::thread::scope(|scope| {
@@ -288,7 +319,11 @@ fn main() -> ExitCode {
                     Err(error) => eprintln!("weft: {error}"),
                     // A value added to the store: the providers are checked again.
                     Ok(false) if now != generation => providers.refresh(),
-                    Ok(_) => {}
+                    Ok(false) => {}
+                    // Changed bytes: the members the next tick grants.
+                    Ok(true) => host
+                        .members()
+                        .set(member_grants::member_secrets(&providers.statuses())),
                 }
                 generation = now;
             }
@@ -296,6 +331,13 @@ fn main() -> ExitCode {
         weft_bin::serve(&listener, |request| -> Reply {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
+            } else if request.path == member_grants::PATH {
+                let answer =
+                    member_grants::answer(host.ports(), host.members(), request, TRUST_CALLERS);
+                let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
+                let actor = caller.as_ref().map(|caller| caller.actor.name());
+                host.log().request(None, actor, answer.status);
+                answer.into()
             } else if request.path == providers::PATH {
                 let answer = providers.answer(request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);

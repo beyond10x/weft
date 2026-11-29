@@ -223,7 +223,7 @@ pub fn deliver_at_start(host: &Host, instance_id: &str) -> Result<Option<PathBuf
             Some(version) => plan.push((grant.clone(), version)),
             None => eprintln!(
                 "weft: secrets: instance {instance_id}: secret {} has no Enabled version; {} is not delivered",
-                grant.data.secret_id.0 .0, grant.data.target.0
+                grant.data.secret_id.0.0, grant.data.target.0
             ),
         }
     }
@@ -481,10 +481,20 @@ fn rows(view: &Value) -> impl Iterator<Item = &Value> {
 /// The value on standard input: one line read without echo from a terminal, else everything less
 /// one trailing line break.
 fn read_value(name: &str) -> Result<Secret, String> {
+    read_hidden(&format!("value of secret {name}")).map(Secret::new)
+}
+
+/// The text on standard input: one line read without echo from a terminal, after `prompt` and
+/// ` (not shown): ` on standard error, else everything less one trailing line break.
+///
+/// # Errors
+///
+/// Standard input that does not read; the message holds no input.
+pub(crate) fn read_hidden(prompt: &str) -> Result<String, String> {
     let stdin = std::io::stdin();
     let mut text = String::new();
     if stdin.is_terminal() {
-        eprint!("value of secret {name} (not shown): ");
+        eprint!("{prompt} (not shown): ");
         let _ = std::io::stderr().flush();
         let echo = Echo::off();
         let read = stdin.lock().read_line(&mut text);
@@ -503,7 +513,7 @@ fn read_value(name: &str) -> Result<Secret, String> {
             text.pop();
         }
     }
-    Ok(Secret::new(text))
+    Ok(text)
 }
 
 /// The terminal's echo, off while this lives.
