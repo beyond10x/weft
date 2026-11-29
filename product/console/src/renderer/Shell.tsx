@@ -194,7 +194,7 @@ function ShellFrame({ brand }: { brand: Brand }) {
             <Icon name="menu" />
           </button>
           <span className="topbar-brand"><Mark /><span>{brand.name}</span></span>
-          <span className="topbar-env"><span className="env-dot" aria-hidden="true" />Fixture data</span>
+          <span className={`topbar-env${app.live ? ' env-live' : ''}`}><span className="env-dot" aria-hidden="true" />{app.live ? 'Control host' : 'Fixture data'}</span>
           <div className="topbar-end"><AccountMenu /></div>
         </header>
         <main id="main" ref={main} className="main">

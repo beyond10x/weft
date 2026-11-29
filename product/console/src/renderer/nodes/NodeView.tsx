@@ -32,10 +32,10 @@ function HostSlot({ node, scope, report }: NodeProps) {
   const Host = app.hosts[node.host];
   useEffect(() => { report?.({ status: read.status, rows: read.rows, total: read.total }); }, [read.status, read.rows, read.total, report]);
   if (!Host) return <EmptyState title="Host component missing" message={`This renderer has no component for the host slot ${node.host}.`} />;
-  if (!node.reads) return <Host slot={node} data={app.bundle.hosts[node.host]} />;
+  if (!node.reads) return <Host slot={node} data={app.live ? undefined : app.bundle.hosts[node.host]} />;
   return (
     <ReadStates read={read} states={node.states} scope={scope}>
-      {() => <Host slot={node} rows={read.rows} data={app.bundle.hosts[node.host]} />}
+      {() => <Host slot={node} rows={read.rows} data={app.live ? undefined : app.bundle.hosts[node.host]} />}
     </ReadStates>
   );
 }
