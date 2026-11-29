@@ -23,7 +23,14 @@ contributes, a secret reference (never a value) and a state.
 - `product/cloud/crates/weft-platform/src/providers.rs`: the registry, its states, the config
   parser, the `SecretSource` trait and the `Adapter` trait.
 - `product/cloud/crates/weft-platform/src/providers/http.rs`: the `HttpClient` trait every adapter
-  calls through, and `PlainHttp`, the one client of this build.
+  calls through, and `PlainHttp`, the one client of this build: HTTP/1.1 over TCP for `http://`
+  and over TLS for `https://`.
+- `product/cloud/crates/weft-platform/src/providers/tls.rs`: the connection both HTTP clients open
+  (this one and the gateway's, `weft-testkit/src/http_json.rs`). TLS is rustls with ring; the
+  server is verified against the host's root certificates (rustls-native-certs: `SSL_CERT_FILE`
+  and `SSL_CERT_DIR` when set, else the system's store). A certificate that does not verify is
+  refused before a byte of the request is written, and the error names the host, never a header
+  or a body.
 - `product/cloud/crates/weft-platform/src/providers/runpod.rs`: the Runpod adapter.
 - `product/cloud/crates/weft-platform/src/providers/claude.rs`: the Claude adapter.
 - `product/cloud/crates/weft-bin/src/providers.rs`: the control host's side: the config file, the
@@ -70,8 +77,8 @@ word:
 | Registered | `secret-missing` | Its secret does not resolve. Nothing calls the provider. |
 | Ready | none | Its secret resolved, its check passed, and its listings were read. |
 | Failing | `credential-refused` | The provider answered `401` or `403`, or an error that says unauthorized. |
-| Failing | `unreachable` | No connection, or it broke before the answer. |
-| Failing | `transport-unsupported` | The address uses a scheme this build's client does not speak (`https`). |
+| Failing | `unreachable` | No connection, an `https://` certificate that does not verify against the host's roots, or a connection that broke before the answer. |
+| Failing | `transport-unsupported` | The address uses a scheme this build's client does not speak (neither `http` nor `https`). |
 | Failing | `unexpected-answer` | Any other status, or a body the adapter does not read. |
 | Failing | `invalid-config` | A config made without the parser names no adapter or settings it can use. Never called. |
 | Retired | `removed-from-config` | No longer in the file. Not called again, still listed. |
@@ -182,9 +189,6 @@ operation.
   the cluster operator.
 - OPEN: a credentials member is not added to the credential pool by the registry; the pool still
   reads its members file (`AddMember` with a `provider_id` is cloudspec's draft).
-- OPEN: a TLS client. `PlainHttp` speaks `http://` only, so Runpod at its own `https://` address
-  would read Failing, `transport-unsupported`, even with a resolved secret. That cannot happen on a
-  control host today.
 - OPEN: whether Runpod's GraphQL API takes the key as a bearer header for these queries. Runpod
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.

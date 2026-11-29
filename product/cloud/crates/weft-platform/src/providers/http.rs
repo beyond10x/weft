@@ -1,14 +1,17 @@
 //! The HTTP client a provider adapter calls through ([`HttpClient`]), and the one implementation
-//! of this build, [`PlainHttp`]: HTTP/1.1 over TCP, `http://` only. Tests point an adapter at a
-//! stub on loopback through it; an `https://` address (Runpod's own) is refused as
-//! [`TransportError::Unsupported`] until a TLS client is built (`docs/provider-registry.md`).
+//! of this build, [`PlainHttp`]: plain HTTP/1.1, one request per connection, over TCP for
+//! `http://` (tests point an adapter at a stub on loopback) and over TLS for `https://` (Runpod's
+//! own address), the server verified against the host's root certificates ([`super::tls`]). Any
+//! other scheme is refused as [`TransportError::Unsupported`]; a certificate that does not verify
+//! as [`TransportError::Unreachable`], naming the host.
 //!
 //! An [`HttpRequest`] has no `Debug`: its headers may carry a secret. No error of this module
 //! names a header or a body.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
+
+use super::tls::{self, Tls};
 
 /// The largest answer read, in bytes.
 const MAX_ANSWER: u64 = 16 * 1024 * 1024;
@@ -39,7 +42,8 @@ pub struct HttpAnswer {
 pub enum TransportError {
     /// The URL's scheme is not one this client speaks.
     Unsupported { scheme: String },
-    /// No connection, or it failed before the answer was read.
+    /// No connection, a server certificate that does not verify, or a connection that failed
+    /// before the answer was read. `detail` names the host, never a header or a body.
     Unreachable { detail: String },
     /// The bytes that came back are not an HTTP answer this client reads.
     Malformed { detail: String },
@@ -55,23 +59,34 @@ pub trait HttpClient: Send + Sync {
     fn send(&self, request: &HttpRequest) -> Result<HttpAnswer, TransportError>;
 }
 
-/// HTTP/1.1 over TCP for `http://` URLs: one request per connection, the answer read to its end.
-/// `timeout` bounds the connect and each read and write.
-#[derive(Debug, Clone, Copy)]
+/// HTTP/1.1 for `http://` and `https://` URLs: one request per connection, the answer read to its
+/// end. `timeout` bounds the connect and each read and write.
+#[derive(Debug, Clone)]
 pub struct PlainHttp {
     timeout: Duration,
+    tls: Tls,
 }
 
 impl PlainHttp {
-    /// A client whose connect, reads and writes each wait at most `timeout`.
+    /// A client whose connect, reads and writes each wait at most `timeout`, verifying an
+    /// `https://` server against the host's root certificates.
     pub fn new(timeout: Duration) -> Self {
-        Self { timeout }
+        Self::with_tls(timeout, Tls::host())
+    }
+
+    /// A client that verifies an `https://` server against `tls`, such as a test's own root.
+    pub fn with_tls(timeout: Duration, tls: Tls) -> Self {
+        Self { timeout, tls }
     }
 }
 
 impl HttpClient for PlainHttp {
     fn send(&self, request: &HttpRequest) -> Result<HttpAnswer, TransportError> {
-        let Some(rest) = request.url.strip_prefix("http://") else {
+        let (secure, rest) = if let Some(rest) = request.url.strip_prefix("http://") {
+            (false, rest)
+        } else if let Some(rest) = request.url.strip_prefix("https://") {
+            (true, rest)
+        } else {
             let scheme = request
                 .url
                 .split_once("://")
@@ -85,25 +100,9 @@ impl HttpClient for PlainHttp {
             None => (rest, "/"),
         };
         let unreachable = |detail: String| TransportError::Unreachable { detail };
-        let addresses: Vec<SocketAddr> = authority
-            .to_socket_addrs()
-            .map_err(|error| unreachable(format!("{authority}: {error}")))?
-            .collect();
-        let mut stream = None;
-        let mut last = format!("{authority} names no address");
-        for address in addresses {
-            match TcpStream::connect_timeout(&address, self.timeout) {
-                Ok(connected) => {
-                    stream = Some(connected);
-                    break;
-                }
-                Err(error) => last = format!("{address}: {error}"),
-            }
-        }
-        let mut stream = stream.ok_or_else(|| unreachable(last))?;
+        let mut stream = tls::connect(authority, secure, self.timeout, &self.tls)
+            .map_err(|error| unreachable(error.to_string()))?;
         let io = |error: std::io::Error| unreachable(format!("{authority}: {error}"));
-        stream.set_read_timeout(Some(self.timeout)).map_err(io)?;
-        stream.set_write_timeout(Some(self.timeout)).map_err(io)?;
         let mut head = format!(
             "{} {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Length: {}\r\nConnection: close\r\n",
             request.method,

@@ -36,13 +36,15 @@ weft-bin = { path = "../weft-bin" }
 weft-client = { path = "../weft-client" }
 weft-cloudspec = { path = "../weft-cloudspec" }
 weft-impl = { path = "../weft-impl" }
+weft-platform = { path = "../weft-platform" }
 weft-types = { path = "../../../../target/generated/crates/weft-types" }
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde_norway = "0.9"
 weft-agent = { path = "../weft-agent" }
 weft-bin = { path = "../weft-bin", features = ["test-callers"] }
-weft-platform = { path = "../weft-platform" }
 weft-probe-api = { path = "../../../../tests/fixtures/generated-probe/crates/weft-probe-api" }
 weft-server = { path = "../../../../target/generated/crates/weft-server" }
 

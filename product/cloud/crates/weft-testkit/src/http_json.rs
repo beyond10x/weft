@@ -6,14 +6,17 @@
 //! § 6.3). The client reads an answer in `Transfer-Encoding: chunked` (RFC 9112 § 7.1) as the
 //! bytes of its chunks, up to its last chunk and trailer, as Ollama and other local runtimes may
 //! send one; an answer with neither ends where its connection closes. The server takes no chunked
-//! request. No TLS, no keep-alive: the programs serve and call on loopback only.
+//! request. No keep-alive. The server speaks plain HTTP on loopback only; the client speaks
+//! `http://` and, for a hosted provider, `https://` (rustls, the server verified against the
+//! host's root certificates: `weft_platform::providers::tls`).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
+use weft_platform::providers::tls::{self, Tls};
 
 /// The largest request or answer body read, in bytes.
 const MAX_BODY: usize = 16 * 1024 * 1024;
@@ -263,13 +266,15 @@ pub struct Answer {
     pub body: Vec<u8>,
 }
 
-/// Sends one request to `base` (`http://<host>:<port>`, an optional path prefix allowed) at
-/// `path`, with `headers` and `body`; `timeout` bounds the connect and each read and write.
+/// Sends one request to `base` (`http://<host>[:<port>]` or `https://<host>[:<port>]`, an optional
+/// path prefix allowed) at `path`, with `headers` and `body`; `timeout` bounds the connect and each
+/// read and write. An `https://` server is verified against the host's root certificates.
 ///
 /// # Errors
 ///
-/// A base that is not `http://`, a failed connect, read or write (`ErrorKind::TimedOut` or
-/// `WouldBlock` when `timeout` passed), or an answer that is not HTTP.
+/// A base that is neither `http://` nor `https://`, a failed connect, handshake (a certificate that
+/// does not verify, named with the host), read or write (`ErrorKind::TimedOut` or `WouldBlock`
+/// when `timeout` passed), or an answer that is not HTTP. No error names a header or the body.
 pub fn request(
     base: &str,
     method: &str,
@@ -278,28 +283,35 @@ pub fn request(
     body: &[u8],
     timeout: Duration,
 ) -> io::Result<Answer> {
-    let rest = base
-        .strip_prefix("http://")
-        .ok_or_else(|| invalid("only http:// is served"))?;
+    request_with(&Tls::host(), base, method, path, headers, body, timeout)
+}
+
+/// [`request`], with an `https://` server verified against `tls`, such as a test's own root.
+///
+/// # Errors
+///
+/// Those of [`request`].
+pub fn request_with(
+    tls: &Tls,
+    base: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+) -> io::Result<Answer> {
+    let (secure, rest) = if let Some(rest) = base.strip_prefix("http://") {
+        (false, rest)
+    } else if let Some(rest) = base.strip_prefix("https://") {
+        (true, rest)
+    } else {
+        return Err(invalid("only http:// and https:// are served"));
+    };
     let (authority, prefix) = match rest.find('/') {
         Some(at) => (&rest[..at], rest[at..].trim_end_matches('/')),
         None => (rest, ""),
     };
-    let addresses: Vec<SocketAddr> = authority.to_socket_addrs()?.collect();
-    let mut last = invalid("the base names no address");
-    let mut stream = None;
-    for address in addresses {
-        match TcpStream::connect_timeout(&address, timeout) {
-            Ok(connected) => {
-                stream = Some(connected);
-                break;
-            }
-            Err(error) => last = error,
-        }
-    }
-    let mut stream = stream.ok_or(last)?;
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
+    let mut stream = tls::connect(authority, secure, timeout, tls)?;
     let mut head = format!(
         "{method} {prefix}{path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()

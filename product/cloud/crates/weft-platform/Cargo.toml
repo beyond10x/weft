@@ -24,6 +24,8 @@ path = "tests/main.rs"
 b10x-substrate-sdk = { git = "https://github.com/beyond10x/substrate", rev = "1a10a30d6856e6b4e20d55104638d26d37a1b992" }
 libc = "0.2"
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
 serde_json = "1"
 serde_norway = "0.9"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
