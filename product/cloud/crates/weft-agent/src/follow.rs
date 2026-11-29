@@ -101,6 +101,7 @@ use crate::report::Report;
 
 mod checks;
 mod reload;
+mod resume;
 mod supervise;
 
 use supervise::Supervised;

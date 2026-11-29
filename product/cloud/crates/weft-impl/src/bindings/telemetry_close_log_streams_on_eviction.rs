@@ -21,7 +21,7 @@ use weft_types::workloads::{EvictionReason, InstanceEvicted};
 
 use super::telemetry_close_log_streams_on_exit::close_streams;
 use super::{Entry, Invoked};
-use crate::storage::codec::{at, member, Codec};
+use crate::storage::codec::{field, Codec};
 use crate::System;
 
 /// The entry of the runner.
@@ -45,10 +45,6 @@ pub(super) fn encode_evicted(event: &SystemEvent) -> Option<Value> {
         })),
         _ => None,
     }
-}
-
-fn field<T: Codec>(value: &Value, name: &str) -> Result<T, String> {
-    T::decode(member(value, name)?).map_err(|error| at(name, error))
 }
 
 /// The `InstanceEvicted` written by [`encode_evicted`].

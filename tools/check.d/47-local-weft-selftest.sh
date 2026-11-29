@@ -29,7 +29,10 @@
 # member's secret, CreateSecret and GrantSecret (EnvVar MODEL_CREDENTIAL_A/B, pin Latest, identity
 # of gateway) once, writing each identity to tenant.env; a second apply sends none of them; an
 # Enabled version entered since applies the same file again, and one already applied does not; an
-# existing environment file of gateway refuses the apply. No network, a few seconds.
+# existing environment file of gateway refuses the apply. The first apply restarts the control host
+# alone with --secret-scope of tenant.env (control.scope differs) and stops no other unit, the second
+# changes no unit; a part of the applied release whose instance failed applies the same file again
+# (story state-upgrade-and-restart). No network, a few seconds.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -238,6 +241,8 @@ printf '%s\n' "$rev" > "$fx/rev"
 echo active > "$fx/unit-state"
 mkdir -p "$state/cloudspec/src/.git" "$state/cloudspec/src/architectures" "$state/cloudspec/$rev" "$fx/home"
 : > "$state/cloudspec/src/$architecture"
+# A state file, so start_control keeps node.env and tenant.env when apply restarts the control host.
+: > "$state/weft.db"
 printf 'cloud_id=c-1\nnode_pool_id=np-1\nnode_id=n-1\njoin_token=t\n' > "$state/node.env"
 printf '%s\n' cluster_id=k-1 tenant_id=t-1 account_id=a-1 scope_id=s-1 quota_id=q-1 principal_id=pr-1 \
   formation_id=f-1 pinned=k-1 environment_id=e-1 artifact=sha256:x runtime_id=rt-1 egress_class=egress > "$state/tenant.env"
@@ -264,6 +269,7 @@ for w in g l p; do
 done
 answer /weft/views/Instances '{"rows": [{"instance_id": "i-g", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-l", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-p", "state": "Running", "node_id": "n-1", "health": "Healthy"}]}'
 answer /weft/views/SchedulingRequests '{"rows": []}'
+answer /openapi.json "{}"
 answer /models '{"models": [{"name": "stub-model", "version": "1", "upstream": "hosted"}]}'
 answer /invoke '{"output": "echo:hi", "input_tokens": 2, "output_tokens": 7, "session_id": "gw-1", "member_id": "a"}'
 answer /cloudspec/submissions?formation_id=f-1 '{"published": [{"payload": {"source_id": "src-2"}}]}' 202
@@ -293,13 +299,43 @@ has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDo
 for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
 done
+# The control host ran without the scope (no control.scope): the first apply restarts it alone,
+# with --secret-scope of tenant.env, and stops no other unit.
+has "the control host's restart" "restarting weft-local-control alone with it" "$out"
+has "the control host's restart" "systemctl --user stop weft-local-control.service" "$(cat "$fx/calls")"
+for unit in weft-local-substrate weft-local-agent weft-local-provider; do
+  lacks "the control host's restart" "stop $unit" "$(grep '^systemctl' "$fx/calls")"
+done
+runs=$(grep '^systemd-run ' "$fx/calls")
+[ "$(printf '%s\n' "$runs" | grep -c .)" = 1 ] || { echo "FAIL: the first apply started $(printf '%s\n' "$runs" | grep -c .) units, want 1: $runs"; fail=1; }
+has "the control host's restart" "--unit weft-local-control" "$runs"
+has "the control host's restart" "--secret-scope s-1" "$runs"
+[ "$(cat "$state/control.scope" 2> /dev/null)" = s-1 ] ||
+  { echo "FAIL: control.scope after the restart is '$(cat "$state/control.scope" 2> /dev/null)', want s-1"; fail=1; }
 
 : > "$fx/calls"
-run "a second apply" 0 apply "$architecture" "$binding" && has "a second apply" "not submitted again" "$out"
+run "a second apply" 0 apply "$architecture" "$binding" && {
+  has "a second apply" "not submitted again" "$out"
+  lacks "a second apply" "restarting weft-local-control" "$out"
+}
 for command in CreateTrustDomain CreateSecret GrantSecret PlanFromSource; do
   got=$(sent "$command")
   [ "$got" = 0 ] || { echo "FAIL: the second apply sent $command $got times, want 0"; fail=1; }
 done
+grep -q '^systemd-run \|^systemctl --user stop' "$fx/calls" &&
+  { echo "FAIL: the second apply changed a unit: $(grep '^systemd-run \|^systemctl --user stop' "$fx/calls" | head -n 1)"; fail=1; }
+
+# A part of the release that runs this submission does not run (the node agent recorded its
+# instance failed after down and up): the same file is applied again.
+answer /weft/views/Instances '{"rows": [{"instance_id": "i-g", "state": "Failed", "node_id": "n-1", "health": "Unknown"}, {"instance_id": "i-l", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-p", "state": "Running", "node_id": "n-1", "health": "Healthy"}]}'
+: > "$fx/calls"
+run "an apply after a part stopped" 1 apply "$architecture" "$binding" && {
+  has "an apply after a part stopped" "its parts gateway do not run: applied again" "$out"
+  has "an apply after a part stopped" "applied: release r-2" "$out"
+  lacks "an apply after a part stopped" "not submitted again" "$out"
+}
+[ "$(sent PlanFromSource)" = 1 ] || { echo "FAIL: the apply after a part stopped did not plan again"; fail=1; }
+answer /weft/views/Instances '{"rows": [{"instance_id": "i-g", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-l", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-p", "state": "Running", "node_id": "n-1", "health": "Healthy"}]}'
 
 answer /weft/views/SecretVersions?secret_id=sec-1 '{"rows": [{"version_id": "v-1", "secret_id": "sec-1", "state": "Enabled"}]}'
 : > "$fx/calls"

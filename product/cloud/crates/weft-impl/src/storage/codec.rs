@@ -5,7 +5,9 @@
 //! The form is for the state file only, never for a wire: a struct is an object of its fields, a
 //! one-field tuple struct is its field, a unit variant is its name, any other variant an object
 //! with one member named after it, and an `Option` an array of zero or one item (so `Some(None)`
-//! and `None` stay apart).
+//! and `None` stay apart). A struct or variant read without one of its members ([`field`]) reads
+//! an `Option` member as `None`, since a row written before that optional field existed holds no
+//! member of it, and refuses any other missing member by its name.
 
 use std::collections::BTreeMap;
 
@@ -22,6 +24,13 @@ pub trait Codec: Sized {
     ///
     /// Where `value` is not such a value: the place and what was found.
     fn decode(value: &Value) -> Result<Self, String>;
+
+    /// The value a member the row was written without reads as: none for a required member,
+    /// which [`field`] refuses naming it; an empty `Option` for an optional one, so a row written
+    /// before an optional field existed still reads (`story:state-upgrade-and-restart`).
+    fn absent() -> Option<Self> {
+        None
+    }
 }
 
 /// The member `name` of an object.
@@ -35,6 +44,22 @@ pub fn member<'a>(value: &'a Value, name: &str) -> Result<&'a Value, String> {
         .ok_or_else(|| format!("expected an object with {name}, found {value}"))?
         .get(name)
         .ok_or_else(|| format!("no member {name} in {value}"))
+}
+
+/// The member `name` of an object, decoded, the error placed under `name`. A member the object
+/// lacks reads as [`Codec::absent`]: an optional member is empty, a required one is refused.
+///
+/// # Errors
+///
+/// When `value` is no object, lacks a required member, or the member does not decode.
+pub fn field<T: Codec>(value: &Value, name: &str) -> Result<T, String> {
+    let members = value
+        .as_object()
+        .ok_or_else(|| format!("expected an object with {name}, found {value}"))?;
+    match members.get(name) {
+        Some(inner) => T::decode(inner).map_err(|error| at(name, error)),
+        None => T::absent().ok_or_else(|| format!("no member {name} in {value}")),
+    }
 }
 
 /// The item `index` of an array.
@@ -160,6 +185,9 @@ impl<T: Codec> Codec for Option<T> {
             )),
         }
     }
+    fn absent() -> Option<Self> {
+        Some(None)
+    }
 }
 
 impl<T: Codec> Codec for Box<T> {
@@ -168,6 +196,9 @@ impl<T: Codec> Codec for Box<T> {
     }
     fn decode(value: &Value) -> Result<Self, String> {
         T::decode(value).map(Box::new)
+    }
+    fn absent() -> Option<Self> {
+        T::absent().map(Box::new)
     }
 }
 

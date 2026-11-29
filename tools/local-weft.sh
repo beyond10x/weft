@@ -29,8 +29,9 @@
 #              providers of deploy/local/providers.json (copied to providers.json in the state
 #              directory on every up, which the control host reads again every second;
 #              --providers) and, once tenant.env names the account's scope, --secret-scope of that
-#              scope: the providers' secrets are read there. A control host started before the
-#              scope existed reads them after down and up.
+#              scope: the providers' secrets are read there. The scope it was started with is
+#              written to control.scope (empty: none); an apply that finds another scope in
+#              tenant.env restarts the control host alone with it (step 5 of apply).
 #           6. On a new state file, the operator steps of weft-testkit's steps.rs as
 #              ClusterOperator: CreateCloud, ConfigureCloud, DeclareZone z1,
 #              DefinePriorityClass, CreateNodePool, ProvisionPoolNode of the node named
@@ -50,7 +51,9 @@
 #              of an architecture: cloudspec's model-gateway-host names the provider as external.
 #              Port 8402 is left to the part local-models, which an apply starts.
 #   down    Stops the four units and keeps the state directory. The parts an apply started are
-#           host processes of the substrate daemon and end with it.
+#           host processes of the substrate daemon and end with it; after the next up the node
+#           agent records their instances failed when its session opens, and the next apply of
+#           the same file starts them again.
 #   status  Prints each unit's state, the control host's address, the addresses of the gateway and
 #           the pool of model-gateway-host, the environment of a console that reads all three
 #           (WEFT_CONTROL_URL, WEFT_GATEWAY_URL, WEFT_POOL_URL; website/docs/run/consoles.md),
@@ -85,7 +88,10 @@
 #              the account: CreateFormation, PinFormation to the cluster, CreateEnvironment, the
 #              process artifact, the runtime process (isolation None), the resource class egress.
 #              Each identity is written to tenant.env as it is made, and a step whose identity is
-#              there is not sent again.
+#              there is not sent again. When the control host runs without --secret-scope of that
+#              scope (control.scope differs: the first apply on a new state made the scope), the
+#              unit weft-local-control alone is stopped and started again with it; the substrate
+#              daemon, the agent, the stub provider and the parts keep running.
 #           6. Once (tenant.env, trust_domain_id): CreateTrustDomain weft.local of the cloud as
 #              ClusterOperator, under which the control host issues the identity document of a
 #              start that gets secrets. "cluster-has-trust-domain" counts as done.
@@ -106,7 +112,10 @@
 #              same digest, and the Enabled versions of the granted secrets (ids only, from GET
 #              /weft/views/SecretVersions) are those of the last apply (apply/<name>.versions):
 #              its parts are read from its steps, since an apply of the same file would replace
-#              that release with an equal one and start every part again. A value entered since
+#              that release with an equal one and start every part again. A part of that release
+#              that does not run (its instance Failed, Exited or Evicted, or declared
+#              unschedulable: after down and up the node agent records the instances it no longer
+#              runs failed) applies the same file again, so it starts again. A value entered since
 #              the last apply applies the same file again, so the part granted it starts again
 #              and gets it. A changed submission is applied: weft replaces the release the
 #              environment runs, retiring its workloads and stopping their instances, and each
@@ -456,7 +465,7 @@ start_control() {
   [ -f "$dir/weft.db" ] || rm -f "$dir/node.env" "$dir/tenant.env"
   providers_file
   set -- --secret-store "$dir/secrets" --providers "$dir/providers.json"
-  scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null)
+  scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null | tail -n 1)
   [ -z "$scope" ] || set -- "$@" --secret-scope "$scope"
   systemd-run --user --quiet --collect --unit weft-local-control \
     -- "$dir/bin/weft" --state "$dir/weft.db" --placement Hosts --log "$dir/weft.log" \
@@ -472,6 +481,7 @@ start_control() {
     sleep 0.1
   done
   say "the control host answers on $url"
+  printf "%s\n" "$scope" > "$dir/control.scope" || fail "could not write $dir/control.scope"
 }
 
 # deploy/local/providers.json copied to providers.json in the state directory, which the control
@@ -730,6 +740,33 @@ tenant_steps() {
   fi
 }
 
+# The end of step 5 of apply: when the control host runs without --secret-scope of the account's
+# scope (control.scope, written by start_control, differs), the unit weft-local-control alone is
+# stopped and started again with it. The substrate daemon, the agent, the stub provider and the
+# parts keep running: the agent reads its work list again once the control host answers.
+control_scope() {
+  scope_id=$(have scope_id)
+  [ -n "$scope_id" ] || return 0
+  [ "$(cat "$dir/control.scope" 2> /dev/null)" != "$scope_id" ] || return 0
+  say "the control host runs without --secret-scope $scope_id: restarting weft-local-control alone with it; the substrate daemon, the agent and the parts keep running"
+  systemctl --user stop weft-local-control.service > /dev/null 2>&1 || true
+  systemctl --user reset-failed weft-local-control.service > /dev/null 2>&1 || true
+  start_control
+}
+
+# The parts of $applied (an earlier release's, from applied_before) that do not run, by name, one
+# line each: an instance Failed, Exited or Evicted, or declared unschedulable (part_state). A part
+# still on its way (Pending, Scheduled, Starting) counts as running.
+stopped_parts() {
+  json '.parts[] | "\(.part)=\(.workload_id)"' "$applied" | while IFS= read -r entry; do
+    part=${entry%%=*}
+    set -- $(part_state "${entry#*=}")
+    case "$1 ${2:-}" in
+      refused* | "waiting Failed" | "waiting Exited" | "waiting Evicted") echo "$part" ;;
+    esac
+  done
+}
+
 # Step 6 of apply: the trust domain of the cloud, once (tenant.env).
 trust_domain_step() {
   [ -z "$(have trust_domain_id)" ] || return 0
@@ -909,13 +946,18 @@ apply() {
   [ -n "$parts" ] || fail "the architecture $architecture has no process or snippet part"
 
   tenant_steps
+  control_scope
   trust_domain_step
   grant_steps
   digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
   versions=$(secret_versions) || exit 1
   recorded=$(cat "$work/$name.versions" 2> /dev/null)
   if applied_before "$digest"; then
-    if [ "$versions" = "$recorded" ]; then
+    stopped=$(stopped_parts | tr '\n' ' ')
+    if [ -n "$stopped" ]; then
+      say "applied before: release $release_id ($release_state) runs this submission, and its parts ${stopped% } do not run: applied again, so they start again"
+      submit_and_apply
+    elif [ "$versions" = "$recorded" ]; then
       say "applied before: release $release_id ($release_state) of source $source_id runs this submission; not submitted again"
     else
       say "applied before: release $release_id ($release_state) runs this submission; a granted secret has another value since: applied again, so $secret_reader starts again with it"

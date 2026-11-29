@@ -31,7 +31,7 @@ use weft_types::shared::{InstanceId, ServiceId, WorkloadId};
 use weft_types::workloads::{InstanceExited, RecordTaskSucceeded, RecordTaskSucceededOutcome};
 
 use super::{attempt_ports, invoke, outcome_name, Entry, Invoked};
-use crate::storage::codec::{at, member, Codec};
+use crate::storage::codec::{field, Codec};
 use crate::System;
 
 /// The entry of the runner.
@@ -56,10 +56,6 @@ pub(super) fn encode_exited(event: &SystemEvent) -> Option<Value> {
         })),
         _ => None,
     }
-}
-
-fn field<T: Codec>(value: &Value, name: &str) -> Result<T, String> {
-    T::decode(member(value, name)?).map_err(|error| at(name, error))
 }
 
 /// The `InstanceExited` written by [`encode_exited`].

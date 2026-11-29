@@ -622,7 +622,7 @@ fn write_codec(out: &mut String, module: &str, name: &str, shape: &Shape) {
                 .collect();
             let decoded: Vec<String> = fields
                 .iter()
-                .map(|(field, _)| format!("{field}: Codec::decode(member(value, {field:?})?).map_err(|error| at({field:?}, error))?"))
+                .map(|(field, _)| format!("{field}: field(value, {field:?})?"))
                 .collect();
             (
                 format!(
@@ -677,7 +677,7 @@ fn write_codec(out: &mut String, module: &str, name: &str, shape: &Shape) {
                             .collect();
                         let decoded: Vec<String> = names
                             .iter()
-                            .map(|field| format!("{field}: Codec::decode(member(inner.ok_or_else(|| \"no value\".to_owned())?, {field:?})?)?"))
+                            .map(|field| format!("{field}: field(inner.ok_or_else(|| \"no value\".to_owned())?, {field:?})?"))
                             .collect();
                         let _ = writeln!(
                             encode,

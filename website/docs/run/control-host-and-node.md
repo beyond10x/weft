@@ -253,7 +253,12 @@ The agent:
 3. Sends `weft.infrastructure.RecordNodeObservation` and `weft.inventory.ReportNodeCapacity`.
 4. Sends `POST /node/hello` and writes the answer to the report file. A refusal ends the agent
    with exit 1. A lost connection is dialed again after 3 s.
-5. Follows its work list (`weft.nodes.AssignmentsOfNode`) and starts the instances assigned to
+5. Records each instance of its node that an earlier run started and this run does not run as
+   failed (`weft.workloads.RecordInstanceFailed`), and writes a line for it to the report file.
+   A run holds only the processes it started: after the substrate daemon restarted, nothing runs
+   those instances. An instance whose processes the workloads port still reports running is left
+   as it is.
+6. Follows its work list (`weft.nodes.AssignmentsOfNode`) and starts the instances assigned to
    its node.
 
 A bad argument exits 2, any other failure 1.
@@ -296,7 +301,8 @@ $ tools/local-weft.sh down
    [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json),
    which `up` copies to `providers.json` there each time (`--providers`). Once the first `apply`
    made the account's scope, it also gets `--secret-scope` of that scope, where the providers read
-   their secrets.
+   their secrets. That `apply` restarts the control host alone with it; the other units and the
+   parts keep running.
 4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
    operator, from `CreateCloud` to `ProvisionPoolNode`, and writes the node and its join token to
    `node.env`. The node is named `workstation`, the host that cloudspec's architectures place a
@@ -317,7 +323,9 @@ $ tools/local-weft.sh down
 A second `up` while the four units run says so and exits 0. `up` fails when another process
 listens on the port. `down` stops the units and keeps the state directory, so the next `up` runs
 the same cloud and node again. The parts an apply started are host processes of the substrate
-daemon and end with it. `status` prints each unit's state, the control host's address, the
+daemon and end with it. When the next `up` starts the node agent, the agent records each instance
+of its node it no longer runs as failed (`weft.workloads.RecordInstanceFailed`), and the next
+`apply` of the same file starts the parts again. `status` prints each unit's state, the control host's address, the
 nodes of `GET /weft/views/Nodes` and, when the control host answers, each provider of
 `GET /weft/providers` with its state, its reason and its secret's name, and each member of a
 provider with its own; names only, never a value. It exits 0 when the four units run and the control host
@@ -375,7 +383,9 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    version ids, never by a value). It then reads the parts from that release's steps: an apply of
    the same file would replace that release with an equal one and start every part again. When a
    value was entered since, it applies the same file again, so `gateway` starts again and gets
-   it. A changed submission is applied. weft then replaces the release the environment runs: it
+   it. When a part of that release does not run (its instance failed, exited or was evicted, or
+   is unschedulable, as after `down` and `up`), it applies the same file again, so the part starts
+   again. A changed submission is applied. weft then replaces the release the environment runs: it
    retires that release's workloads, stops their instances, and the apply prints each retired
    workload. A part whose `upgrade` names `reload` keeps its process, which the node signals
    instead.
@@ -508,8 +518,9 @@ weft:
    directory, `WEFT_LOCAL_DIR`, and `<scope_id>` is the scope of `tenant.env`; `secret` prints
    both filled in.
 3. The control host reads the providers' secrets in the scope `--secret-scope` names. A control
-   host started before the first `apply` made the scope has none, so restart it once:
-   `tools/local-weft.sh down`, then `tools/local-weft.sh up`. `down` also ends the parts.
+   host started before the first `apply` made the scope has none: that `apply` restarts the unit
+   `weft-local-control` alone with the scope, and says so. The substrate daemon, the agent and the
+   parts keep running.
 4. See the providers leave `secret-missing`:
 
    ```shell-session

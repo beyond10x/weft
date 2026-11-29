@@ -27,6 +27,8 @@ mod release_steps;
 mod secret_store;
 mod single_rules;
 mod step_refusal;
+mod state_upgrade;
+mod substrate_restart;
 mod workload_inputs;
 
 mod trivial {
