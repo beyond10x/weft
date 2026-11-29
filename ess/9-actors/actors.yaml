@@ -178,6 +178,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -284,6 +286,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -380,6 +384,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -571,6 +577,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26

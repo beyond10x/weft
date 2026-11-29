@@ -34,8 +34,8 @@
 
 use crate::behaviour::{
     BoxStorage, ComponentWorkloadStorage, FormationStorage, InstanceStorage, InvocationStorage,
-    JobStorage, NodeStorage, ServiceStorage, WarmPoolStorage, WeftWorkloadsSessionStorage,
-    WorkloadStorage,
+    NodeStorage, ServiceStorage, WarmPoolStorage, WeftWorkloadsJobStorage,
+    WeftWorkloadsSessionStorage, WorkloadStorage,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
@@ -62,7 +62,7 @@ impl CreateInstanceBehavior for Ports {
             });
         };
         let job = match &input.job_id {
-            Some(id) => match JobStorage::get(self, id) {
+            Some(id) => match WeftWorkloadsJobStorage::get(self, id) {
                 Some(row) => Some(row.data.workload_id),
                 None => return Ok(CreateInstanceOutcome::NoJob { error: NotFound }),
             },

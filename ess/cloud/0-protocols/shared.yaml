@@ -228,6 +228,14 @@ types:
   - name: weft.shared.ProviderOfferingId
     kind: newtype
     of: Uuid
+  # cloudspec (story:build-pool-block): the identifiers of a build pool and of a job that holds
+  # its tokens (blocks/8-services/build-pool.yaml).
+  - name: weft.shared.BuildPoolId
+    kind: newtype
+    of: Uuid
+  - name: weft.shared.BuildJobId
+    kind: newtype
+    of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:218
   - name: weft.shared.ConfigMountId
     kind: newtype
@@ -354,6 +362,11 @@ types:
     of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:364
   - name: weft.shared.AlertRuleId
+    kind: newtype
+    of: Uuid
+  # cloudspec (docs/observability.md § 1): the identifier of the trace stream of a part
+  # (blocks/6-platform/observability.yaml).
+  - name: weft.shared.TraceStreamId
     kind: newtype
     of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:370

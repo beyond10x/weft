@@ -1915,6 +1915,8 @@ bindings:
       command: weft.scope.OpenScope
     mapping:
       name: event.account_id
+      # cloudspec 7cc0c24 (story:platform-scope-marker): an account's scope is never the platform's.
+      platform: false
     delivery: at_least_once
     on_failure:
       # name-taken: harmless; a repeated delivery of this AccountCreated, whose first delivery
@@ -1932,6 +1934,8 @@ bindings:
       command: weft.scope.OpenScope
     mapping:
       name: event.account_id
+      # cloudspec 7cc0c24 (story:platform-scope-marker): an account's scope is never the platform's.
+      platform: false
     delivery: at_least_once
     on_failure:
       # name-taken: harmless; a repeated delivery of this SubAccountCreated.

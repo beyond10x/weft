@@ -150,8 +150,10 @@ invokes a model only through the probe. The page shows:
   sends one fixed short input through the model's route. The answer shows beside the button: the
   status, the route, the member (hosted) and the duration, or the refusal;
 - the requests, from the gateway's `GET /stats`: the requests in flight and queued (always 0,
-  because the gateway has no queue), the time to first byte p50 and p95, the counts per minute,
-  route and status class (`2xx`, `4xx`, `429`, `5xx`) over the last 15 minutes, and the last
+  because the gateway has no queue), the requests, each status class and the timeouts, the time
+  to first byte and the duration p50 and p95, the latency p99 and the first token latency p99
+  (the model_endpoint KPIs of cloudspec 7cc0c24), the counts per minute, route and status class
+  (success, client error, throttled, server error) over the last 15 minutes, and the last
   requests with their time, route, member, model, status, attempts and duration. The section
   reads the counters again after each probe and on "Refresh". The fields are described in
   [Probe the gateway](control-host-and-node.md#probe-the-gateway);

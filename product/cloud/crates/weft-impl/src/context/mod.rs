@@ -157,6 +157,10 @@ impl crate::behaviour::Context for crate::Ports {
         weft_types::identity::SigningKeyRef(mint())
     }
 
+    fn generate_weft_shared_alert_rule_id(&mut self) -> shared::AlertRuleId {
+        shared::AlertRuleId(uuid())
+    }
+
     fn generate_weft_shared_cloud_id(&mut self) -> shared::CloudId {
         shared::CloudId(uuid())
     }

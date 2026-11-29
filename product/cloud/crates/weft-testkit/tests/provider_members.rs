@@ -282,8 +282,8 @@ fn a_providers_member_is_called_at_that_providers_endpoint_with_its_token() {
 /// the hosted route, through that provider's endpoint. `POST /probe` of its model answers route
 /// `hosted`, status 200 and the member; the provider's `429` for another member's token answers
 /// `429` `limit_exceeded` and ends the session with nothing spent; `GET /stats` counts both under
-/// the hosted route (one `2xx`, one `429`) and lists them with member, model and attempts. The
-/// `--provider` of members without a provider is not called.
+/// the hosted route (one `success`, one `throttled`) and lists them with member, model and
+/// attempts. The `--provider` of members without a provider is not called.
 #[test]
 fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
     let dir = TempDir::new();
@@ -402,8 +402,8 @@ fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
     let (status, stats) = get(&gateway_url, "/stats");
     assert_eq!(status, 200, "stats: {stats}");
     assert_eq!(
-        stats["by_status_class"]["hosted"],
-        json!({"2xx": 1, "4xx": 0, "429": 1, "5xx": 0}),
+        stats["by_route"]["hosted"],
+        json!({"success": 1, "client_error": 0, "throttled": 1, "server_error": 0}),
         "{stats}"
     );
     let row = |r: &Value| {

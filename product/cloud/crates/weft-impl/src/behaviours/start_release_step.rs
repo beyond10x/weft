@@ -13,7 +13,7 @@
 //!   `r1-set-workload-replicas` sends to `weft.workloads.SetWorkloadReplicas`.
 
 use crate::behaviour::{
-    ComponentWorkloadStorage, Context, JobStorage, ReleaseStepStorage, ReleaseStorage,
+    ComponentWorkloadStorage, Context, ReleaseStepStorage, ReleaseStorage, WeftWorkloadsJobStorage,
 };
 use weft_types::deployments::obligations::StartReleaseStepBehavior;
 use weft_types::deployments::{
@@ -62,7 +62,8 @@ impl StartReleaseStepBehavior for Ports {
             .filter(|assignment| &assignment.data.environment_id == environment_id)
             .collect();
         if let Some(job_id) = &input.job_id {
-            let workload = JobStorage::get(self, job_id).map(|job| job.data.workload_id);
+            let workload =
+                WeftWorkloadsJobStorage::get(self, job_id).map(|job| job.data.workload_id);
             if !assignments
                 .iter()
                 .any(|assignment| Some(&assignment.data.workload_id) == workload.as_ref())

@@ -40,7 +40,7 @@ table no longer matches it.
 Where a domain sits, from the same specification:
 
 <!-- generated: placement -->
-- Domains with commands that do not sit with exactly one component accepting all of them: `weft.credentials`, `weft.providers`, `weft.services`.
+- Domains with commands that do not sit with exactly one component accepting all of them: `weft.builds`, `weft.credentials`, `weft.observability`, `weft.providers`, `weft.services`.
 - Domains without commands sit with no component: `weft.actors`, `weft.shared`.
 - A component accepts no command of a domain it does not own.
 <!-- /generated: placement -->

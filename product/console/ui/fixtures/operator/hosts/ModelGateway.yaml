@@ -12,30 +12,40 @@ gateway:
         - {name: assistant-mini, version: "2", upstream: hosted}
     /stats:
       window_minutes: 15
-      requests:
-        - {minute: 1795938360, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938420, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938480, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938540, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938600, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938660, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938720, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938780, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938840, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938900, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795938960, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 1}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795939020, local: {2xx: 1, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 3, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795939080, local: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 1, "429": 0, 5xx: 0}}
-        - {minute: 1795939140, local: {2xx: 2, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 4, 4xx: 0, "429": 1, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-        - {minute: 1795939200, local: {2xx: 1, 4xx: 0, "429": 0, 5xx: 0}, hosted: {2xx: 2, 4xx: 0, "429": 0, 5xx: 0}, none: {2xx: 0, 4xx: 0, "429": 0, 5xx: 0}}
-      by_status_class:
-        local: {2xx: 4, 4xx: 0, "429": 0, 5xx: 0}
-        hosted: {2xx: 9, 4xx: 0, "429": 1, 5xx: 1}
-        none: {2xx: 0, 4xx: 1, "429": 0, 5xx: 0}
+      per_minute:
+        - {minute: 1795938360, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938420, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938480, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938540, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938600, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938660, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938720, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938780, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938840, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938900, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795938960, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 1}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795939020, local: {success: 1, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 3, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795939080, local: {success: 0, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 0, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 1, throttled: 0, server_error: 0}}
+        - {minute: 1795939140, local: {success: 2, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 4, client_error: 0, throttled: 1, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+        - {minute: 1795939200, local: {success: 1, client_error: 0, throttled: 0, server_error: 0}, hosted: {success: 2, client_error: 0, throttled: 0, server_error: 0}, none: {success: 0, client_error: 0, throttled: 0, server_error: 0}}
+      by_route:
+        local: {success: 4, client_error: 0, throttled: 0, server_error: 0}
+        hosted: {success: 9, client_error: 0, throttled: 1, server_error: 1}
+        none: {success: 0, client_error: 1, throttled: 0, server_error: 0}
       in_flight: 1
       queued: 0
-      ttfb_ms_p50: 640
-      ttfb_ms_p95: 2310
+      requests: 16
+      success: 13
+      client_error: 1
+      throttled: 1
+      server_error: 1
+      timeouts: 1
+      time_to_first_byte_p50: 640
+      time_to_first_byte_p95: 2310
+      duration_p50: 702
+      duration_p95: 2310
+      latency_p99: 120000
+      first_token_latency_p99: null
       recent:
         - {at: 1795939231, route: hosted, member: member-a, model: assistant-large@2, status: 200, attempts: 1, duration_ms: 702}
         - {at: 1795939214, route: local, member: null, model: chat-small@1, status: 200, attempts: 1, duration_ms: 2310}

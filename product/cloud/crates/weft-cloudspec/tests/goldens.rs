@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "a910c53a616c022815abfec2ca0075406b4c43b7";
+const COMMIT: &str = "7cc0c24ee651837f55ece28d00f5008389a5c071";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -89,7 +89,8 @@ fn the_lock_names_cloudspecs_commit_and_each_golden_once() {
             "host-daemon.submission.json",
             "process.submission.json",
             "workload-config.submission.json",
-            "model-gateway-host.submission.json"
+            "model-gateway-host.submission.json",
+            "model-gateway-host-secrets.submission.json"
         ]
     );
     for (hex, file) in &files {
@@ -117,11 +118,12 @@ fn each_golden_matches_its_lock_line() {
     let (_, files) = lock(&fixtures());
     let expected = [
         "cce9243d7595e1aa31adb9d5a99315aaf9aa1f19fedbc962f59649c24c3fe33f",
-        "00b517c5e367b21366a2d1d2b40ebc152d626a19c8bd6554f2e8e7a1974b025a",
+        "afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25",
         "79e3bb1fb4f70ff01c9495a4307a083aa1d1f24905460128d615867a61f3f4ed",
         "040ac92b744ba15587e10ba9eb0891b7dc76e358747427ec3654a433e80d632a",
-        "d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87",
+        "a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821",
         "05fdc6d9a140ac0c2259ee56c5f4eb1c1d43ef039a6cfecff99e58f96d17330b",
+        "03e73db978583c3d317095e9938b2ad4fdc4b985529e954ce9c3d300a31b1b0f",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();
     assert_eq!(hexes, expected);

@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
 use weft_impl::behaviour::{
-    InstanceStorage, JobStorage, LogStreamStorage, MetricSeriesStorage, WorkloadStorage,
+    InstanceStorage, LogStreamStorage, MetricSeriesStorage, WeftWorkloadsJobStorage,
+    WorkloadStorage,
 };
 use weft_impl::bindings::ENTRIES;
 use weft_impl::context::mint;
@@ -32,14 +33,14 @@ use weft_types::architecture::{
 };
 use weft_types::deployments::{PlanData, PlanSnapshot, PlanState};
 use weft_types::observability::{
-    LogStreamData, LogStreamKind, LogStreamSnapshot, LogStreamState, MetricName, MetricSeriesData,
-    MetricSeriesSnapshot, MetricSeriesState, SeriesSource,
+    LogStreamData, LogStreamKind, LogStreamSnapshot, LogStreamState, MetricKind, MetricName,
+    MetricSeriesData, MetricSeriesSnapshot, MetricSeriesState, MetricUnit, SeriesSource,
 };
 use weft_types::primitives::{Duration as SpecDuration, Timestamp, Uuid};
 use weft_types::shared::{
     ComponentId, ComponentWorkloadId, EnvironmentId, FormationId, FormationRevisionId, InstanceId,
     JobId, LogStreamId, MetricSeriesId, NodeId, PlanId, PrincipalId, ScheduleId, ScopeId,
-    WorkloadId,
+    WorkloadId, WorkloadIdentity,
 };
 use weft_types::workloads::{
     InstanceSnapshot, InstanceState, JobData, JobSettings, JobSnapshot, JobState, ScheduleData,
@@ -540,7 +541,7 @@ impl World {
     /// A Job of the Job workload in `state`, seeded: its identity.
     fn seeded_job(&self, parallelism: i64, gang: bool, state: JobState) -> String {
         let id = mint();
-        self.ports().put_row(Row::Job(JobSnapshot {
+        self.ports().put_row(Row::WeftWorkloadsJob(JobSnapshot {
             state,
             data: JobData {
                 job_id: JobId(Uuid(id.clone())),
@@ -622,7 +623,7 @@ fn submit(workload_id: &str, scope_id: &str, parallelism: i64, max_retries: i64)
 fn rows(ports: &Ports) -> String {
     format!(
         "{:?} {:?} {:?}",
-        JobStorage::list(ports),
+        WeftWorkloadsJobStorage::list(ports),
         InstanceStorage::list(ports),
         WorkloadStorage::list(ports)
     )
@@ -711,7 +712,7 @@ fn submit_job_answers_each_outcome_in_order_and_a_refusal_writes_no_row() {
         &json!({"job_id": job_id, "workload_id": w.job, "parallelism": 2, "gang": true}),
         "{body}"
     );
-    let job = JobStorage::get(&w.ports(), &JobId(Uuid(job_id))).expect("the Job row");
+    let job = WeftWorkloadsJobStorage::get(&w.ports(), &JobId(Uuid(job_id))).expect("the Job row");
     assert_eq!(job.state, JobState::Pending, "{job:?}");
     assert_eq!(
         (
@@ -791,7 +792,8 @@ fn start_job_answers_each_outcome_in_order_and_a_refusal_writes_no_row() {
         json!({"job_id": job, "bound_tasks": 1}),
         "{body}"
     );
-    let row = JobStorage::get(&w.ports(), &JobId(Uuid(job.clone()))).expect("the Job row");
+    let row =
+        WeftWorkloadsJobStorage::get(&w.ports(), &JobId(Uuid(job.clone()))).expect("the Job row");
     assert_eq!(row.state, JobState::Running);
     w.start_refused(
         &json!({"job_id": job, "bound_tasks": 1}),
@@ -832,7 +834,7 @@ fn the_block_takes_a_job_rollout_step_to_one_requested_instance_and_a_repeat_mak
     assert_eq!(w.host.host().held(), 0);
 
     let ports = w.ports();
-    let jobs = JobStorage::list(&ports);
+    let jobs = WeftWorkloadsJobStorage::list(&ports);
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     let job = &jobs[0];
     assert_eq!(
@@ -923,7 +925,7 @@ fn a_rollout_step_of_a_service_drops_not_a_job() {
         vec![(json!("not-a-job"), json!("dropped"))],
         "{log:?}"
     );
-    assert_eq!(JobStorage::list(&w.ports()), Vec::new());
+    assert_eq!(WeftWorkloadsJobStorage::list(&w.ports()), Vec::new());
     assert_eq!(w.host.host().held(), 0);
 }
 
@@ -969,13 +971,15 @@ impl World {
     /// The Job `job_id` with `succeeded_tasks` set to `succeeded`.
     fn with_succeeded(&self, job_id: &str, succeeded: i64) {
         let mut ports = self.ports();
-        let mut row = JobStorage::get(&ports, &JobId(Uuid(job_id.to_owned()))).expect("the Job");
+        let mut row =
+            WeftWorkloadsJobStorage::get(&ports, &JobId(Uuid(job_id.to_owned()))).expect("the Job");
         row.data.succeeded_tasks = succeeded;
-        ports.put_row(Row::Job(row));
+        ports.put_row(Row::WeftWorkloadsJob(row));
     }
 
     fn job_row(&self, job_id: &str) -> JobSnapshot {
-        JobStorage::get(&self.ports(), &JobId(Uuid(job_id.to_owned()))).expect("the Job row")
+        WeftWorkloadsJobStorage::get(&self.ports(), &JobId(Uuid(job_id.to_owned())))
+            .expect("the Job row")
     }
 
     /// `RecordInstanceExited` of `instance_id` on the skeleton's node with `exit_code`, as the
@@ -1309,6 +1313,7 @@ fn the_exit_closes_the_instance_s_log_streams_and_retires_its_series() {
                 node_id: node.clone(),
                 kind: LogStreamKind::Process,
                 process: None,
+                path: Some(WorkloadIdentity("a/f/e/hello".to_owned())),
                 retention_days: 7,
                 opened_at: Timestamp("2026-11-28T12:00:00Z".to_owned()),
                 closed_at: None,
@@ -1325,6 +1330,9 @@ fn the_exit_closes_the_instance_s_log_streams_and_retires_its_series() {
                 metric_series_id: MetricSeriesId(Uuid(id.clone())),
                 name: MetricName("cpu_seconds".to_owned()),
                 labels: std::collections::BTreeMap::new(),
+                kind: MetricKind::Counter,
+                unit: MetricUnit("s".to_owned()),
+                path: Some(WorkloadIdentity("a/f/e/hello".to_owned())),
                 source: SeriesSource::System,
                 node_id: node.clone(),
                 instance_id: Some(InstanceId(Uuid(of.to_owned()))),

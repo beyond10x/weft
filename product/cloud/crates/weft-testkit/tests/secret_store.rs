@@ -101,7 +101,7 @@ fn mode(path: &Path) -> u32 {
 fn a_stored_value_is_delivered_once_at_start_and_appears_nowhere_else() {
     let dir = TempDir::new();
     let (deployer_json, home) = deployer(dir.path());
-    let w = World::new_with(&["--secret-store", "{dir}/secrets"]);
+    let w = World::new_platform_with(&["--secret-store", "{dir}/secrets"]);
     let store_dir = w.host.dir().join("secrets");
     let mut seen: Vec<String> = Vec::new();
     operator(
@@ -232,8 +232,7 @@ fn a_stored_value_is_delivered_once_at_start_and_appears_nowhere_else() {
     )
     .expect("the config writes");
     let config_arg = config.to_str().expect("UTF-8").to_owned();
-    let scope = p.scope_id.clone();
-    let w = w.restart_with(&["--providers", &config_arg, "--secret-scope", &scope]);
+    let w = w.restart_with(&["--providers", &config_arg]);
     let p = &w.process;
     let member_states = |body: &Value| -> Vec<(String, Value)> {
         body["rows"][0]["members"]
@@ -371,8 +370,10 @@ fn starts_of(stub: &StubWorkloads) -> Vec<std::collections::BTreeMap<String, Str
 
 /// `story:local-weft-secret-delivery`, acceptance 1 and outcomes 2 and 3. The steps of
 /// `tools/local-weft.sh apply`: a trust domain, each secret of
-/// `deploy/local/model-gateway-host.members.json` made without a value and granted to the part
-/// `gateway` as the variable its program reads, then the apply. With no value the part starts and
+/// `deploy/local/model-gateway-host.members.json` made without a value, as a `Platform` secret of
+/// the platform's scope, then the apply of a submission whose part `gateway` names each as a grant
+/// to the variable its program reads (cloudspec 7cc0c24): the apply grants them, and an apply of
+/// the same grants again keeps them. With no value the part starts and
 /// its start holds neither variable. The operator enters a value for `model-credential-a` with
 /// `weft secret set`; the next apply starts the part again, and that start holds the value as
 /// `MODEL_CREDENTIAL_A`, with one `SecretDelivery`, and `MODEL_CREDENTIAL_B` not at all. The
@@ -386,7 +387,7 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
 
     let dir = TempDir::new();
     let (deployer_json, home) = deployer(dir.path());
-    let w = World::new_with(&["--secret-store", "{dir}/secrets"]);
+    let w = World::new_platform_with(&["--secret-store", "{dir}/secrets"]);
     let p = &w.process;
     let mut seen: Vec<String> = Vec::new();
     operator(
@@ -420,10 +421,12 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
         assert_eq!(weft_testkit::model_gateway::variable_of(secret), variable);
     }
 
-    // The secrets without a value, and their grants to the gateway's identity.
+    // The secrets, `Platform` secrets of the platform's scope, without a value; their grants are
+    // the gateway part's, as `generate weft` writes them (cloudspec 7cc0c24).
     let backends = view(&w, "weft.secrets.SecretBackends", &[], &mut seen);
     let backend_id = rows(&backends)[0]["backend_id"].clone();
     let mut secret_ids = Vec::new();
+    let mut grants = Vec::new();
     for (secret, variable) in MEMBER_SECRETS {
         let created = w
             .client
@@ -431,7 +434,7 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
                 "weft.secrets.CreateSecret",
                 "weft.actors.AccountAdmin",
                 p.caller.clone(),
-                json!({"scope_id": p.scope_id, "scope": "Scope", "path": null, "name": secret, "backend_id": backend_id}),
+                json!({"scope_id": p.scope_id, "scope": "Platform", "path": null, "name": secret, "backend_id": backend_id}),
             )
             .expect("the control host answers");
         assert_eq!(
@@ -444,28 +447,10 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
             .as_str()
             .expect("a secret id")
             .to_owned();
-        let granted = w
-            .client
-            .command(
-                "weft.secrets.GrantSecret",
-                "weft.actors.AccountAdmin",
-                p.caller.clone(),
-                json!({
-                    "secret_id": secret_id, "scope_id": p.scope_id, "identity": identity,
-                    "mode": "EnvVar", "target": variable, "pin": "Latest",
-                    "pinned_version_id": null,
-                }),
-            )
-            .expect("the control host answers");
-        assert_eq!(
-            granted.body["outcome"],
-            json!("granted"),
-            "{}",
-            granted.body
-        );
         seen.push(created.body.to_string());
-        seen.push(granted.body.to_string());
         secret_ids.push(secret_id);
+        grants
+            .push(json!({"secret": secret, "mode": "EnvVar", "target": variable, "pin": "Latest"}));
     }
 
     // The gateway as model-gateway-host gives it: its credentials file in the deployer's home.
@@ -476,6 +461,7 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
         "run_as": {"user": "deployer"},
         "isolation": "none",
         "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}],
+        "grants": grants,
     });
     let workstation = json!({"kind": "scope", "placement": {"host": w.name_of(&node)}});
     let submission =
@@ -506,6 +492,33 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
     // Outcome 3: with no value the part starts and holds no variable of a member.
     let applied = p.apply(&w.client, &submission);
     assert_eq!(applied.status, 202, "{}", applied.body);
+    let granted: Vec<(Value, Value)> = applied.body["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| (g["secret"].clone(), g["target"].clone()))
+        .collect();
+    assert_eq!(
+        granted,
+        MEMBER_SECRETS
+            .map(|(secret, variable)| (json!(secret), json!(variable)))
+            .to_vec(),
+        "{}",
+        applied.body
+    );
+    for secret_id in &secret_ids {
+        let grants = view(
+            &w,
+            "weft.secrets.SecretGrants",
+            &[("secret_id", secret_id)],
+            &mut seen,
+        );
+        let identities: Vec<Value> = rows(&grants)
+            .iter()
+            .map(|g| g["identity"].clone())
+            .collect();
+        assert_eq!(identities, vec![json!(identity)], "{grants}");
+    }
     seen.push(applied.body.to_string());
     started(1);
     let first = &starts_of(stub)[0];
@@ -524,6 +537,19 @@ fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
     seen.push(String::from_utf8_lossy(&output.stderr).into_owned());
     let applied = p.apply(&w.client, &submission);
     assert_eq!(applied.status, 202, "{}", applied.body);
+    for secret_id in &secret_ids {
+        let grants = view(
+            &w,
+            "weft.secrets.SecretGrants",
+            &[("secret_id", secret_id)],
+            &mut seen,
+        );
+        assert_eq!(
+            rows(&grants).len(),
+            1,
+            "the grant of the first apply is kept: {grants}"
+        );
+    }
     seen.push(applied.body.to_string());
     started(2);
     let second = starts_of(stub)[1].clone();

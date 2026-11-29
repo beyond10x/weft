@@ -20,9 +20,9 @@
 //!   when none has a value, so the instance still starts (`story:local-weft-secret-delivery`).
 //!   The node agent reads it as it starts the process. [`remove_after_start`] removes it once the
 //!   instance is no longer `Starting`.
-//! - [`StoreSecrets`]: the registry's [`SecretSource`] over the store, by a secret's name in the
-//!   scope `--secret-scope` names: the newest `Enabled` version of the `Active` secret of that
-//!   name.
+//! - [`StoreSecrets`]: the registry's [`SecretSource`] over the store, by a secret's name among the
+//!   `Platform` secrets of the open scope marked as the platform's ([`platform_scope`], cloudspec
+//!   7cc0c24): the newest `Enabled` version of the `Active` secret of that name.
 //! - [`cli`]: `weft secret set <name> --control <url> --scope <scope_id>` reads a value from
 //!   standard input (no echo on a terminal), creates the secret in the scope when it has none of
 //!   that name, sends `weft.secrets.AddSecretVersion` and prints the name and the version only.
@@ -37,8 +37,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use weft_impl::behaviour::{
-    InstanceStorage, SecretBackendStorage, SecretGrantStorage, SecretStorage, SecretVersionStorage,
-    TrustDomainStorage, WorkloadStorage,
+    InstanceStorage, ScopeStorage, SecretBackendStorage, SecretGrantStorage, SecretStorage,
+    SecretVersionStorage, TrustDomainStorage, WorkloadStorage,
 };
 use weft_impl::context::{instant, CallerAttributes};
 use weft_impl::Ports;
@@ -49,6 +49,7 @@ use weft_server::{weft_api, weft_control};
 use weft_types::actor::{Actor, Caller};
 use weft_types::identity::TrustDomainState;
 use weft_types::primitives::Uuid;
+use weft_types::scope::ScopeState;
 use weft_types::secrets::{
     DeliveryMode, SecretGrantState, SecretScope, SecretState, SecretVersionSnapshot,
     SecretVersionState, VersionPin,
@@ -330,40 +331,48 @@ pub fn remove_after_start(ports: &Ports, written: &mut Vec<(String, PathBuf)>) -
 }
 
 /// The provider registry's secret source over the store: a name resolves to the newest `Enabled`
-/// version of the `Active` secret of that name, of kind `Scope`, in the scope `scope_id`.
+/// version of the `Active` secret of that name, of kind `Platform`, in the open scope marked as
+/// the platform's (`weft.scope.Scope.platform`, cloudspec 7cc0c24, `story:platform-secret`): no
+/// reserved name or prefix, and nothing while no open scope is marked.
 pub struct StoreSecrets {
     ports: Ports,
     store: Arc<dyn SecretStore>,
-    scope_id: String,
 }
 
 impl StoreSecrets {
-    /// The source over `ports`' secrets of `scope_id`, read from `store`.
-    pub fn new(ports: Ports, store: Arc<dyn SecretStore>, scope_id: String) -> Self {
-        Self {
-            ports,
-            store,
-            scope_id,
-        }
+    /// The source over `ports`' platform secrets, read from `store`.
+    pub fn new(ports: Ports, store: Arc<dyn SecretStore>) -> Self {
+        Self { ports, store }
     }
+}
+
+/// The open scope marked as the platform's, if one is.
+pub fn platform_scope(ports: &Ports) -> Option<ScopeId> {
+    ScopeStorage::list(ports)
+        .into_iter()
+        .find(|row| row.data.platform && row.state == ScopeState::Open)
+        .map(|row| row.data.scope_id)
 }
 
 impl SecretSource for StoreSecrets {
     fn resolve(&self, name: &str) -> Option<Secret> {
+        let platform = platform_scope(&self.ports)?;
         let secret = SecretStorage::list(&self.ports).into_iter().find(|row| {
             row.state == SecretState::Active
-                && row.data.scope == SecretScope::Scope
-                && row.data.scope_id == ScopeId(Uuid(self.scope_id.clone()))
+                && row.data.scope == SecretScope::Platform
+                && row.data.scope_id == platform
                 && row.data.name.0 == name
         })?;
         let version = version_of(&self.ports, &secret.data.secret_id, None)?;
         self.store.get(&version.data.value_ref.0).ok()
     }
 
-    /// The number of versions and secrets held: a value added or a secret created changes it.
+    /// The number of versions, secrets and scopes held: a value added, a secret created or the
+    /// platform's scope opened changes it.
     fn generation(&self) -> u64 {
-        let count =
-            SecretVersionStorage::list(&self.ports).len() + SecretStorage::list(&self.ports).len();
+        let count = SecretVersionStorage::list(&self.ports).len()
+            + SecretStorage::list(&self.ports).len()
+            + ScopeStorage::list(&self.ports).len();
         u64::try_from(count).unwrap_or(u64::MAX)
     }
 }
@@ -377,8 +386,10 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// `weft secret set <name> --control <url> --scope <scope_id>` (`args` after `secret`): reads the
 /// value from standard input, without echo when it is a terminal (one line), else to its end less
-/// one trailing line break; creates the secret (kind `Scope`, backend [`BACKEND`]) when the scope
-/// has none of that name; sends `weft.secrets.AddSecretVersion` as `weft.actors.AccountAdmin` of
+/// one trailing line break; creates the secret (backend [`BACKEND`]) when the scope has none of
+/// that name, of kind `Platform` when the `Scopes` view marks the scope as the platform's (cloudspec
+/// 7cc0c24, `story:platform-secret`: a provider's token or a model credential), else of kind
+/// `Scope`; sends `weft.secrets.AddSecretVersion` as `weft.actors.AccountAdmin` of
 /// the scope. Answers the line to print: `secret <name> version <version_id>`.
 ///
 /// # Errors
@@ -419,10 +430,18 @@ pub fn cli(args: &[String]) -> Result<String, String> {
         caller: json!({"actor": "weft.actors.AccountAdmin", "caller": {"scope_id": scope}})
             .to_string(),
     };
+    let scopes = client.get("/weft/views/Scopes")?;
+    let kind = if rows(&scopes)
+        .any(|row| row["scope_id"] == json!(scope) && row["platform"] == json!(true))
+    {
+        "Platform"
+    } else {
+        "Scope"
+    };
     let secrets = client.get(&format!("/weft/views/Secrets?scope_id={scope}"))?;
     let existing = rows(&secrets).find(|row| {
         row["name"] == json!(name)
-            && row["scope"] == json!("Scope")
+            && row["scope"] == json!(kind)
             && row["state"] != json!("Deleted")
     });
     let secret_id = match existing.and_then(|row| row["secret_id"].as_str()) {
@@ -438,7 +457,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                 .to_owned();
             let created = client.command(
                 "CreateSecret",
-                &json!({"scope_id": scope, "scope": "Scope", "path": null, "name": name, "backend_id": backend_id}),
+                &json!({"scope_id": scope, "scope": kind, "path": null, "name": name, "backend_id": backend_id}),
             )?;
             published(&created, "secret_id")
         }

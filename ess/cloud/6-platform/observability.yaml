@@ -26,9 +26,9 @@ domain: weft.observability
 
 summary: >-
   Logs, metrics, alerts and traces of instances, nodes and the control plane itself: which log
-  streams, metric series, alert rules, notification targets, telemetry sinks and telemetry
-  policies exist, who owns them, and where telemetry is forwarded. A fired alert is weft's
-  run-time record (D7 A). docs/domain-sketch.md § 16.
+  streams, metric series, trace streams, alert rules, notification targets, telemetry sinks and
+  telemetry policies exist, who owns them, and where telemetry is forwarded. A fired alert is
+  weft's run-time record (D7 A). docs/domain-sketch.md § 16.
 
 naming:
   wire: observability
@@ -65,9 +65,21 @@ types:
     variants: [System, Custom]
 
   # Line 630: a series' name, e.g. `cpu_seconds`, `http_requests_total`.
-  # OPEN: the naming rule (OpenTelemetry semantic conventions, Prometheus names). Not checked here.
+  # OPEN: the naming rule of metric and span names. Not checked here.
   # weft@6798e7d:ess/5-runtime/observability.yaml:61
   - name: weft.observability.MetricName
+    kind: newtype
+    of: String
+
+  # cloudspec (docs/observability.md § 1): how a series is aggregated. A counter is read as a
+  # rate, a gauge as a value, a histogram as quantiles.
+  - name: weft.observability.MetricKind
+    kind: enum
+    variants: [Counter, Gauge, Histogram]
+
+  # cloudspec (docs/observability.md § 1): the unit of a series' samples, e.g. `requests`, `ms`,
+  # `bytes`. OPEN: the spelling of a unit (a code system or free text). Not checked here.
+  - name: weft.observability.MetricUnit
     kind: newtype
     of: String
 
@@ -110,6 +122,11 @@ entities:
         type: weft.shared.ScopeId
       - name: instance_id
         type: weft.shared.InstanceId
+      # cloudspec (docs/observability.md § 1): the workload-identity path of the part the instance
+      # runs, so the streams of a part are found across its instances. Every stream is of an
+      # instance, so every stream has one (invariant below).
+      - name: path
+        type: Optional<weft.shared.WorkloadIdentity>
       - name: node_id
         type: weft.shared.NodeId
       - name: kind
@@ -134,6 +151,7 @@ entities:
     invariants:
       - retention_days >= 1
       - retention_days <= 365
+      - defined(path)
     relations:
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
       - {name: node, kind: references, target: weft.infrastructure.Node, cardinality: one, via: node_id}
@@ -273,6 +291,12 @@ entities:
         type: weft.observability.MetricName
       - name: labels
         type: Map<String, String>
+      # cloudspec (docs/observability.md § 1): how the series is aggregated, and the unit of its
+      # samples.
+      - name: kind
+        type: weft.observability.MetricKind
+      - name: unit
+        type: weft.observability.MetricUnit
       - name: source
         type: weft.observability.SeriesSource
       # The node that reports it: the subject of a node-level series, the instance's node
@@ -284,6 +308,12 @@ entities:
         type: Optional<weft.shared.InstanceId>
       - name: scope_id
         type: Optional<weft.shared.ScopeId>
+      # cloudspec (docs/observability.md § 1): the workload-identity path of the part the instance
+      # runs, so the series of a part are found across its instances and an alert rule selects
+      # them by name and path. Present on every series of an instance; a node-level series belongs
+      # to no part.
+      - name: path
+        type: Optional<weft.shared.WorkloadIdentity>
       # Line 628-629 "authenticated by its workload identity": the identity document a custom
       # series was first pushed with, as RegisterInstanceSeries checked it; absent when the
       # registration named none (a System series). Kept so the check reads a declared relation.
@@ -295,6 +325,7 @@ entities:
       - any:
           - all: [defined(scope_id), defined(instance_id)]
           - all: [not defined(scope_id), not defined(instance_id), source == System]
+      - any: [not defined(instance_id), defined(path)]
     relations:
       - {name: node, kind: references, target: weft.infrastructure.Node, cardinality: one, via: node_id}
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
@@ -311,20 +342,62 @@ entities:
       transitions:
         - {name: retire, from: [Active], to: Retired}
 
+  # cloudspec (docs/observability.md § 1): the traces of one part, keyed by its workload-identity
+  # path. A trace crosses parts, so its stream is per part, not per instance; a span names its
+  # trace and its part, and the store joins them. The record is the stream, not its spans.
+  # Retired when the part is removed.
+  - name: weft.observability.TraceStream
+    naming:
+      summary: >-
+        The traces of one part of a scope, with the share of them kept and whether a trace with
+        an error is kept whatever the share; either left absent reads the telemetry policy over
+        the part's path.
+    identity:
+      name: trace_stream_id
+      type: weft.shared.TraceStreamId
+    fields:
+      - name: scope_id
+        type: weft.shared.ScopeId
+      # The part whose spans it holds.
+      - name: path
+        type: weft.shared.WorkloadIdentity
+      # Share of traces kept, 0 to 1. Absent: the trace_sampling_ratio of the policy over the path.
+      - name: sampling_ratio
+        type: Optional<Binary64>
+      # A trace with an error span is kept whatever the ratio. Absent: the policy's
+      # keep_error_traces.
+      - name: keep_error_traces
+        type: Optional<Boolean>
+    invariants:
+      - any:
+          - not defined(sampling_ratio)
+          - all: [defined(sampling_ratio), sampling_ratio >= 0.0, sampling_ratio <= 1.0]
+    relations:
+      - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
+    lifecycle:
+      initial: Active
+      states:
+        - {name: Active, summary: Spans of the part are kept at its ratio.}
+        - {name: Retired, summary: "The part is removed; no span is kept, stored traces stay until their retention ends."}
+      terminal: [Retired]
+      transitions:
+        - {name: retire, from: [Active], to: Retired}
+
   # Line 631: "`AlertRule`: a condition over a series and a window". The condition is: the series
   # aggregated over the window is above (or below) the threshold. A rule belongs to one account
-  # and reads only a series of that account.
-  # OPEN: whether a rule selects one series (written here) or every series of a name and labels
-  # across the instances of a component, which survives a restart; an instance series ends with
-  # its instance.
+  # and reads only series of that account.
+  # cloudspec (docs/observability.md § 1): a rule selects every series of its metric name whose
+  # path is the rule's and whose labels include the rule's, across the instances of the part, so
+  # it survives a restart; an instance series ends with its instance. A rule over a part that has
+  # no series yet is written and matches none until one is registered.
   # OPEN: rules over node-level series for the ClusterOperator. Taken: none; a rule has an account.
   # OPEN: bounds of the window and a "for" duration before firing. Not written.
   # weft@6798e7d:ess/5-runtime/observability.yaml:313
   - name: weft.observability.AlertRule
     naming:
       summary: >-
-        A condition over one metric series of a scope, aggregated over a window and compared
-        with a threshold, and the target its alerts are sent to.
+        A condition over the metric series of one name, part and labels of a scope, aggregated
+        over a window and compared with a threshold, and the target its alerts are sent to.
     identity:
       name: alert_rule_id
       type: weft.shared.AlertRuleId
@@ -333,8 +406,15 @@ entities:
         type: weft.shared.ScopeId
       - name: name
         type: String
-      - name: metric_series_id
-        type: weft.shared.MetricSeriesId
+      - name: metric
+        type: weft.observability.MetricName
+      # The workload-identity path of the part whose series it reads.
+      - name: path
+        type: weft.shared.WorkloadIdentity
+      # The labels a series must carry, each with this value; empty: every series of the name and
+      # path.
+      - name: labels
+        type: Map<String, String>
       - name: aggregation
         type: weft.observability.Aggregation
       - name: window
@@ -347,13 +427,12 @@ entities:
         type: weft.shared.NotificationTargetId
     relations:
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
-      - {name: series, kind: references, target: weft.observability.MetricSeries, cardinality: one, via: metric_series_id}
       - {name: target, kind: references, target: weft.observability.NotificationTarget, cardinality: one, via: notification_target_id}
     # OPEN: silencing a rule for a while (disable, enable). Not written; delete and create again.
     lifecycle:
       initial: Active
       states:
-        - {name: Active, summary: Evaluated over its series.}
+        - {name: Active, summary: Evaluated over the series it selects.}
         - {name: Deleted, summary: Not evaluated.}
       terminal: [Deleted]
       transitions:
@@ -481,12 +560,6 @@ errors:
   # weft@6798e7d:ess/5-runtime/observability.yaml:507
   - name: weft.observability.SeriesExists
     summary: An active series with this name and these labels already exists, so no second one was registered.
-  # weft@6798e7d:ess/5-runtime/observability.yaml:509
-  - name: weft.observability.UnknownSeries
-    summary: No metric series has this identity, so no rule was written.
-  # weft@6798e7d:ess/5-runtime/observability.yaml:511
-  - name: weft.observability.SeriesNotActive
-    summary: The series is retired, so no rule was written.
   # weft@6798e7d:ess/5-runtime/observability.yaml:513
   - name: weft.observability.UnknownTarget
     summary: No notification target has this identity, and nothing changed.
@@ -495,7 +568,7 @@ errors:
     summary: The notification target is removed, and nothing changed.
   # weft@6798e7d:ess/5-runtime/observability.yaml:525
   - name: weft.observability.InvalidSamplingRatio
-    summary: The trace sampling ratio is outside 0 to 1, so no policy was written.
+    summary: The trace sampling ratio is outside 0 to 1, so no policy or trace stream was written.
   # weft@6798e7d:ess/5-runtime/observability.yaml:527
   - name: weft.observability.RetentionOverPlan
     summary: A retention exceeds the bound of the scope's plan, so no policy was written.
@@ -527,6 +600,19 @@ errors:
   # weft@6798e7d:ess/5-runtime/observability.yaml:546
   - name: weft.observability.ScopeNotClosed
     summary: The scope does not exist or is still open, so none of its telemetry config was removed.
+  # cloudspec (docs/observability.md § 1 and § 3, "there is no safe default ratio").
+  - name: weft.observability.TracePolicyMissing
+    summary: >-
+      The trace stream leaves its sampling ratio or its keeping of error traces to a policy and
+      names none, so no stream was opened.
+  - name: weft.observability.UnknownPolicy
+    summary: No telemetry policy of the scope has this identity, so no trace stream was opened.
+  - name: weft.observability.PolicyRemoved
+    summary: The telemetry policy is removed, so no trace stream was opened.
+  - name: weft.observability.PolicyNotOverPath
+    summary: The telemetry policy covers another formation or environment than the path's, so no trace stream was opened.
+  - name: weft.observability.TraceStreamExists
+    summary: The part already has an active trace stream, so no second one was opened.
 
 events:
   # weft@6798e7d:ess/5-runtime/observability.yaml:554
@@ -535,6 +621,7 @@ events:
       - {name: log_stream_id, type: weft.shared.LogStreamId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: instance_id, type: weft.shared.InstanceId}
+      - {name: path, type: weft.shared.WorkloadIdentity}
       - {name: kind, type: weft.observability.LogStreamKind}
 
   # weft@6798e7d:ess/5-runtime/observability.yaml:561
@@ -589,6 +676,8 @@ events:
     fields:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: node_id, type: weft.shared.NodeId}
 
@@ -597,12 +686,26 @@ events:
     fields:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
 
+  # cloudspec (docs/observability.md § 1): sampling_ratio is the ratio in force when the stream
+  # opened, the stream's own or the policy's; the stream keeps only its own.
+  - name: weft.observability.TraceStreamOpened
+    fields:
+      - {name: trace_stream_id, type: weft.shared.TraceStreamId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: sampling_ratio, type: Binary64}
+
+  - name: weft.observability.TraceStreamRetired
+    fields:
+      - {name: trace_stream_id, type: weft.shared.TraceStreamId}
+
   # weft@6798e7d:ess/5-runtime/observability.yaml:611
   - name: weft.observability.AlertRuleCreated
     fields:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
-      - {name: metric_series_id, type: weft.shared.MetricSeriesId}
+      - {name: metric, type: weft.observability.MetricName}
+      - {name: path, type: weft.shared.WorkloadIdentity}
       - {name: notification_target_id, type: weft.shared.NotificationTargetId}
 
   # weft@6798e7d:ess/5-runtime/observability.yaml:618
@@ -671,6 +774,8 @@ commands:
       - {name: instance_id, type: weft.shared.InstanceId}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: scope_id, type: weft.shared.ScopeId}
+      # cloudspec (docs/observability.md § 1): the path of the part the instance runs.
+      - {name: path, type: weft.shared.WorkloadIdentity}
       - {name: kind, type: weft.observability.LogStreamKind}
       - {name: process, type: Optional<weft.shared.ProcessName>}
       - {name: retention_days, type: Integer}
@@ -717,6 +822,7 @@ commands:
         sets:
           scope_id: input.scope_id
           instance_id: input.instance_id
+          path: input.path
           node_id: input.node_id
           kind: input.kind
           process: input.process
@@ -728,6 +834,7 @@ commands:
             log_stream_id: {generated: true}
             scope_id: input.scope_id
             instance_id: input.instance_id
+            path: input.path
             kind: input.kind
 
   # Line 620-621: the process exited or the instance ended (exited, failed, evicted).
@@ -1088,6 +1195,8 @@ commands:
       - {name: node_id, type: weft.shared.NodeId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
     outcomes:
       # One active series per owner, name and labels. ESS admits no `==` over a Map, so the model
       # cannot compare the labels; the implementation refuses a duplicate.
@@ -1100,6 +1209,8 @@ commands:
         sets:
           name: input.name
           labels: input.labels
+          kind: input.kind
+          unit: input.unit
           source: System
           node_id: input.node_id
           registered_at: {generated: true}
@@ -1108,6 +1219,8 @@ commands:
           weft.observability.MetricSeriesRegistered:
             metric_series_id: {generated: true}
             name: input.name
+            kind: input.kind
+            unit: input.unit
             source: System
             node_id: input.node_id
 
@@ -1133,8 +1246,12 @@ commands:
       - {name: source, type: weft.observability.SeriesSource}
       # Required for a Custom series; ignored for a System one.
       - {name: identity_document_id, type: Optional<weft.shared.IdentityDocumentId>}
+      # cloudspec (docs/observability.md § 1): the path of the part the instance runs.
+      - {name: path, type: weft.shared.WorkloadIdentity}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
     outcomes:
       - name: custom-without-identity
         when: {all: [source == Custom, not defined(input.identity_document_id)]}
@@ -1164,10 +1281,13 @@ commands:
         sets:
           name: input.name
           labels: input.labels
+          kind: input.kind
+          unit: input.unit
           source: input.source
           node_id: input.node_id
           instance_id: input.instance_id
           scope_id: input.scope_id
+          path: input.path
           identity_document_id: input.identity_document_id
           registered_at: {generated: true}
         emits: [weft.observability.MetricSeriesRegistered]
@@ -1175,6 +1295,8 @@ commands:
           weft.observability.MetricSeriesRegistered:
             metric_series_id: {generated: true}
             name: input.name
+            kind: input.kind
+            unit: input.unit
             source: input.source
             node_id: input.node_id
 
@@ -1201,8 +1323,138 @@ commands:
         wrong_state: true
         error: weft.observability.StateConflict
 
-  # Line 631. Default deny: a rule reads only an active series of its own account and sends only
-  # to an active target of its own account.
+  # cloudspec (docs/observability.md § 1): the trace stream of one part, opened for a part that
+  # declares traces. A ratio or a keeping of error traces left absent reads the policy over the
+  # path; the opener names that policy, the longest prefix of the path among the scope's active
+  # policies, since the model compares no prefix of a path. Default deny: with neither its own
+  # ratio nor a policy no stream is opened, since there is no safe default ratio.
+  # OPEN: the actor. Taken: the client that writes the architecture, in its own scope.
+  - name: weft.observability.OpenTraceStream
+    naming:
+      display: Open a trace stream
+    input:
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: sampling_ratio, type: Optional<Binary64>}
+      - {name: keep_error_traces, type: Optional<Boolean>}
+      - {name: telemetry_policy_id, type: Optional<weft.shared.TelemetryPolicyId>}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.observability.NotFound
+      - name: ratio-out-of-bounds
+        when:
+          all:
+            - defined(input.sampling_ratio)
+            - any: [sampling_ratio < 0.0, sampling_ratio > 1.0]
+        error: weft.observability.InvalidSamplingRatio
+      - name: no-policy
+        when:
+          all:
+            - not defined(input.telemetry_policy_id)
+            - any: [not defined(input.sampling_ratio), not defined(input.keep_error_traces)]
+        error: weft.observability.TracePolicyMissing
+      - name: unknown-policy
+        when_related:
+          via: input.telemetry_policy_id
+          exists: false
+        error: weft.observability.UnknownPolicy
+      # Another scope's policy answers like a missing one, before its state is read.
+      - name: foreign-policy
+        when_related:
+          via: input.telemetry_policy_id
+          predicate: scope_id != input.scope_id
+        error: weft.observability.UnknownPolicy
+      - name: policy-removed
+        when_related:
+          via: input.telemetry_policy_id
+          predicate: state == Removed
+        error: weft.observability.PolicyRemoved
+      - name: exists
+        when_related:
+          entity: weft.observability.TraceStream
+          where:
+            all:
+              - scope_id == input.scope_id
+              - path == input.path
+              - state == Active
+          count: {gte: 1}
+        error: weft.observability.TraceStreamExists
+      # A path is compared by prefix outside the model; after the row-set guard, where ESS orders
+      # an external guard.
+      - name: policy-not-over-path
+        external: the policy's path is no prefix of the stream's path
+        error: weft.observability.PolicyNotOverPath
+      - name: opened
+        when: defined(input.sampling_ratio)
+        creates: weft.observability.TraceStream
+        instance: trace_stream_id
+        sets:
+          scope_id: input.scope_id
+          path: input.path
+          sampling_ratio: input.sampling_ratio
+          keep_error_traces: input.keep_error_traces
+        emits: [weft.observability.TraceStreamOpened]
+        payload:
+          weft.observability.TraceStreamOpened:
+            trace_stream_id: {generated: true}
+            scope_id: input.scope_id
+            path: input.path
+            sampling_ratio: input.sampling_ratio
+      # No ratio of its own: the stream keeps none and is opened at the policy's. The default: a
+      # request without a ratio and without a policy was refused above (no-policy), so the
+      # policy named is the one row read.
+      - name: opened-at-policy-ratio
+        creates: weft.observability.TraceStream
+        instance: trace_stream_id
+        sets:
+          scope_id: input.scope_id
+          path: input.path
+          keep_error_traces: input.keep_error_traces
+        emits: [weft.observability.TraceStreamOpened]
+        payload:
+          weft.observability.TraceStreamOpened:
+            trace_stream_id: {generated: true}
+            scope_id: input.scope_id
+            path: input.path
+            sampling_ratio:
+              related:
+                entity: weft.observability.TelemetryPolicy
+                where:
+                  all:
+                    - defined(input.telemetry_policy_id)
+                    - telemetry_policy_id == input.telemetry_policy_id
+                field: trace_sampling_ratio
+
+  # cloudspec (docs/observability.md § 1): the part is removed; its stream keeps no more spans.
+  - name: weft.observability.RetireTraceStream
+    naming:
+      display: Retire a trace stream
+    input:
+      - {name: trace_stream_id, type: weft.shared.TraceStreamId}
+    outcomes:
+      - name: no-such-stream
+        unknown_instance: true
+        error: weft.observability.NotFound
+      # Another scope's stream answers like a missing one, before its state is read.
+      - name: not-callers-scope
+        when_subject: {predicate: scope_id != caller.scope_id}
+        error: weft.observability.NotFound
+      - name: retired
+        moves: weft.observability.TraceStream.retire
+        instance: trace_stream_id
+        emits: [weft.observability.TraceStreamRetired]
+        payload:
+          weft.observability.TraceStreamRetired:
+            trace_stream_id: input.trace_stream_id
+      - name: wrong-state
+        wrong_state: true
+        error: weft.observability.StateConflict
+
+  # Line 631. Default deny: a rule names a part by its path and sends only to an active target of
+  # its own account; it reads only the series of its own account, which carry its scope.
+  # cloudspec (docs/observability.md § 1): no series is looked up when the rule is written, so a
+  # rule over a part whose series are not registered yet is accepted.
   # OPEN: which roles may write a rule. Taken: deployers and admins of the account.
   # weft@6798e7d:ess/5-runtime/observability.yaml:1231
   - name: weft.observability.CreateAlertRule
@@ -1211,7 +1463,9 @@ commands:
     input:
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
-      - {name: metric_series_id, type: weft.shared.MetricSeriesId}
+      - {name: metric, type: weft.observability.MetricName}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: labels, type: "Map<String, String>"}
       - {name: aggregation, type: weft.observability.Aggregation}
       - {name: window, type: Duration}
       - {name: comparison, type: weft.observability.Comparison}
@@ -1223,30 +1477,11 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.observability.NotFound
-      - name: unknown-series
-        when_related:
-          via: input.metric_series_id
-          exists: false
-        error: weft.observability.UnknownSeries
       - name: unknown-target
         when_related:
           via: input.notification_target_id
           exists: false
         error: weft.observability.UnknownTarget
-      # hardening pass 1 disclosure (CreateAlertRule metric_series_id): a node-level series or a
-      # series of another account answers like a missing one, right after the existence checks
-      # (ESS answers every existence check first) and before its state is read.
-      # A node-level series has no account; no tenant reads it.
-      - name: node-series
-        when_related:
-          via: input.metric_series_id
-          predicate: not defined(scope_id)
-        error: weft.observability.UnknownSeries
-      - name: foreign-series
-        when_related:
-          via: input.metric_series_id
-          predicate: {all: [defined(scope_id), scope_id != input.scope_id]}
-        error: weft.observability.UnknownSeries
       # hardening pass 1 disclosure (CreateAlertRule notification_target_id): another account's
       # target answers like a missing one, before its state is read.
       - name: foreign-target
@@ -1254,11 +1489,6 @@ commands:
           via: input.notification_target_id
           predicate: scope_id != input.scope_id
         error: weft.observability.UnknownTarget
-      - name: series-retired
-        when_related:
-          via: input.metric_series_id
-          predicate: state == Retired
-        error: weft.observability.SeriesNotActive
       - name: target-removed
         when_related:
           via: input.notification_target_id
@@ -1270,7 +1500,9 @@ commands:
         sets:
           scope_id: input.scope_id
           name: input.name
-          metric_series_id: input.metric_series_id
+          metric: input.metric
+          path: input.path
+          labels: input.labels
           aggregation: input.aggregation
           window: input.window
           comparison: input.comparison
@@ -1281,7 +1513,8 @@ commands:
           weft.observability.AlertRuleCreated:
             alert_rule_id: {generated: true}
             scope_id: input.scope_id
-            metric_series_id: input.metric_series_id
+            metric: input.metric
+            path: input.path
             notification_target_id: input.notification_target_id
 
   # Line 631. A firing alert of a deleted rule is resolved with resolution RuleDeleted by
@@ -1744,6 +1977,7 @@ views:
     fields:
       - {name: log_stream_id, type: weft.shared.LogStreamId}
       - {name: instance_id, type: weft.shared.InstanceId}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
       - {name: kind, type: weft.observability.LogStreamKind}
       - {name: process, type: Optional<weft.shared.ProcessName>}
       - {name: retention_days, type: Integer}
@@ -1785,9 +2019,12 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: instance_id, type: Optional<weft.shared.InstanceId>}
       - {name: scope_id, type: Optional<weft.shared.ScopeId>}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
       - {name: registered_at, type: Timestamp}
       - {name: state, type: weft.observability.MetricSeries.State}
 
@@ -1807,6 +2044,8 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: registered_at, type: Timestamp}
@@ -1824,7 +2063,9 @@ views:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
-      - {name: metric_series_id, type: weft.shared.MetricSeriesId}
+      - {name: metric, type: weft.observability.MetricName}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: labels, type: "Map<String, String>"}
       - {name: aggregation, type: weft.observability.Aggregation}
       - {name: window, type: Duration}
       - {name: comparison, type: weft.observability.Comparison}
@@ -1841,7 +2082,10 @@ views:
     filter: state == Active
     fields:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
-      - {name: metric_series_id, type: weft.shared.MetricSeriesId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: metric, type: weft.observability.MetricName}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: labels, type: "Map<String, String>"}
       - {name: aggregation, type: weft.observability.Aggregation}
       - {name: window, type: Duration}
       - {name: comparison, type: weft.observability.Comparison}
@@ -1905,6 +2149,22 @@ views:
       - {name: traces_sink_id, type: Optional<weft.shared.TelemetrySinkId>}
       - {name: state, type: weft.observability.TelemetryPolicy.State}
 
+  # cloudspec (docs/observability.md § 1): a scope's trace streams, one per part that declares
+  # traces. An absent ratio or keeping of error traces is the policy's over the path.
+  - name: weft.observability.TraceStreams
+    source: weft.observability.TraceStream
+    consistency: read_your_writes
+    params:
+      - {name: scope_id, type: weft.shared.ScopeId}
+    filter: scope_id == param.scope_id
+    fields:
+      - {name: trace_stream_id, type: weft.shared.TraceStreamId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: sampling_ratio, type: Optional<Binary64>}
+      - {name: keep_error_traces, type: Optional<Boolean>}
+      - {name: state, type: weft.observability.TraceStream.State}
+
   # System indexes: every row of an entity with its state, across accounts, for the control-plane
   # loops of this domain (sketch § 14 line 590, R6, and the loops named per view). Each is also
   # where a many-rows command (RemoveAccount*, DeleteAccountAlertRules, CloseInstanceLogStreams,
@@ -1922,6 +2182,7 @@ views:
       - {name: log_stream_id, type: weft.shared.LogStreamId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: instance_id, type: weft.shared.InstanceId}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: kind, type: weft.observability.LogStreamKind}
       - {name: retention_days, type: Integer}
@@ -1975,11 +2236,27 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
+      - {name: kind, type: weft.observability.MetricKind}
+      - {name: unit, type: weft.observability.MetricUnit}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: instance_id, type: Optional<weft.shared.InstanceId>}
       - {name: scope_id, type: Optional<weft.shared.ScopeId>}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
       - {name: state, type: weft.observability.MetricSeries.State}
+
+  # cloudspec (docs/observability.md § 1): every trace stream, for the collectors that sample the
+  # spans of a part by it.
+  - name: weft.observability.TraceStreamIndex
+    source: weft.observability.TraceStream
+    consistency: read_your_writes
+    fields:
+      - {name: trace_stream_id, type: weft.shared.TraceStreamId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: sampling_ratio, type: Optional<Binary64>}
+      - {name: keep_error_traces, type: Optional<Boolean>}
+      - {name: state, type: weft.observability.TraceStream.State}
 
   # Line 631: every alert rule, active or deleted, for the evaluator (ActiveAlertRules holds the
   # active ones only).
@@ -1990,7 +2267,8 @@ views:
     fields:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
-      - {name: metric_series_id, type: weft.shared.MetricSeriesId}
+      - {name: metric, type: weft.observability.MetricName}
+      - {name: path, type: weft.shared.WorkloadIdentity}
       - {name: notification_target_id, type: weft.shared.NotificationTargetId}
       - {name: state, type: weft.observability.AlertRule.State}
 

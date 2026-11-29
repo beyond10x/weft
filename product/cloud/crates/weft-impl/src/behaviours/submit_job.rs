@@ -19,7 +19,7 @@
 //! Invoked by the hand-run binding `r1-rollout-submit-job`, which acts in the scope of the
 //! `ReleaseStepStarted` it delivers ([`crate::bindings`]).
 
-use crate::behaviour::{Context, JobStorage, ScheduleStorage, WorkloadStorage};
+use crate::behaviour::{Context, ScheduleStorage, WeftWorkloadsJobStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::JobId;
@@ -108,7 +108,7 @@ impl SubmitJobBehavior for Ports {
                 source: broken,
             });
         }
-        JobStorage::put(
+        WeftWorkloadsJobStorage::put(
             self,
             JobSnapshot {
                 state: JobState::Pending,

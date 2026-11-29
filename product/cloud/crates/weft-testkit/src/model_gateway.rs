@@ -94,7 +94,11 @@
 //!   bound to a member at the end (local, held). A body without `model` and `version` answers
 //!   `400` `bad_request`.
 //! - `GET /stats`: the counters of [`Stats`], kept in memory, under the names of
-//!   [`stats_fields`]. `POST /invoke`, `POST /invoke_streaming` and `POST /probe` are counted;
+//!   [`stats_fields`]: the KPI ids of the contract `model_endpoint` (cloudspec 7cc0c24) without
+//!   their prefix (`requests`, `success`, `client_error`, `throttled`, `server_error`, `timeouts`,
+//!   `in_flight`, `time_to_first_byte_p50` and `_p95`, `duration_p50` and `_p95`, `latency_p99`,
+//!   `first_token_latency_p99`), `queued` (`credential_pool.queued`), the counts per minute and
+//!   per route by status class, and the recent requests. `POST /invoke`, `POST /invoke_streaming` and `POST /probe` are counted;
 //!   `GET /models` and `GET /stats` are not. A request is in flight from its arrival to its answer.
 //!   The gateway answers each request on a thread of its own and queues none, so `queued` is 0.
 //!   The time to first byte is the gateway's view: from a request's arrival to the first byte of
@@ -178,19 +182,21 @@ pub fn route(config: &Config, stats: &Stats, request: &Request) -> Response {
             Err(response) => response,
         },
         ("GET", "/stats") => Response::json(200, &stats.snapshot(now())),
-        ("POST", "/invoke") => counted(stats, |trace| match invoke(config, &request.body, trace) {
-            Ok(done) => Response::json(
-                200,
-                &json!({
-                    "output": done.output, "input_tokens": done.input_tokens,
-                    "output_tokens": done.output_tokens, "session_id": done.session_id,
-                    "member_id": done.member_id,
-                }),
-            ),
-            Err(response) => response,
+        ("POST", "/invoke") => counted(stats, false, |trace| {
+            match invoke(config, &request.body, trace) {
+                Ok(done) => Response::json(
+                    200,
+                    &json!({
+                        "output": done.output, "input_tokens": done.input_tokens,
+                        "output_tokens": done.output_tokens, "session_id": done.session_id,
+                        "member_id": done.member_id,
+                    }),
+                ),
+                Err(response) => response,
+            }
         }),
-        ("POST", "/invoke_streaming") => {
-            counted(stats, |trace| match invoke(config, &request.body, trace) {
+        ("POST", "/invoke_streaming") => counted(stats, true, |trace| {
+            match invoke(config, &request.body, trace) {
                 Ok(done) => {
                     let chunk = json!({ "chunk": done.output });
                     let end = json!({
@@ -204,9 +210,9 @@ pub fn route(config: &Config, stats: &Stats, request: &Request) -> Response {
                     }
                 }
                 Err(response) => response,
-            })
-        }
-        ("POST", "/probe") => counted(stats, |trace| probe(config, &request.body, trace)),
+            }
+        }),
+        ("POST", "/probe") => counted(stats, false, |trace| probe(config, &request.body, trace)),
         _ => error(404, "not_found"),
     }
 }
@@ -260,8 +266,12 @@ fn millis(duration: Duration) -> u64 {
 }
 
 /// Answers a counted request with `answer`: in flight while it runs, then recorded in `stats`
-/// with its route, member, model, status, attempts and times.
-fn counted(stats: &Stats, answer: impl FnOnce(&mut Trace) -> Response) -> Response {
+/// with its route, member, model, status, attempts and times; `streaming` for `POST /invoke_streaming`.
+fn counted(
+    stats: &Stats,
+    streaming: bool,
+    answer: impl FnOnce(&mut Trace) -> Response,
+) -> Response {
     let _in_flight = stats.enter();
     let at = now();
     let mut trace = Trace::new();
@@ -276,6 +286,7 @@ fn counted(stats: &Stats, answer: impl FnOnce(&mut Trace) -> Response) -> Respon
         attempts: trace.attempts,
         ttfb_ms,
         duration_ms,
+        streaming,
     });
     response
 }
@@ -903,42 +914,76 @@ pub const PROBE_INPUT: &str = "Answer with one word: ok";
 /// The `max_tokens` of a probe.
 const PROBE_MAX_TOKENS: i64 = 16;
 
-/// The field names of `GET /stats`, in this one place: cloudspec sends the `model_endpoint` KPI
-/// names later, and they replace these here and in the console's `STATS_FIELDS`
-/// (`product/console/src/hosts/gateway-data.ts`).
+/// The field names of `GET /stats`, in this one place, and in the console's `STATS_FIELDS`
+/// (`product/console/src/hosts/gateway-data.ts`). The counts and times are named by the KPIs of
+/// the contract `model_endpoint` (cloudspec 7cc0c24, `contracts/core/model_endpoint.yaml`), each
+/// id without its prefix `model_endpoint.`; `queued` by the KPI `credential_pool.queued`.
 pub mod stats_fields {
     /// The minutes the counts cover.
     pub const WINDOW_MINUTES: &str = "window_minutes";
     /// One entry per minute of the window, oldest first: `{"minute", <route>: {<class>: n}}`.
-    pub const REQUESTS: &str = "requests";
+    pub const PER_MINUTE: &str = "per_minute";
     /// The counts over the window, per route and status class.
-    pub const BY_STATUS_CLASS: &str = "by_status_class";
-    /// The requests the gateway has taken and not answered yet.
+    pub const BY_ROUTE: &str = "by_route";
+    /// `model_endpoint.requests`: the requests answered over the window.
+    pub const REQUESTS: &str = "requests";
+    /// `model_endpoint.success`: of them, those answered `2xx`.
+    pub const SUCCESS: &str = "success";
+    /// `model_endpoint.client_error`: those answered `4xx` other than `429`.
+    pub const CLIENT_ERROR: &str = "client_error";
+    /// `model_endpoint.throttled`: those answered `429`.
+    pub const THROTTLED: &str = "throttled";
+    /// `model_endpoint.server_error`: those answered `5xx`.
+    pub const SERVER_ERROR: &str = "server_error";
+    /// `model_endpoint.timeouts`: those answered `504`, the refusal `timeout`.
+    pub const TIMEOUTS: &str = "timeouts";
+    /// `model_endpoint.in_flight`: the requests the gateway has taken and not answered yet.
     pub const IN_FLIGHT: &str = "in_flight";
-    /// The requests waiting for the gateway: it has no queue, so always 0.
+    /// `credential_pool.queued`: the requests waiting for the gateway; it has no queue, so 0.
     pub const QUEUED: &str = "queued";
-    /// The time to first byte, median over the window, in milliseconds.
-    pub const TTFB_MS_P50: &str = "ttfb_ms_p50";
-    /// The time to first byte, 95th percentile over the window, in milliseconds.
-    pub const TTFB_MS_P95: &str = "ttfb_ms_p95";
+    /// `model_endpoint.time_to_first_byte_p50`, over the window, in milliseconds.
+    pub const TIME_TO_FIRST_BYTE_P50: &str = "time_to_first_byte_p50";
+    /// `model_endpoint.time_to_first_byte_p95`, over the window, in milliseconds.
+    pub const TIME_TO_FIRST_BYTE_P95: &str = "time_to_first_byte_p95";
+    /// `model_endpoint.duration_p50`, over the window, in milliseconds.
+    pub const DURATION_P50: &str = "duration_p50";
+    /// `model_endpoint.duration_p95`, over the window, in milliseconds.
+    pub const DURATION_P95: &str = "duration_p95";
+    /// `model_endpoint.latency_p99`: the duration of the requests other than streaming ones, 99th
+    /// percentile over the window, in milliseconds.
+    pub const LATENCY_P99: &str = "latency_p99";
+    /// `model_endpoint.first_token_latency_p99`: the time to first byte of the streaming requests,
+    /// 99th percentile over the window, in milliseconds.
+    pub const FIRST_TOKEN_LATENCY_P99: &str = "first_token_latency_p99";
     /// The last requests, newest first.
     pub const RECENT: &str = "recent";
     /// Every field of the answer.
-    pub const ALL: [&str; 8] = [
+    pub const ALL: [&str; 18] = [
         WINDOW_MINUTES,
+        PER_MINUTE,
+        BY_ROUTE,
         REQUESTS,
-        BY_STATUS_CLASS,
+        SUCCESS,
+        CLIENT_ERROR,
+        THROTTLED,
+        SERVER_ERROR,
+        TIMEOUTS,
         IN_FLIGHT,
         QUEUED,
-        TTFB_MS_P50,
-        TTFB_MS_P95,
+        TIME_TO_FIRST_BYTE_P50,
+        TIME_TO_FIRST_BYTE_P95,
+        DURATION_P50,
+        DURATION_P95,
+        LATENCY_P99,
+        FIRST_TOKEN_LATENCY_P99,
         RECENT,
     ];
     /// The routes of the counts: `none` for a request that took no route (an unknown model, a
     /// body that does not read, a pool that failed before the route was known).
     pub const ROUTES: [&str; 3] = ["local", "hosted", "none"];
-    /// The status classes: `429` is its own class and not in `4xx`.
-    pub const CLASSES: [&str; 4] = ["2xx", "4xx", "429", "5xx"];
+    /// The status classes of the contract's answered event: `throttled` (`429`) is its own class
+    /// and not in `client_error`.
+    pub const CLASSES: [&str; 4] = [SUCCESS, CLIENT_ERROR, THROTTLED, SERVER_ERROR];
 }
 
 /// The route a request took: the local runtime or the provider through the pool.
@@ -980,22 +1025,34 @@ pub struct Done {
     pub ttfb_ms: u64,
     /// From its arrival to its answer, in milliseconds.
     pub duration_ms: u64,
+    /// A `POST /invoke_streaming` (`invoke_streaming` of the contract).
+    pub streaming: bool,
 }
 
 /// The minutes the counts cover.
 const WINDOW_MINUTES: i64 = 15;
 /// The requests `recent` lists.
 const RECENT: usize = 50;
-/// The most samples of the time to first byte kept for the percentiles (the newest).
+/// The most samples of the times kept for the percentiles (the newest).
 const MAX_SAMPLES: usize = 10_000;
 
 /// The counters of `GET /stats`, in memory: per minute, route and status class the count of
-/// requests over the last [`WINDOW_MINUTES`]; the requests in flight; the times to first byte of
-/// the window's requests (at most [`MAX_SAMPLES`], the newest); the last [`RECENT`] requests.
+/// requests over the last [`WINDOW_MINUTES`]; the requests in flight; the times of the window's
+/// requests (at most [`MAX_SAMPLES`], the newest); the last [`RECENT`] requests.
 #[derive(Debug, Default)]
 pub struct Stats {
     in_flight: AtomicU64,
     inner: Mutex<Counts>,
+}
+
+/// The times of one answered request, kept for the percentiles.
+#[derive(Debug, Clone, Copy)]
+struct Sample {
+    at: i64,
+    ttfb_ms: u64,
+    duration_ms: u64,
+    streaming: bool,
+    timeout: bool,
 }
 
 #[derive(Debug, Default)]
@@ -1003,8 +1060,8 @@ struct Counts {
     /// Per minute (its first second since the epoch), per route (`stats_fields::ROUTES`), per
     /// class (`stats_fields::CLASSES`).
     minutes: BTreeMap<i64, [[u64; 4]; 3]>,
-    /// `(at, ttfb_ms)`, oldest first.
-    samples: VecDeque<(i64, u64)>,
+    /// Oldest first.
+    samples: VecDeque<Sample>,
     /// Newest last.
     recent: VecDeque<Done>,
 }
@@ -1024,8 +1081,9 @@ fn minute_of(at: i64) -> i64 {
     at - at.rem_euclid(60)
 }
 
-/// The index of `status` in `stats_fields::CLASSES`: `429` its own, other `4xx`, `5xx` and above;
-/// the gateway answers no `1xx` or `3xx`, which count as `2xx`.
+/// The index of `status` in `stats_fields::CLASSES`: `429` `throttled`, other `4xx`
+/// `client_error`, `5xx` and above `server_error`; the gateway answers no `1xx` or `3xx`, which
+/// count as `success`.
 fn class_of(status: u16) -> usize {
     match status {
         429 => 2,
@@ -1047,6 +1105,13 @@ fn route_index(route: Option<Route>) -> usize {
 fn percentile(sorted: &[u64], percent: usize) -> Option<u64> {
     let rank = (percent * sorted.len()).div_ceil(100).max(1);
     sorted.get(rank - 1).copied()
+}
+
+/// The values `pick` takes from `samples`, sorted.
+fn sorted(samples: &[Sample], pick: impl Fn(&Sample) -> Option<u64>) -> Vec<u64> {
+    let mut out: Vec<u64> = samples.iter().filter_map(pick).collect();
+    out.sort_unstable();
+    out
 }
 
 fn classes_json(counts: &[u64; 4]) -> Value {
@@ -1087,12 +1152,18 @@ impl Stats {
         counts.minutes.entry(minute).or_default()[route_index(done.route)]
             [class_of(done.status)] += 1;
         counts.minutes.retain(|at, _| *at >= oldest);
-        counts.samples.push_back((done.at, done.ttfb_ms));
+        counts.samples.push_back(Sample {
+            at: done.at,
+            ttfb_ms: done.ttfb_ms,
+            duration_ms: done.duration_ms,
+            streaming: done.streaming,
+            timeout: done.status == 504,
+        });
         while counts.samples.len() > MAX_SAMPLES
             || counts
                 .samples
                 .front()
-                .is_some_and(|(at, _)| minute_of(*at) < oldest)
+                .is_some_and(|sample| minute_of(sample.at) < oldest)
         {
             counts.samples.pop_front();
         }
@@ -1107,10 +1178,10 @@ impl Stats {
     pub fn snapshot(&self, now: i64) -> Value {
         let current = minute_of(now);
         let oldest = current - (WINDOW_MINUTES - 1) * 60;
-        let (requests, totals, mut ttfb, recent) = match self.inner.lock() {
+        let (per_minute, totals, samples, recent) = match self.inner.lock() {
             Ok(counts) => {
                 let mut totals = [[0_u64; 4]; 3];
-                let requests: Vec<Value> = (0..WINDOW_MINUTES)
+                let per_minute: Vec<Value> = (0..WINDOW_MINUTES)
                     .map(|i| {
                         let minute = oldest + i * 60;
                         let counts = counts.minutes.get(&minute).copied().unwrap_or_default();
@@ -1124,11 +1195,11 @@ impl Stats {
                         routes_json(&counts, entry)
                     })
                     .collect();
-                let ttfb: Vec<u64> = counts
+                let samples: Vec<Sample> = counts
                     .samples
                     .iter()
-                    .filter(|(at, _)| (oldest..current + 60).contains(at))
-                    .map(|(_, ms)| *ms)
+                    .filter(|sample| (oldest..current + 60).contains(&sample.at))
+                    .copied()
                     .collect();
                 let recent: Vec<Value> = counts
                     .recent
@@ -1142,35 +1213,57 @@ impl Stats {
                         })
                     })
                     .collect();
-                (requests, totals, ttfb, recent)
+                (per_minute, totals, samples, recent)
             }
             Err(_) => (Vec::new(), [[0; 4]; 3], Vec::new(), Vec::new()),
         };
-        ttfb.sort_unstable();
+        let mut classes = [0_u64; 4];
+        for route in &totals {
+            for (sum, count) in classes.iter_mut().zip(route) {
+                *sum += count;
+            }
+        }
+        let ttfb = sorted(&samples, |s| Some(s.ttfb_ms));
+        let duration = sorted(&samples, |s| Some(s.duration_ms));
+        let latency = sorted(&samples, |s| (!s.streaming).then_some(s.duration_ms));
+        let first_token = sorted(&samples, |s| s.streaming.then_some(s.ttfb_ms));
+        let timeouts = samples.iter().filter(|s| s.timeout).count();
         let mut out = serde_json::Map::new();
-        out.insert(
-            stats_fields::WINDOW_MINUTES.to_string(),
-            json!(WINDOW_MINUTES),
-        );
-        out.insert(stats_fields::REQUESTS.to_string(), Value::Array(requests));
-        out.insert(
-            stats_fields::BY_STATUS_CLASS.to_string(),
+        let mut put = |name: &str, value: Value| {
+            out.insert(name.to_string(), value);
+        };
+        put(stats_fields::WINDOW_MINUTES, json!(WINDOW_MINUTES));
+        put(stats_fields::PER_MINUTE, Value::Array(per_minute));
+        put(
+            stats_fields::BY_ROUTE,
             routes_json(&totals, serde_json::Map::new()),
         );
-        out.insert(
-            stats_fields::IN_FLIGHT.to_string(),
+        put(stats_fields::REQUESTS, json!(classes.iter().sum::<u64>()));
+        for (class, count) in stats_fields::CLASSES.iter().zip(classes) {
+            put(class, json!(count));
+        }
+        put(stats_fields::TIMEOUTS, json!(timeouts));
+        put(
+            stats_fields::IN_FLIGHT,
             json!(self.in_flight.load(Ordering::SeqCst)),
         );
-        out.insert(stats_fields::QUEUED.to_string(), json!(0));
-        out.insert(
-            stats_fields::TTFB_MS_P50.to_string(),
+        put(stats_fields::QUEUED, json!(0));
+        put(
+            stats_fields::TIME_TO_FIRST_BYTE_P50,
             json!(percentile(&ttfb, 50)),
         );
-        out.insert(
-            stats_fields::TTFB_MS_P95.to_string(),
+        put(
+            stats_fields::TIME_TO_FIRST_BYTE_P95,
             json!(percentile(&ttfb, 95)),
         );
-        out.insert(stats_fields::RECENT.to_string(), Value::Array(recent));
+        put(stats_fields::DURATION_P50, json!(percentile(&duration, 50)));
+        put(stats_fields::DURATION_P95, json!(percentile(&duration, 95)));
+        put(stats_fields::LATENCY_P99, json!(percentile(&latency, 99)));
+        put(
+            stats_fields::FIRST_TOKEN_LATENCY_P99,
+            json!(percentile(&first_token, 99)),
+        );
+        put(stats_fields::RECENT, Value::Array(recent));
         Value::Object(out)
     }
 }

@@ -17,6 +17,7 @@
 
 pub mod contract;
 pub mod docs;
+pub mod not_run;
 pub mod providers;
 pub mod secrets;
 pub mod site;
