@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  CLOUDSPEC_REV: 6f71abf1dbe69b8c13958359d25fc5728a8a5f4c
+  CLOUDSPEC_REV: 5535eb3c1e2d2a34639ea536678fa8cd98bd1e67
   CLOUDSPEC_SIM: target/cloudspec-sim/bin/cloudspec-sim
 
 tasks:

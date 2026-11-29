@@ -34,6 +34,7 @@ const NODE_POOL: &str = "weft.infrastructure.NodePool";
 const SCOPE: &str = "weft.scope.Scope";
 const BUCKET: &str = "weft.resources.Bucket";
 const BINDING: &str = "weft.claims.Binding";
+const SECRET: &str = "weft.secrets.Secret";
 
 /// A stored row as it is in the state file, whatever it holds.
 struct Raw(Value);
@@ -180,6 +181,7 @@ fn scope_secret(scope_id: &ScopeId, name: &str) -> (SecretId, Row) {
             path: None,
             name: SecretName(name.to_owned()),
             backend_id: SecretBackendId(uuid()),
+            managed_by: None,
         },
     });
     (secret_id, row)
@@ -505,5 +507,44 @@ fn bucket_and_binding_rows_from_before_3f39b49_read_their_new_members_absent() {
             binding.data.bucket_id
         ),
         (BindingState::Active, None, None)
+    );
+}
+
+/// cloudspec 5535eb3 (`story:cloudspec-pin-5535eb3`, outcome 5): a state file written before the
+/// pin holds secrets without `managed_by`. A control host of this build starts on it and reads the
+/// secret as not managed, the rest kept.
+#[test]
+fn a_secret_row_from_before_5535eb3_reads_managed_by_absent() {
+    let dir = TempDir::new();
+    let state = dir.path().join("state.db");
+    let secret_id = SecretId(uuid());
+    weft_testkit::seed(
+        &state,
+        vec![Row::Secret(SecretSnapshot {
+            state: SecretState::Active,
+            data: SecretData {
+                secret_id: secret_id.clone(),
+                scope_id: ScopeId(uuid()),
+                scope: SecretScope::Formation,
+                path: None,
+                name: SecretName("registry-pull".to_owned()),
+                backend_id: SecretBackendId(uuid()),
+                managed_by: Some("claude".to_owned()),
+            },
+        })],
+    );
+    let store = Store::open(&state).expect("the state file opens");
+    drop_members(&store, SECRET, &secret_id, &["managed_by"]);
+    drop(store);
+
+    let host = open_host(&dir, &state);
+    let secret = SecretStorage::get(host.ports(), &secret_id).expect("the secret");
+    assert_eq!(
+        (
+            secret.state,
+            secret.data.name.0.as_str(),
+            secret.data.managed_by
+        ),
+        (SecretState::Active, "registry-pull", None)
     );
 }

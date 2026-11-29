@@ -48,7 +48,7 @@
 //! The member secrets of the providers' claude members are granted to the platform's part
 //! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
 //! named by account is made ([`weft_bin::member_grants`], `story:claude-member-secrets`); `GET
-//! /weft/managed-secrets` lists the secrets a provider manages.
+//! /weft/managed-secrets` lists the secrets a provider manages, by their `managed_by`.
 //!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
@@ -332,8 +332,7 @@ fn main() -> ExitCode {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
             } else if request.path == member_grants::PATH {
-                let answer =
-                    member_grants::answer(host.ports(), host.members(), request, TRUST_CALLERS);
+                let answer = member_grants::answer(host.ports(), request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
                 let actor = caller.as_ref().map(|caller| caller.actor.name());
                 host.log().request(None, actor, answer.status);

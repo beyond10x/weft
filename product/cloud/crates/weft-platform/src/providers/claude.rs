@@ -6,8 +6,8 @@
 //!   named by its secret, with `models` (a non-empty list) one member per model, named
 //!   `<secret>.<model>` (`story:claude-provider-via-cli`). A member may name an account instead of
 //!   a secret (`{account, models, cap}`, `story:claude-member-secrets`): its secret is
-//!   `claude-<account>`, which the provider manages (the control host makes it, with no value,
-//!   when the platform has none of that name); the account is a DNS label of at most
+//!   `claude-<account>`, which the control host makes, with no value and `managed_by` the provider,
+//!   when the platform has none of that name; the account is a DNS label of at most
 //!   [`ACCOUNT_MAX`] characters. Its state follows its own secret only
 //!   (the registry, [`super::Registry::refresh`]); no call checks a member's credential. The model
 //!   gateway calls a member by running the Claude Code CLI, `settings.cli`.

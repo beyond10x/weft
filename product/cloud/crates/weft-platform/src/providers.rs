@@ -285,8 +285,8 @@ pub struct MemberConfig {
     /// The live sessions the member takes at most.
     pub cap: u64,
     /// The account the member names instead of a secret (Claude's `account`,
-    /// `story:claude-member-secrets`): its secret is `claude-<account>`, which the provider
-    /// manages; `None` for a member that names its secret.
+    /// `story:claude-member-secrets`): its secret is `claude-<account>`, which the control host
+    /// makes with `managed_by` the provider; `None` for a member that names its secret.
     pub account: Option<String>,
 }
 
@@ -308,7 +308,6 @@ impl MemberStatus {
             "model": self.member.model,
             "cap": self.member.cap,
             "account": self.member.account,
-            "managed": self.member.account.is_some(),
             "state": self.state.name(),
             "reason": self.reason,
         })
@@ -340,18 +339,6 @@ impl ProviderConfig {
                 .unwrap_or_default(),
             _ => Vec::new(),
         }
-    }
-
-    /// The secrets the provider manages (`story:claude-member-secrets`): the secret of each member
-    /// named by account, each once, in the config's order.
-    pub fn managed_secrets(&self) -> Vec<String> {
-        let mut names: Vec<String> = Vec::new();
-        for member in self.members() {
-            if member.account.is_some() && !names.contains(&member.secret) {
-                names.push(member.secret);
-            }
-        }
-        names
     }
 
     /// Every secret name the provider needs: its own, then each member's, each once.
