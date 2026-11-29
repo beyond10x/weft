@@ -20,16 +20,21 @@
 # model store and HOME by placeholder, no environment file; no environment file template is beside
 # it, and it holds no home directory; the
 # members file names the secrets model-credential-a and model-credential-b and no value; the
-# providers file names Runpod by its key's secret runpod-api-key and Claude's two members by their
-# secrets, and up gives it to the control host. The script names the local node workstation and
+# committed providers file names Runpod by its key's secret runpod-api-key and Claude's two members
+# by their secrets, each serving claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5, and up
+# gives the providers file to the control host: deploy/local/providers.local.json when it exists
+# (ignored by git), else the committed one (story claude-provider-via-cli; on a copy of the script
+# in a fixture tree). The other cases read the fixture providers file of WEFT_LOCAL_PROVIDERS, so
+# a local file of this checkout changes none of them. The script names the local node workstation and
 # applies the architecture as it is, writing no copy placed on another node; it skips a second
 # apply of the same file only while the environment's newest release runs it, and prints each
 # workload a replacing apply retired. Then, with the curl stub answering from fixture files
 # (story local-weft-secret-delivery): status prints each provider and member with state, reason
-# and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the two
-# credentials members of the providers file (claude-token-a/b, provider_id claude) to the copied
-# members file once, and, for each member's secret, sends CreateSecret and GrantSecret (EnvVar
-# MODEL_CREDENTIAL_A/B and CLAUDE_TOKEN_A/B, pin Latest, identity of gateway) once, writing each
+# and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the
+# credentials members of the providers file (claude-token-a/b, and claude-token-c once for each of
+# its two models as claude-token-c.<model>, provider_id claude) to the copied members file once,
+# and, for each secret, sends CreateSecret and GrantSecret (EnvVar MODEL_CREDENTIAL_A/B and
+# CLAUDE_TOKEN_A/B/C, pin Latest, identity of gateway) once, writing each
 # identity to tenant.env; a second apply sends none of them and adds no member again; an Enabled
 # version entered since applies the same file again, and one already applied does not; an
 # existing environment file of gateway refuses the apply. The first apply restarts the control host
@@ -51,6 +56,13 @@ cases=0
 
 rm -rf "$fx"
 mkdir -p "$fx/bin" "$fx/models" "$fx/bare"
+# The providers file of every case but the choice of the file: Runpod, and Claude with two members
+# of one model each and one member of two models.
+printf '%s\n' '[{"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"], "secret": "runpod-api-key"},
+ {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {"members": [
+  {"secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4},
+  {"secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4},
+  {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2}]}}]' > "$fx/providers.json"
 # A PATH with no ollama: the tools the script runs before step 0 of apply, and nothing else.
 for tool in dirname basename id grep cat sed; do
   ln -s "$(command -v "$tool")" "$fx/bare/$tool"
@@ -89,6 +101,7 @@ run() {
   shift 2
   cases=$((cases + 1))
   (cd "$root" && PATH="$path" WEFT_LOCAL_DIR="$fx/state" WEFT_LOCAL_PORT="$port" \
+    WEFT_LOCAL_PROVIDERS="$fx/providers.json" \
     OLLAMA_MODELS="$store" "$script" "$@") > "$fx/out" 2> "$fx/err"
   code=$?
   out=$(cat "$fx/out")
@@ -296,26 +309,32 @@ run "apply grants the members' secrets" 0 apply "$architecture" "$binding" && {
     has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
     has "apply adds the providers' members" "secret claude-token-$t: granted to gateway as CLAUDE_TOKEN_$(echo "$t" | tr a-z A-Z)" "$out"
   done
+  # A member of two models: one member of the pool per model, its secret granted once.
+  for m in opus haiku; do
+    has "apply adds a member of two models" "provider claude: member claude-token-c.claude-$m-5-5 (model claude-$m-5-5, cap 2) added to the members of the pool" "$out"
+  done
+  [ "$(printf '%s\n' "$out" | grep -c 'secret claude-token-c: granted to gateway as CLAUDE_TOKEN_C')" = 1 ] ||
+    { echo "FAIL: apply adds a member of two models: claude-token-c is not granted once: $out"; fail=1; }
 }
-# provider_members <case>: the copied members file holds the two members of the file and the two
-# of the provider claude, each once, with its provider_id.
+# provider_members <case>: the copied members file holds the two members of the file and the four
+# of the provider claude (claude-token-c once per model), each once, with its provider_id.
 provider_members() {
   cases=$((cases + 1))
   pm=$(jq -c '[.[] | [.member_id, .secret, .model, .cap, .provider_id]]' "$state/apply/model-gateway-host.members.json" 2> /dev/null)
-  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"]]' ] ||
+  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"],["claude-token-c.claude-opus-5-5","claude-token-c","claude-opus-5-5",2,"claude"],["claude-token-c.claude-haiku-5-5","claude-token-c","claude-haiku-5-5",2,"claude"]]' ] ||
     { echo "FAIL: $1: the copied members file holds $pm"; fail=1; }
 }
 provider_members "the first apply"
-for command in CreateTrustDomain:1 CreateSecret:4 GrantSecret:4 PlanFromSource:0; do
+for command in CreateTrustDomain:1 CreateSecret:5 GrantSecret:5 PlanFromSource:0; do
   got=$(sent "${command%:*}")
   [ "$got" = "${command#*:}" ] || { echo "FAIL: the first apply sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
 done
 grants=$(grep '/weft/commands/GrantSecret ' "$fx/calls")
-for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"target": "CLAUDE_TOKEN_A"' '"target": "CLAUDE_TOKEN_B"' '"mode": "EnvVar"' '"pin": "Latest"'; do
+for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"target": "CLAUDE_TOKEN_A"' '"target": "CLAUDE_TOKEN_B"' '"target": "CLAUDE_TOKEN_C"' '"mode": "EnvVar"' '"pin": "Latest"'; do
   has "the grants" "$want" "$grants"
 done
 has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
-for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1 grant_claude_token_a=g-1 grant_claude_token_b=g-1; do
+for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1 grant_claude_token_a=g-1 grant_claude_token_b=g-1 grant_claude_token_c=g-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
 done
 # The control host ran without the scope (no control.scope): the first apply restarts it alone,
@@ -376,6 +395,33 @@ run "apply with gateway's environment file in place" 1 apply "$architecture" "$b
 [ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply refused for the environment file planned"; fail=1; }
 HOME=$home_saved
 export HOME
+
+# The providers file up gives the control host (story claude-provider-via-cli): the local
+# deploy/local/providers.local.json when it exists, else the committed example; with the units
+# active, so up copies it and goes on to the gpu class and the status. A copy of the script in a
+# fixture tree, without WEFT_LOCAL_PROVIDERS, so no file of this checkout is read or written.
+answer /weft/commands/DefineResourceClass '{"outcome": "exists"}'
+tree=$fx/tree
+mkdir -p "$tree/tools" "$tree/deploy/local"
+cp "$script" "$tree/tools/local-weft.sh"
+printf '%s\n' '[{"name": "the-committed-example"}]' > "$tree/deploy/local/providers.json"
+# up_tree <case>: up of the copy; the providers file it copied in $copied.
+up_tree() {
+  cases=$((cases + 1))
+  (cd "$tree" && unset WEFT_LOCAL_PROVIDERS && PATH="$path" WEFT_LOCAL_DIR="$state" \
+    WEFT_LOCAL_PORT="$port" "$tree/tools/local-weft.sh" up) > "$fx/out" 2> "$fx/err" ||
+    { echo "FAIL: $1: up exited $?: $(cat "$fx/err")"; fail=1; }
+  copied=$(cat "$state/providers.json" 2> /dev/null)
+}
+up_tree "up without a local providers file"
+has "up without a local providers file" "the-committed-example" "$copied"
+has "up without a local providers file" "providers: $tree/deploy/local/providers.json" "$(cat "$fx/out")"
+printf '%s\n' '[{"name": "the-local-file"}]' > "$tree/deploy/local/providers.local.json"
+up_tree "up with a local providers file"
+has "up with a local providers file" "the-local-file" "$copied"
+has "up with a local providers file" "providers: $tree/deploy/local/providers.local.json" "$(cat "$fx/out")"
+grep -qx '/deploy/local/providers.local.json' "$root/.gitignore" ||
+  { echo "FAIL: .gitignore does not name /deploy/local/providers.local.json"; fail=1; }
 rm -rf "$state" "$fx/unit-state"
 
 # probe (story gateway-probe-and-counters): POST /probe of the gateway on 127.0.0.1:8400 for each
@@ -441,7 +487,7 @@ else
 fi
 
 # The providers file of the local weft: Runpod by its key's secret, Claude contributing credentials
-# with two members by their secrets; names only, no value.
+# with two members by their secrets, each serving the three claude models; names only, no value.
 cases=$((cases + 1))
 providers=deploy/local/providers.json
 if [ ! -f "$root/$providers" ]; then
@@ -451,8 +497,8 @@ else
   pj=$(jq -c . "$root/$providers") || { echo "FAIL: $providers is no JSON"; fail=1; }
   has "the providers file" '{"name":"runpod","adapter":"runpod","contributes":["machines","offerings"],"secret":"runpod-api-key"}' "$pj"
   has "the providers file" '"name":"claude","adapter":"claude","contributes":["credentials"]' "$pj"
-  has "the providers file" '{"secret":"claude-token-a","model":"claude-sonnet-5-5","cap":4}' "$pj"
-  has "the providers file" '{"secret":"claude-token-b","model":"claude-sonnet-5-5","cap":4}' "$pj"
+  has "the providers file" '{"secret":"claude-token-a","models":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],"cap":4}' "$pj"
+  has "the providers file" '{"secret":"claude-token-b","models":["claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5"],"cap":4}' "$pj"
   grep -q -- '--providers "$dir/providers.json"' "$script" ||
     { echo "FAIL: up does not give the control host --providers \$dir/providers.json"; fail=1; }
 fi

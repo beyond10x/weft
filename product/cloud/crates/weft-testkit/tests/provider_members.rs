@@ -3,14 +3,15 @@
 //! id (the entry's `name`), adapter and endpoint (claude: `settings.base_url`). `AddMember` with a
 //! `provider_id` is accepted for a provider of the file that contributes credentials, refused
 //! `no_such_provider` for one the file does not name and `not_contributed` for one that
-//! contributes no credentials. The gateway calls a session bound to a provider's member at that
-//! provider's endpoint with the member's credential from its variable, and a member without a
-//! provider at `--provider`, as before. A member's model without a version (a provider's model id)
-//! is listed and invoked as version `latest`.
+//! contributes no credentials. The gateway calls a session bound to a claude provider's member
+//! through that provider's Claude Code CLI with the member's credential from its variable
+//! (`story:claude-provider-via-cli`), and a member without a provider at `--provider`, as before. A
+//! member's model without a version (a provider's model id) is listed and invoked as version
+//! `latest`.
 //!
-//! Two stub providers on loopback in this test process: the claude provider's endpoint and the
-//! `--provider` of members without one. The tokens are markers made by the test; no request leaves
-//! loopback.
+//! The claude provider's CLI is the stand-in of [`crate::claude_cli`]; the `--provider` of members
+//! without one a stub provider on loopback in this test process. The tokens are markers made by
+//! the test; no request leaves loopback.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +21,7 @@ use weft_testkit::http_json;
 use weft_testkit::provider_stub::Stub;
 use weft_testkit::TempDir;
 
+use crate::claude_cli::{Says, StandIn};
 use crate::model_gateway_host::{get, post, Program, GATEWAY, POOL};
 
 /// A call one stub provider answered: path, `anthropic-beta` header and the body's model.
@@ -70,7 +72,7 @@ impl Provider {
 }
 
 /// A token no real provider issued: a marker of this test run.
-fn marker(name: &str) -> String {
+pub(crate) fn marker(name: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after the epoch")
@@ -78,31 +80,35 @@ fn marker(name: &str) -> String {
     format!("marker-{name}-{}-{nanos:x}", std::process::id())
 }
 
-fn member(id: &str, secret: &str, model: &str, provider_id: Option<&str>) -> Value {
+pub(crate) fn member(id: &str, secret: &str, model: &str, provider_id: Option<&str>) -> Value {
     json!({
         "member_id": id, "secret": secret, "model": model, "cap": 4,
         "remaining": 100_000, "resets_at": 0, "provider_id": provider_id,
     })
 }
 
-/// Acceptance 1 and 2: a provider whose endpoint is a stub, a member added with its
+/// Acceptance 1 and 2: a claude provider whose CLI is a stand-in, a member added with its
 /// `provider_id` (by `AddMember`, and from the members file as `tools/local-weft.sh` writes it),
-/// a session bound through the gateway reaches that endpoint with the member's token from its
-/// variable; an unknown `provider_id` is refused `no_such_provider`.
+/// a session bound through the gateway runs that CLI with the member's token from its variable
+/// and the member's model; an unknown `provider_id` is refused `no_such_provider`.
 #[test]
-fn a_providers_member_is_called_at_that_providers_endpoint_with_its_token() {
+fn a_providers_member_is_called_through_that_providers_cli_with_its_token() {
     let dir = TempDir::new();
-    let claude = Provider::start();
     let plain = Provider::start();
     let token_a = marker("a");
     let token_b = marker("b");
     let plain_token = marker("plain");
+    let claude = StandIn::new(
+        dir.path(),
+        &[("a", &token_a, Says::Answer), ("b", &token_b, Says::Answer)],
+    );
 
     let providers = dir.path().join("providers.json");
     let file = json!([
         {"name": "gpu-cloud", "adapter": "runpod", "contributes": ["machines"], "secret": "gpu-cloud-key"},
         {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {
-            "base_url": claude.url,
+            "base_url": "http://127.0.0.1:9",
+            "cli": claude.program(),
             "members": [{"secret": "test-token-b", "model": "claude-test-model", "cap": 4}],
         }},
     ]);
@@ -242,25 +248,21 @@ fn a_providers_member_is_called_at_that_providers_endpoint_with_its_token() {
     assert_eq!(status, 200, "invoke: {third}");
     assert_eq!(third["member_id"], "plain-a", "{third}");
 
-    // The provider's members reached its endpoint with their tokens, the Messages API path, the
-    // oauth beta header and the model id; the member without a provider reached --provider.
-    assert_eq!(claude.stub.credentials_seen(), vec![token_a, token_b]);
-    let beta = Some("oauth-2025-04-20".to_string());
+    // The provider's members ran its CLI with their tokens and the model id; the member without a
+    // provider reached --provider over the Messages API.
+    let seen: Vec<(String, String)> = claude
+        .calls()
+        .into_iter()
+        .map(|call| (call.token, model_flag(&call.argv)))
+        .collect();
     assert_eq!(
-        claude.calls(),
-        vec![
-            Call {
-                path: "/v1/messages".into(),
-                beta: beta.clone(),
-                model: "claude-test-model".into()
-            },
-            Call {
-                path: "/v1/messages".into(),
-                beta: beta.clone(),
-                model: "claude-other-model".into()
-            },
+        seen,
+        [
+            ("a".to_string(), "claude-test-model".to_string()),
+            ("b".to_string(), "claude-other-model".to_string()),
         ]
     );
+    let beta = Some("oauth-2025-04-20".to_string());
     assert_eq!(plain.stub.credentials_seen(), vec![plain_token]);
     assert_eq!(
         plain.calls(),
@@ -278,25 +280,41 @@ fn a_providers_member_is_called_at_that_providers_endpoint_with_its_token() {
     );
 }
 
+/// The value of the `--model` flag of a run of the CLI.
+fn model_flag(argv: &[String]) -> String {
+    argv.iter()
+        .skip_while(|word| word.as_str() != "--model")
+        .nth(1)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// `story:gateway-probe-and-counters` on a provider's members: a member with a `provider_id` is
-/// the hosted route, through that provider's endpoint. `POST /probe` of its model answers route
-/// `hosted`, status 200 and the member; the provider's `429` without `Retry-After` for the only
-/// member of another model records that member's limit for 60 s (`remaining` 0), ends the session
-/// with nothing spent, finds no other member to retry on and answers `429` `limit_exceeded` with
-/// `held_until` and `Retry-After: 60`; `GET /stats` counts both under the hosted route (one `2xx`,
-/// one `429`) and lists them with member, model and attempts. The `--provider` of members without a
-/// provider is not called.
+/// the hosted route, through that provider's CLI. `POST /probe` of its model answers route
+/// `hosted`, status 200 and the member; the CLI's error after a `429` (which gives no
+/// `Retry-After`) for the only member of another model records that member's limit for 60 s
+/// (`remaining` 0), ends the session with nothing spent, finds no other member to retry on and
+/// answers `429` `limit_exceeded` with `held_until` and `Retry-After: 60`; `GET /stats` counts
+/// both under the hosted route (one `2xx`, one `429`) and lists them with member, model and
+/// attempts. The `--provider` of members without a provider is not called.
 #[test]
 fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
     let dir = TempDir::new();
     let token_a = marker("a");
     let token_b = marker("b");
-    let claude = Provider::start_with(Stub::limiting(&[&token_b]));
+    let claude = StandIn::new(
+        dir.path(),
+        &[
+            ("a", &token_a, Says::Answer),
+            ("b", &token_b, Says::Limited),
+        ],
+    );
     let plain = Provider::start();
     let providers = dir.path().join("providers.json");
     let file = json!([
         {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {
-            "base_url": claude.url,
+            "base_url": "http://127.0.0.1:9",
+            "cli": claude.program(),
             "members": [
                 {"secret": "test-token-a", "model": "claude-test-model", "cap": 4},
                 {"secret": "test-token-b", "model": "claude-busy-model", "cap": 4},
@@ -435,12 +453,13 @@ fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
             json!(1)
         )
     );
-    assert_eq!(claude.stub.credentials_seen(), vec![token_a, token_b]);
+    let tokens: Vec<String> = claude.calls().into_iter().map(|call| call.token).collect();
+    assert_eq!(tokens, ["a", "b"]);
     assert_eq!(plain.calls(), Vec::new(), "--provider is not called");
 }
 
 /// The gateway's and the pool's clock: seconds since the Unix epoch.
-fn epoch() -> i64 {
+pub(crate) fn epoch() -> i64 {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after the epoch")
@@ -449,7 +468,7 @@ fn epoch() -> i64 {
 }
 
 /// Asserts that `value` is a number from `low` to `high`.
-fn assert_within(value: &Value, low: i64, high: i64) {
+pub(crate) fn assert_within(value: &Value, low: i64, high: i64) {
     let number = value
         .as_i64()
         .unwrap_or_else(|| panic!("{value} is no number"));
@@ -461,7 +480,7 @@ fn assert_within(value: &Value, low: i64, high: i64) {
 
 /// `POST /invoke` of `<model>@latest` at the gateway: the status, the `Retry-After` header and
 /// the body.
-fn invoke_answer(gateway: &str, model: &str) -> (u16, Option<String>, Value) {
+pub(crate) fn invoke_answer(gateway: &str, model: &str) -> (u16, Option<String>, Value) {
     let body = json!({"model": model, "version": "latest", "input": "hello"});
     let answer = http_json::request(
         gateway,
@@ -478,7 +497,7 @@ fn invoke_answer(gateway: &str, model: &str) -> (u16, Option<String>, Value) {
 }
 
 /// The pool's row of `member_id` in `/views/Members`.
-fn member_row(pool: &str, member_id: &str) -> Value {
+pub(crate) fn member_row(pool: &str, member_id: &str) -> Value {
     let (status, rows) = get(pool, "/views/Members");
     assert_eq!(status, 200, "Members: {rows}");
     rows.as_array()
@@ -489,8 +508,10 @@ fn member_row(pool: &str, member_id: &str) -> Value {
         .unwrap_or_else(|| panic!("no member {member_id} in {rows}"))
 }
 
-/// A pool and a gateway with the claude provider at `claude` and its two members `test-token-a`
-/// and `test-token-b` of `claude-test-model`, their tokens markers.
+/// A pool and a gateway with two members `test-token-a` and `test-token-b` of
+/// `claude-test-model` without a provider, so the gateway calls them at `--provider`, the stub
+/// provider `provider` over the Messages API, whose `429` carries `Retry-After` (a claude
+/// provider's CLI gives none: [`crate::claude_cli`]); their tokens markers.
 struct TwoMembers {
     dir: TempDir,
     pool: Program,
@@ -500,49 +521,18 @@ struct TwoMembers {
 }
 
 impl TwoMembers {
-    fn start(claude: &Provider, token_a: String, token_b: String) -> Self {
+    fn start(provider: &Provider, token_a: String, token_b: String) -> Self {
         let dir = TempDir::new();
-        let plain = "http://127.0.0.1:9";
-        let providers = dir.path().join("providers.json");
-        let file = json!([
-            {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {
-                "base_url": claude.url,
-                "members": [
-                    {"secret": "test-token-a", "model": "claude-test-model", "cap": 4},
-                    {"secret": "test-token-b", "model": "claude-test-model", "cap": 4},
-                ],
-            }},
-        ]);
-        std::fs::write(&providers, file.to_string()).expect("the providers file writes");
         let members = dir.path().join("members.json");
         let listed = json!([
-            member(
-                "test-token-a",
-                "test-token-a",
-                "claude-test-model",
-                Some("claude")
-            ),
-            member(
-                "test-token-b",
-                "test-token-b",
-                "claude-test-model",
-                Some("claude")
-            ),
+            member("test-token-a", "test-token-a", "claude-test-model", None),
+            member("test-token-b", "test-token-b", "claude-test-model", None),
         ]);
         std::fs::write(&members, listed.to_string()).expect("the members file writes");
-        let providers = providers.display().to_string();
         let members = members.display().to_string();
         let pool = Program::start(
             POOL,
-            &[
-                "--listen",
-                "127.0.0.1:0",
-                "--members",
-                &members,
-                "--providers",
-                &providers,
-            ]
-            .map(str::to_string),
+            &["--listen", "127.0.0.1:0", "--members", &members].map(str::to_string),
             &[],
             dir.path().join("pool.log"),
         );
@@ -555,9 +545,7 @@ impl TwoMembers {
                 "--pool",
                 &pool_url,
                 "--provider",
-                plain,
-                "--providers",
-                &providers,
+                &provider.url,
             ]
             .map(str::to_string),
             &[("TEST_TOKEN_A", &token_a), ("TEST_TOKEN_B", &token_b)],

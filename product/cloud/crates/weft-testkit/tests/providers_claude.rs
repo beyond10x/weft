@@ -429,6 +429,38 @@ fn a_claude_entry_is_checked_at_parse() {
             vec![],
         ),
         (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"cli": "", "members": [{"secret": "a", "model": "m", "cap": 1}]}}),
+            ),
+            "settings.cli",
+            vec![],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"secret": "a", "model": "m", "models": ["n"], "cap": 1}]}}),
+            ),
+            "settings.members[0].models",
+            vec!["not both"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"secret": "a", "models": [], "cap": 1}]}}),
+            ),
+            "settings.members[0].models",
+            vec!["non-empty"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"secret": "a", "models": ["m", "m"], "cap": 1}]}}),
+            ),
+            "settings.members[0].models[1]",
+            vec!["twice"],
+        ),
+        (
             json!({"name": "r", "adapter": "runpod", "contributes": ["credentials"], "secret": "s"}),
             "contributes",
             vec!["credentials", "runpod"],

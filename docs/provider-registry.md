@@ -132,14 +132,24 @@ Runpod's documented shapes. No request went to Runpod to make them.
   contributes: [credentials]
   settings:
     members:
-      - {secret: claude-token-a, model: claude-sonnet-4-5, cap: 4}
-      - {secret: claude-token-b, model: claude-sonnet-4-5, cap: 4}
+      - {secret: claude-token-a, models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5], cap: 4}
+      - {secret: claude-token-b, model: claude-sonnet-5-5, cap: 4}
 ```
 
 | Setting | Required | Means |
 |---|---|---|
-| `members` | with `credentials`, refused without | A non-empty list of `{secret, model, cap}`: each is a member of the credential pool, named by its secret (the member id), with the model the credential serves and the live sessions it takes at most (a positive integer). A secret named twice is refused. |
-| `base_url` | no | The hosted API, default `https://api.anthropic.com`. |
+| `members` | with `credentials`, refused without | A non-empty list of `{secret, model, cap}` or `{secret, models, cap}`. With `model`, the entry is one member of the credential pool, named by its secret (the member id), with the model the credential serves. With `models` (a non-empty list, no model twice), it is one member per model, named `<secret>.<model>`, all with the same secret. `cap` is the live sessions each member takes at most (a positive integer). A secret named twice, or both `model` and `models`, is refused. |
+| `cli` | no | The Claude Code CLI the model gateway runs to call a member, default `claude` on the gateway's `PATH`. |
+| `base_url` | no | The hosted API of `offerings`, default `https://api.anthropic.com`. |
+
+- The model gateway calls a member of `credentials` through the Claude Code CLI, not over HTTP
+  (`story:claude-provider-via-cli`): `claude -p --output-format json --model <model>
+  --no-session-persistence --tools "" --strict-mcp-config --setting-sources ""
+  --disable-slash-commands`, with the member's token (a subscription's setup-token) in
+  `CLAUDE_CODE_OAUTH_TOKEN` and the prompt on standard input. It runs in an empty directory of its
+  own, which is also its `HOME`, and gets no other variable of the gateway except `PATH`, the
+  locale, the time zone and proxy settings. No system prompt of weft's own is added. The models are
+  `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`.
 
 - `credentials`: no call checks a member. A member is Ready when its secret resolves; the provider
   is Ready when all its secrets resolve.

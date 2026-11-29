@@ -274,7 +274,8 @@ pub trait Adapter: Send + Sync {
 /// the credential serves and the live sessions it takes at most.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberConfig {
-    /// The member's id: its secret's name.
+    /// The member's id: its secret's name, or `<secret>.<model>` for each model of a config
+    /// member that names a list of models (Claude's `models`).
     pub member_id: String,
     /// The secret that holds the credential, by name; never a value.
     pub secret: String,
@@ -334,13 +335,15 @@ impl ProviderConfig {
         }
     }
 
-    /// Every secret name the provider needs: its own, then each member's.
+    /// Every secret name the provider needs: its own, then each member's, each once.
     pub fn secret_names(&self) -> Vec<String> {
-        self.secret
-            .iter()
-            .cloned()
-            .chain(self.members().into_iter().map(|member| member.secret))
-            .collect()
+        let mut names: Vec<String> = self.secret.iter().cloned().collect();
+        for member in self.members() {
+            if !names.contains(&member.secret) {
+                names.push(member.secret);
+            }
+        }
+        names
     }
 }
 

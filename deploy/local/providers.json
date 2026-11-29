@@ -1,7 +1,7 @@
 [
   {"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"], "secret": "runpod-api-key"},
   {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {"members": [
-    {"secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4},
-    {"secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4}
+    {"secret": "claude-token-a", "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], "cap": 4},
+    {"secret": "claude-token-b", "models": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"], "cap": 4}
   ]}}
 ]

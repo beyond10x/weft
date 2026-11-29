@@ -7,3 +7,4 @@
 /website/.docusaurus/
 /product/console/node_modules/
 /product/console/.out/
+/deploy/local/providers.local.json

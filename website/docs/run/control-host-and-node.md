@@ -109,12 +109,13 @@ registers the providers listed in the file that `--providers` names:
   contributes: [credentials]
   settings:
     members:
-      - {secret: claude-token-a, model: claude-sonnet-4-5, cap: 4}
-      - {secret: claude-token-b, model: claude-sonnet-4-5, cap: 4}
+      - {secret: claude-token-a, models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5], cap: 4}
+      - {secret: claude-token-b, model: claude-sonnet-5-5, cap: 4}
 ```
 
 `secret` names the provider's key. It is never the key itself; Runpod needs one, Claude only with
-`offerings`. Each Claude member names its own secret, the model it serves and its cap. `settings`
+`offerings`. Each Claude member names its own secret, the model it serves (`model`) or the models
+(`models`: one member of the pool per model, named `<secret>.<model>`), and its cap. `settings`
 is optional for Runpod. The control host reads the file again every second, and a provider removed
 from it is `Retired`.
 
@@ -297,9 +298,13 @@ $ tools/local-weft.sh down
 2. Starts the substrate daemon 0.29.0 as the user unit `weft-local-substrate`, with
    `Delegate=yes`, as the scripts of [Start a substrate daemon](#start-a-substrate-daemon) do.
 3. Starts the control host as the user unit `weft-local-control` on `127.0.0.1`, placement
-   `Hosts`, with its secret store in `secrets/` of the state directory and the providers of
-   [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json),
-   which `up` copies to `providers.json` there each time (`--providers`). Once the first `apply`
+   `Hosts`, with its secret store in `secrets/` of the state directory and the providers of the
+   providers file, which `up` copies to `providers.json` there each time (`--providers`). The
+   providers file is `deploy/local/providers.local.json` when it exists, else the committed
+   example
+   [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json);
+   `WEFT_LOCAL_PROVIDERS` names another. The local file is ignored by git: it holds your own
+   members, so their account names stay out of the repository. Once the first `apply`
    made the account's scope, it also gets `--secret-scope` of that scope, where the providers read
    their secrets. That `apply` restarts the control host alone with it; the other units and the
    parts keep running.
@@ -367,11 +372,11 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
 7. Creates the trust domain `weft.local` of the cloud once (`weft.identity.CreateTrustDomain`,
    written to `tenant.env`). A start that gets secrets is issued its identity document under it.
 8. When a file beside the binding is `<stem>.members.json`, the members of the credential pool:
-   copies `deploy/local/providers.json` again to `providers.json` in the state directory, and adds
-   each member of a provider there that contributes `credentials` to the copied members file, with
-   the provider's name as its `provider_id`, its secret as its member id, and its model and cap. It
-   prints each one:
-   `provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool`.
+   copies the providers file again to `providers.json` in the state directory, and adds each
+   member of a provider there that contributes `credentials` to the copied members file, once for
+   each model it serves, with the provider's name as its `provider_id`, its secret as its member id
+   (with `models`, `<secret>.<model>` for each model), and the model and cap. It prints each one:
+   `provider claude: member claude-token-a.claude-sonnet-5-5 (model claude-sonnet-5-5, cap 4) added to the members of the pool`.
    The pool adds the members of that file when it starts (`AddMember`), so a pool that starts
    again holds them again. Then it
    makes each member's secret in the account's scope without a value, unless the scope has a
@@ -402,8 +407,9 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    `not started`.
 11. For `model-gateway-host`, sends `GET /models` to the gateway on `127.0.0.1:8400`, then one
    `POST /invoke` with each model it lists, the local model, the stub provider's model and the
-   model of each provider's members (`claude-sonnet-5-5`, version `latest`: a call to the hosted
-   API with a member's token), and prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
+   models of each provider's members (`claude-opus-5-5`, `claude-sonnet-5-5` and
+   `claude-haiku-5-5`, version `latest`: a run of the Claude Code CLI with a member's token), and
+   prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
    to a local model loads it, so each invoke may take up to 150 s.
 
 `apply` exits 0 when every part started and every invoke answered 200, and 1 otherwise.
@@ -441,14 +447,29 @@ parser). A provider's id is its `name`. `AddMember` with a `provider_id` is acce
 of the file that contributes `credentials`. It is refused `404 no_such_provider` for a name the
 file does not have, and `409 not_contributed` for a provider that contributes no credentials. The
 pool takes each provider of the file as `Ready`; it does not check its secrets. A member's row in
-`GET /views/Members` carries its `provider_id`, or `null`. The gateway calls a member that names a
-provider at that provider's endpoint: for `claude` its `settings.base_url`, by default
-`https://api.anthropic.com`, with the Messages API call it makes to `--provider`
-(`POST /v1/messages`, `Authorization: Bearer` with the member's credential,
-`anthropic-beta: oauth-2025-04-20`). A member without a provider goes to `--provider`, the stub
-provider on 8403. A provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models`
-lists it with the version `latest`, and an invoke of that name with version `latest` reaches its
-members. A model that is `<name>@<version>` is listed as it is.
+`GET /views/Members` carries its `provider_id`, or `null`. The gateway calls a member of a
+`claude` provider by running the Claude Code CLI, the provider's `settings.cli` (by default
+`claude` on the gateway's `PATH`), not over HTTP:
+
+```sh
+claude -p --output-format json --model <model> --no-session-persistence --tools "" \
+  --strict-mcp-config --setting-sources "" --disable-slash-commands
+```
+
+The member's token, a Claude subscription's setup-token, goes in `CLAUDE_CODE_OAUTH_TOKEN`, and
+the prompt on standard input. The CLI runs in an empty directory of its own, which is also its
+`HOME`, and is removed after the call. It gets no other variable of the gateway than `PATH`, the
+locale, the time zone and proxy settings, so no `ANTHROPIC_API_KEY` and no other member's token
+reaches it. No tool, MCP server, settings file or system prompt of weft's own is added. The
+answer is the `result` of the CLI's JSON, the token counts its `usage.input_tokens` and
+`usage.output_tokens`. A CLI error after the API refused the token (`401`, `403`) makes the member
+`Rejected`, after a limit (`429`) it records the limit for 60 s, and anything else answers
+`502 provider_failed`. The log names the error's type, never the CLI's text or the token. A member
+without a provider goes to `--provider` over the Messages API (`POST /v1/messages`,
+`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`), the stub provider on 8403. A
+provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models` lists it with the
+version `latest`, and an invoke of that name with version `latest` reaches its members. A model
+that is `<name>@<version>` is listed as it is.
 
 A member of the pool is `Active`, `Rejected` or `Retired`. When the provider answers `401` or `403`
 for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
@@ -574,8 +595,11 @@ weft:
    $ tools/local-weft.sh up
    $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
    local-weft: CreateTrustDomain: created
-   local-weft: provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool
-   local-weft: provider claude: member claude-token-b (model claude-sonnet-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-a.claude-opus-5-5 (model claude-opus-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-a.claude-sonnet-5-5 (model claude-sonnet-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-a.claude-haiku-5-5 (model claude-haiku-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-b.claude-opus-5-5 (model claude-opus-5-5, cap 4) added to the members of the pool
+   ...
    local-weft: secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A
    local-weft: secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B
    local-weft: secret claude-token-a: granted to gateway as CLAUDE_TOKEN_A
@@ -613,8 +637,9 @@ weft:
    providers (GET http://127.0.0.1:7480/weft/providers):
      provider runpod (runpod): Failing, transport-unsupported, secret runpod-api-key
      provider claude (claude): Ready
-       member claude-token-a: Ready, secret claude-token-a
-       member claude-token-b: Ready, secret claude-token-b
+       member claude-token-a.claude-opus-5-5: Ready, secret claude-token-a
+       member claude-token-a.claude-sonnet-5-5: Ready, secret claude-token-a
+       ...
    ```
 
    Before a value, a provider reads `Registered, secret-missing`, and so does each member without
