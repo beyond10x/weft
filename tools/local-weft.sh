@@ -5,6 +5,7 @@
 #
 # Usage: tools/local-weft.sh up|down|status
 #        tools/local-weft.sh apply <architecture> <binding>
+#        tools/local-weft.sh secret <name>
 #
 #   up      1. Exits 0 when the four units already run, after the gpu class of step 6.
 #           2. Stops what is left of an earlier run and fails when anything else listens on the
@@ -23,7 +24,11 @@
 #              cpu, memory and pids for the children; the unit's cgroup is the daemon's
 #              --cgroup-root. Ready when GET /v1/machine publishes the exec floor.
 #           5. The control host as unit weft-local-control on 127.0.0.1:$WEFT_LOCAL_PORT,
-#              placement Hosts, over the state file weft.db.
+#              placement Hosts, over the state file weft.db, with its secret store (the backend
+#              ClusterStore: an encrypted file and its key of mode 0600 in secrets/) and, once
+#              tenant.env names the account's scope, --secret-scope of that scope: the providers'
+#              secrets are read there. A control host started before the scope existed reads
+#              them after down and up.
 #           6. On a new state file, the operator steps of weft-testkit's steps.rs as
 #              ClusterOperator: CreateCloud, ConfigureCloud, DeclareZone z1,
 #              DefinePriorityClass, CreateNodePool, ProvisionPoolNode of the node named
@@ -87,6 +92,11 @@
 #              printed as not started.
 #           8. When the architecture is model-gateway-host: GET /models of the gateway on
 #              127.0.0.1:8400, then one POST /invoke with each model it lists, and each answer.
+#   secret  <name> is a secret name (a DNS label). Prints the one command the operator runs to
+#           enter its value: bin/weft secret set <name> --control <url> --scope <the scope of
+#           tenant.env>. That command reads the value from standard input (no echo on a
+#           terminal), sends AddSecretVersion and prints the name and version only. This script
+#           never reads, writes or prints a value. Exits 1 before apply made the scope.
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
@@ -100,6 +110,7 @@ export LC_ALL
 usage() {
   echo "usage: tools/local-weft.sh up|down|status"
   echo "       tools/local-weft.sh apply <architecture> <binding>"
+  echo "       tools/local-weft.sh secret <name>"
   echo "  up      build, start the substrate daemon, the control host, a node agent and a stub"
   echo "          model provider as user units"
   echo "  down    stop the units, keep the state"
@@ -107,6 +118,8 @@ usage() {
   echo "  apply   generate the submission of <architecture> (a path in cloudspec's tree at the"
   echo "          pinned CLOUDSPEC_REV) with <binding>, submit, plan and apply it, print each part"
   echo "          as started or refused"
+  echo "  secret  print the command that enters the value of the secret <name> into the"
+  echo "          control host's store (read from standard input, never echoed)"
 }
 bad() {
   echo "local-weft: $*" >&2
@@ -136,6 +149,16 @@ case $1 in
         ;;
     esac
     [ -f "$binding" ] || bad "the binding '$binding' is not a file"
+    ;;
+  secret)
+    [ $# -eq 2 ] || bad "secret takes one argument, secret <name>, got $(($# - 1))"
+    action=secret
+    secret_name=$2
+    case $secret_name in
+      -* | *- | *[!a-z0-9-]*) bad "the secret name '$secret_name' is not a DNS label (a-z, 0-9, - inside)" ;;
+    esac
+    [ "${#secret_name}" -ge 1 ] && [ "${#secret_name}" -le 63 ] ||
+      bad "the secret name '$secret_name' is not 1 to 63 characters"
     ;;
   help | -h | --help)
     usage
@@ -378,9 +401,12 @@ start_control() {
     say "the operator steps of $dir/weft.db did not finish; moved it to $aside"
   fi
   [ -f "$dir/weft.db" ] || rm -f "$dir/node.env" "$dir/tenant.env"
+  set -- --secret-store "$dir/secrets"
+  scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null)
+  [ -z "$scope" ] || set -- "$@" --secret-scope "$scope"
   systemd-run --user --quiet --collect --unit weft-local-control \
     -- "$dir/bin/weft" --state "$dir/weft.db" --placement Hosts --log "$dir/weft.log" \
-    --listen 127.0.0.1 --port "$port" ||
+    --listen 127.0.0.1 --port "$port" "$@" ||
     fail "systemd-run could not start the control host"
   i=0
   until curl -fsS --max-time 2 -o /dev/null "$url/openapi.json" 2> /dev/null; do
@@ -894,9 +920,20 @@ invoke() {
   return "$invoked"
 }
 
+# The command that enters a value of the secret $secret_name in the account's scope; run by the
+# operator, who types or pipes the value: this script never sees it.
+secret() {
+  scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null)
+  [ -n "$scope" ] || fail "$dir/tenant.env names no scope_id: run tools/local-weft.sh apply first"
+  say "enter the value of $secret_name with (it reads standard input; a terminal does not echo):"
+  echo "$dir/bin/weft secret set $secret_name --control $url --scope $scope"
+  say "it prints the secret's name and version only; a provider of --secret-scope $scope reads it"
+}
+
 case $action in
   up) up ;;
   down) down ;;
   status) status ;;
   apply) apply ;;
+  secret) secret ;;
 esac

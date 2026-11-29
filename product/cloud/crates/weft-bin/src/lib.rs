@@ -18,6 +18,7 @@
 pub mod contract;
 pub mod docs;
 pub mod providers;
+pub mod secrets;
 pub mod site;
 
 use std::collections::HashMap;
@@ -64,6 +65,9 @@ pub struct Host {
     operations: HashMap<String, String>,
     contract: Contract,
     notes: Vec<String>,
+    /// The environment files a secret delivery wrote, by instance, until its start is over
+    /// ([`secrets::remove_after_start`]).
+    delivered: Mutex<Vec<(String, std::path::PathBuf)>>,
 }
 
 impl Host {
@@ -102,6 +106,7 @@ impl Host {
             operations: operations(),
             contract: Contract::new(),
             notes,
+            delivered: Mutex::new(Vec::new()),
         })
     }
 
@@ -135,7 +140,7 @@ impl Host {
             return answer;
         }
         let operation = self.operations.get(&request.path).map(String::as_str);
-        self.execute(operation, actor, |system| {
+        let answer = self.execute(operation, actor, |system| {
             self.ports.set_caller(attributes);
             let answer = if weft_api::ROUTES
                 .iter()
@@ -147,7 +152,52 @@ impl Host {
             };
             self.ports.set_caller(CallerAttributes::default());
             answer
-        })
+        });
+        if operation == Some(secrets::START) && (200..300).contains(&answer.status) {
+            self.deliver(request);
+        }
+        answer
+    }
+
+    /// The secrets of the instance a `RecordArtifactVerified` request names, delivered before
+    /// its answer leaves ([`secrets::deliver_at_start`]); a delivery that fails is written to
+    /// stderr, naming no value, and the start goes on without the file.
+    fn deliver(&self, request: &Request) {
+        let instance_id = serde_json::from_slice::<Value>(&request.body)
+            .ok()
+            .and_then(|body| body["instance_id"].as_str().map(str::to_owned));
+        let Some(instance_id) = instance_id else {
+            return;
+        };
+        match secrets::deliver_at_start(self, &instance_id) {
+            Ok(Some(path)) => self
+                .delivered
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((instance_id, path)),
+            Ok(None) => {}
+            Err(error) => eprintln!("weft: secrets: {error}"),
+        }
+    }
+
+    /// Opens the backend `ClusterStore` in `dir` for this host: the ports write and read values
+    /// through it, and it is registered as the backend [`secrets::BACKEND`] once.
+    ///
+    /// # Errors
+    ///
+    /// A store that does not open, or a registration the control host refuses.
+    pub fn open_secret_store(
+        &self,
+        dir: &Path,
+    ) -> Result<std::sync::Arc<secrets::ClusterStore>, Error> {
+        let store =
+            std::sync::Arc::new(secrets::ClusterStore::open(dir).map_err(|refusal| {
+                Error(format!("--secret-store {}: {refusal}", dir.display()))
+            })?);
+        self.ports.set_secret_store(store.clone());
+        secrets::register_backend(self)
+            .map_err(|refusal| Error(format!("--secret-store {}: {refusal}", dir.display())))?;
+        Ok(store)
     }
 
     /// Runs `work` on the system as the request of `operation` sent by `actor`, in one
@@ -259,6 +309,13 @@ impl Host {
                 });
             }
         });
+        let mut delivered = self
+            .delivered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !delivered.is_empty() {
+            secrets::remove_after_start(&self.ports, &mut delivered);
+        }
     }
 
     /// Delivers `events` to the hand-run bindings as one unit, as if a command had published

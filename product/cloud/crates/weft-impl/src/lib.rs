@@ -70,6 +70,9 @@ pub struct Ports {
 struct Shared {
     store: storage::Store,
     context: Mutex<context::State>,
+    /// The backend of `ClusterStore` (the port `secret-store`); `None` until the control host
+    /// sets one.
+    secrets: Mutex<Option<Arc<dyn weft_platform::cloud::SecretStore>>>,
 }
 
 impl Ports {
@@ -92,6 +95,7 @@ impl Ports {
             shared: Arc::new(Shared {
                 store: storage::Store::open(state)?,
                 context: Mutex::new(context::State::new(clock)),
+                secrets: Mutex::new(None),
             }),
         })
     }
@@ -114,6 +118,27 @@ impl Ports {
     /// always sets it.
     pub fn set_placement(&self, placement: weft_types::infrastructure::Placement) {
         self.context().placement = Some(placement);
+    }
+
+    /// Sets the backend of `ClusterStore`, the port `secret-store`
+    /// (`story:ports-cloud-secret-store-local`): `weft.secrets.AddSecretVersion` writes a value
+    /// to it and `weft.secrets.DeliverSecret` reads one back. Ports without one answer
+    /// `BackendUnavailable` for every value.
+    pub fn set_secret_store(&self, store: Arc<dyn weft_platform::cloud::SecretStore>) {
+        *self
+            .shared
+            .secrets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(store);
+    }
+
+    /// The backend of `ClusterStore`, when the control host set one.
+    pub fn secret_store(&self) -> Option<Arc<dyn weft_platform::cloud::SecretStore>> {
+        self.shared
+            .secrets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn context(&self) -> MutexGuard<'_, context::State> {

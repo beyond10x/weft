@@ -115,6 +115,18 @@ port=7481; run "status with nothing running" 3 status && {
 }
 
 port=7480
+run "secret without a name" 2 secret && has "secret without a name" "secret <name>" "$err"
+run "secret with a name that is no DNS label" 2 secret MODEL_CREDENTIAL_A &&
+  has "secret with a name that is no DNS label" "DNS label" "$err"
+run "secret before apply" 1 secret model-credential-a &&
+  has "secret before apply" "names no scope_id" "$err"
+mkdir -p "$fx/state" && printf 'scope_id=s-1\n' > "$fx/state/tenant.env"
+run "secret prints the command" 0 secret model-credential-a && {
+  has "secret prints the command" \
+    "$fx/state/bin/weft secret set model-credential-a --control http://127.0.0.1:7480 --scope s-1" "$out"
+  lacks "secret prints the command" "secret set" "$(cat "$fx/calls")"
+}
+rm -rf "$fx/state"
 run "apply without its arguments" 2 apply && {
   has "apply without its arguments" "apply <architecture> <binding>" "$err"
   has "apply without its arguments" "usage:" "$err"

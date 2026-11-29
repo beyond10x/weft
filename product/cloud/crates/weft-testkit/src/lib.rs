@@ -118,12 +118,31 @@ pub struct ControlHost {
     child: Option<Child>,
     dir: Option<TempDir>,
     address: SocketAddr,
+    /// The arguments given beside the state file, the log and the port.
+    args: Vec<String>,
 }
 
 impl ControlHost {
     /// Starts a control host on a new, empty state file.
     pub fn start() -> Self {
-        Self::start_in(TempDir::new())
+        Self::start_in(TempDir::new(), Vec::new())
+    }
+
+    /// Starts a control host on a new, empty state file with `args` added, each a path relative
+    /// to its temporary directory where it names `{dir}` (`--secret-store {dir}/secrets`).
+    pub fn start_with(args: &[&str]) -> Self {
+        Self::start_in(
+            TempDir::new(),
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+        )
+    }
+
+    /// The temporary directory of the state file and the log.
+    pub fn dir(&self) -> &Path {
+        self.dir
+            .as_ref()
+            .expect("the directory is held until drop")
+            .path()
     }
 
     /// Starts a control host on a state file that holds `rows`, written through the storage port
@@ -131,11 +150,13 @@ impl ControlHost {
     pub fn start_seeded(rows: Vec<weft_impl::Row>) -> Self {
         let dir = TempDir::new();
         seed(&state_path(&dir), rows);
-        Self::start_in(dir)
+        Self::start_in(dir, Vec::new())
     }
 
-    fn start_in(dir: TempDir) -> Self {
+    fn start_in(dir: TempDir, args: Vec<String>) -> Self {
         let binary = control_host_binary();
+        let root = dir.path().display().to_string();
+        let expanded: Vec<String> = args.iter().map(|arg| arg.replace("{dir}", &root)).collect();
         let mut child = Command::new(&binary)
             .arg("--state")
             .arg(state_path(&dir))
@@ -145,6 +166,7 @@ impl ControlHost {
             .arg(log_path(&dir))
             .arg("--port")
             .arg("0")
+            .args(&expanded)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -181,14 +203,22 @@ impl ControlHost {
             child: Some(child),
             dir: Some(dir),
             address,
+            args,
         }
+    }
+
+    /// As [`ControlHost::restart`], with `extra` added to the arguments it was started with.
+    pub fn restart_with(mut self, extra: &[&str]) -> Self {
+        self.args.extend(extra.iter().map(|arg| (*arg).to_owned()));
+        self.restart()
     }
 
     /// Stops this control host and starts another on the same state file and log.
     pub fn restart(mut self) -> Self {
         self.kill();
         let dir = self.dir.take().expect("the directory is held until drop");
-        Self::start_in(dir)
+        let args = std::mem::take(&mut self.args);
+        Self::start_in(dir, args)
     }
 
     /// Stops this control host; its state file and log stay until drop, for a read through the

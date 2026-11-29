@@ -11,7 +11,9 @@ A provider is an outside service that contributes capacity to weft:
 
 - `machines`: instance types with their devices (kind, count, memory), for node pools;
 - `offerings`: hosted endpoints of a contract, `model_endpoint` first;
-- or both.
+- `credentials`: members of the credential pool, each a secret with the model it serves and its
+  cap (`story:provider-claude-adapter`);
+- or several of them, as its adapter allows.
 
 The words follow cloudspec's draft story `providers-contribute` (its PR #49 line): a name, what it
 contributes, a secret reference (never a value) and a state.
@@ -23,6 +25,7 @@ contributes, a secret reference (never a value) and a state.
 - `product/cloud/crates/weft-platform/src/providers/http.rs`: the `HttpClient` trait every adapter
   calls through, and `PlainHttp`, the one client of this build.
 - `product/cloud/crates/weft-platform/src/providers/runpod.rs`: the Runpod adapter.
+- `product/cloud/crates/weft-platform/src/providers/claude.rs`: the Claude adapter.
 - `product/cloud/crates/weft-bin/src/providers.rs`: the control host's side: the config file, the
   reload, and the route.
 
@@ -45,10 +48,10 @@ file declares it, no command registers a provider, and the state file keeps noth
 | Field | Required | Means |
 |---|---|---|
 | `name` | yes | The provider's name, unique in the file. |
-| `adapter` | yes | The code that calls it. Only `runpod` exists. |
-| `contributes` | yes | `machines`, `offerings` or both. Not empty, no repeats. |
-| `secret` | yes | The name of the provider's secret in the secret source. Never a value. |
-| `settings` | no | The adapter's own settings. Runpod has one: `base_url`, default `https://api.runpod.io/graphql`. |
+| `adapter` | yes | The code that calls it: `runpod` or `claude`. |
+| `contributes` | yes | What the adapter may contribute: Runpod `machines` and `offerings`, Claude `credentials` and `offerings`. Not empty, no repeats. Another contribution is refused, and the message names it and the adapter. |
+| `secret` | Runpod; Claude with `offerings` | The name of the provider's own secret in the secret source. Never a value. |
+| `settings` | no | The adapter's own settings. Runpod has one: `base_url`, default `https://api.runpod.io/graphql`. Claude: [Claude](#claude). |
 
 A field the parser does not know, at either level, is refused. A file the control host refuses at
 start stops the start (exit 2), and the message names the entry and the field. The control host
@@ -79,9 +82,17 @@ changes. Nothing checks it on a timer.
 
 ## Secrets
 
-No secret store is decided. `SecretSource` resolves a secret by its name. The control host's source
-is `NoSecretStore`, which resolves every name as missing, so every provider stays Registered with
-`secret-missing` and none is called. Tests use an in-memory source.
+`SecretSource` resolves a secret by its name. The store is the backend `ClusterStore` of the port
+`secret-store` (`story:ports-cloud-secret-store-local`): a control host started with
+`--secret-store <dir> --secret-scope <scope_id>` resolves a name to the newest `Enabled` version of
+the `Active` secret of that name (kind `Scope`) in that scope, read from the store. Without both,
+every name is missing, so every provider stays Registered with `secret-missing` and none is called.
+A value added to the store makes the control host check its providers again. Tests use an
+in-memory source or the store.
+
+A provider is `secret-missing` while any of its secrets is missing: its own, and each member's.
+Each member of a provider of `credentials` has a state of its own: Registered, `secret-missing`,
+while its secret is missing, Ready once it resolves.
 
 A secret's value lives only in a `Secret`. Its `Debug` prints no value and it has no `Display`.
 The Runpod adapter puts it into one request header, `Authorization: Bearer <key>`, and nowhere
@@ -104,6 +115,33 @@ The check runs first. If it fails, nothing is listed. Tests serve recorded bodie
 loopback (`product/cloud/crates/weft-testkit/tests/providers/`). The bodies were written by hand to
 Runpod's documented shapes. No request went to Runpod to make them.
 
+## Claude
+
+`contributes: [credentials]`, `[offerings]` or both; `machines` is refused at start by name.
+
+```yaml
+- name: claude
+  adapter: claude
+  contributes: [credentials]
+  settings:
+    members:
+      - {secret: claude-token-a, model: claude-sonnet-4-5, cap: 4}
+      - {secret: claude-token-b, model: claude-sonnet-4-5, cap: 4}
+```
+
+| Setting | Required | Means |
+|---|---|---|
+| `members` | with `credentials`, refused without | A non-empty list of `{secret, model, cap}`: each is a member of the credential pool, named by its secret (the member id), with the model the credential serves and the live sessions it takes at most (a positive integer). A secret named twice is refused. |
+| `base_url` | no | The hosted API, default `https://api.anthropic.com`. |
+
+- `credentials`: no call checks a member. A member is Ready when its secret resolves; the provider
+  is Ready when all its secrets resolve.
+- `offerings`: the entry names `secret`, the hosted API's key. The check is `GET
+  <base_url>/v1/models` with the key as the header `x-api-key` and `anthropic-version:
+  2023-06-01`; `401` or `403` is `credential-refused`. Each model of the answer's `data` is one
+  `model_endpoint` offering: its `id`, and its `display_name` as the name. The test stub answers a
+  body written by hand to the documented shape; no request went to the hosted API.
+
 ## Route
 
 `GET /weft/providers` answers `{"rows": [...]}`, one row per provider:
@@ -111,7 +149,17 @@ Runpod's documented shapes. No request went to Runpod to make them.
 ```json
 {"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"],
  "secret": "runpod-api-key", "state": "Registered", "reason": "secret-missing",
- "machines": [], "offerings": []}
+ "machines": [], "offerings": [], "members": []}
+```
+
+A claude row of `credentials` lists its members, each with `member_id`, `secret`, `model`, `cap`,
+`state` and `reason`; `secret` is `null` when the entry names none:
+
+```json
+{"name": "claude", "adapter": "claude", "contributes": ["credentials"], "secret": null,
+ "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [],
+ "members": [{"member_id": "claude-token-a", "secret": "claude-token-a",
+   "model": "claude-sonnet-4-5", "cap": 4, "state": "Registered", "reason": "secret-missing"}]}
 ```
 
 It answers only the caller `weft.actors.ClusterOperator` (`403` for any other caller and for no
@@ -129,7 +177,11 @@ operation.
   offerings of `model_endpoint`. weft then takes the provider from its vendored blocks and drops the
   config file, or keeps the file as the operator's way to send the register commands. That is
   decided when cloudspec lands it.
-- OPEN: which secret store holds a provider's key. Until it is decided, nothing resolves.
+- OPEN: a provider's secrets are secrets of one account's scope (`--secret-scope`); cloudspec's
+  secrets have no cluster scope, and `AddSecretVersion` is granted to account actors only, not to
+  the cluster operator.
+- OPEN: a credentials member is not added to the credential pool by the registry; the pool still
+  reads its members file (`AddMember` with a `provider_id` is cloudspec's draft).
 - OPEN: a TLS client. `PlainHttp` speaks `http://` only, so Runpod at its own `https://` address
   would read Failing, `transport-unsupported`, even with a resolved secret. That cannot happen on a
   control host today.

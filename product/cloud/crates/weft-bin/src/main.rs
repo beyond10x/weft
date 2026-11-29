@@ -3,6 +3,8 @@
 //! ```text
 //! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
+//!      [--secret-store <dir> [--secret-scope <scope_id>]]
+//! weft secret set <name> --control <url> --scope <scope_id>
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -33,9 +35,19 @@
 //!
 //! With `--providers <file>` the providers of the YAML or JSON list in `<file>` are registered
 //! ([`weft_bin::providers`], `docs/provider-registry.md`); a file it refuses stops the start (exit
-//! 2). No secret store is configured ([`NoSecretStore`]), so every provider stays Registered with
-//! `secret-missing` and none is called. `GET /weft/providers` lists them for the cluster operator.
-//! The file is read again every second.
+//! 2). A provider's secrets resolve only with `--secret-store <dir>` and `--secret-scope <scope_id>`
+//! ([`StoreSecrets`]); otherwise every provider stays Registered with `secret-missing` and none
+//! is called. `GET /weft/providers` lists them for the cluster operator. The file is read again
+//! every second.
+//!
+//! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
+//! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
+//! instance through an environment file of mode 0600. A store that does not open stops the start
+//! (exit 2).
+//!
+//! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
+//! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
+//! version only.
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -48,10 +60,28 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use std::sync::OnceLock;
+
 use weft_bin::providers::{self, Providers};
+use weft_bin::secrets::StoreSecrets;
 use weft_bin::site::Site;
 use weft_bin::Reply;
-use weft_platform::providers::{HttpClient, NoSecretStore, PlainHttp, SecretSource};
+use weft_platform::providers::{HttpClient, PlainHttp, Secret, SecretSource};
+
+/// The providers' secret source, set once the store is open: until then, and without
+/// `--secret-store` and `--secret-scope`, every name is missing.
+#[derive(Default)]
+struct LateSecrets(OnceLock<Arc<dyn SecretSource>>);
+
+impl SecretSource for LateSecrets {
+    fn resolve(&self, name: &str) -> Option<Secret> {
+        self.0.get().and_then(|source| source.resolve(name))
+    }
+
+    fn generation(&self) -> u64 {
+        self.0.get().map_or(0, |source| source.generation())
+    }
+}
 
 /// Whether this build trusts the caller header.
 const TRUST_CALLERS: bool = cfg!(feature = "test-callers");
@@ -71,6 +101,8 @@ struct Options {
     tick: Duration,
     docs: Option<PathBuf>,
     providers: Option<PathBuf>,
+    secret_store: Option<PathBuf>,
+    secret_scope: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -82,6 +114,8 @@ fn options() -> Result<Options, String> {
     let mut tick_ms = 200;
     let mut docs = None;
     let mut providers = None;
+    let mut secret_store = None;
+    let mut secret_scope = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -99,6 +133,8 @@ fn options() -> Result<Options, String> {
             "--listen" => listen = value("--listen")?,
             "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
             "--providers" => providers = Some(PathBuf::from(value("--providers")?)),
+            "--secret-store" => secret_store = Some(PathBuf::from(value("--secret-store")?)),
+            "--secret-scope" => secret_scope = Some(value("--secret-scope")?),
             "--port" => {
                 let text = value("--port")?;
                 port = text
@@ -132,14 +168,29 @@ fn options() -> Result<Options, String> {
         tick: Duration::from_millis(tick_ms),
         docs,
         providers,
+        secret_store,
+        secret_scope,
     })
 }
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("secret") {
+        return match weft_bin::secrets::cli(&args[1..]) {
+            Ok(line) => {
+                println!("{line}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("weft secret: {error}\n{}", weft_bin::secrets::USAGE);
+                ExitCode::from(2)
+            }
+        };
+    }
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]");
+            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir> [--secret-scope <scope_id>]]\n       weft secret set <name> --control <url> --scope <scope_id>");
             return ExitCode::from(2);
         }
     };
@@ -150,7 +201,8 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let secrets: Arc<dyn SecretSource> = Arc::new(NoSecretStore);
+    let late = Arc::new(LateSecrets::default());
+    let secrets: Arc<dyn SecretSource> = late.clone();
     let http: Arc<dyn HttpClient> = Arc::new(PlainHttp::new(PROVIDER_TIMEOUT));
     let providers = match options.providers.as_deref() {
         Some(file) => match Providers::open(file, secrets, http) {
@@ -178,6 +230,19 @@ fn main() -> ExitCode {
     };
     for note in host.notes() {
         eprintln!("weft: {note}");
+    }
+    if let Some(dir) = options.secret_store.as_deref() {
+        let store = match host.open_secret_store(dir) {
+            Ok(store) => store,
+            Err(error) => {
+                eprintln!("weft: {error}");
+                return ExitCode::from(2);
+            }
+        };
+        if let Some(scope) = options.secret_scope.clone() {
+            let source = StoreSecrets::new(host.ports().clone(), store, scope);
+            let _ = late.0.set(Arc::new(source));
+        }
     }
     let listener = match TcpListener::bind(&addresses[..]) {
         Ok(listener) => listener,
@@ -211,13 +276,20 @@ fn main() -> ExitCode {
             std::thread::sleep(options.tick);
             host.tick();
         });
+        let late = &late;
         scope.spawn(move || {
             providers.refresh();
+            let mut generation = late.generation();
             loop {
                 std::thread::sleep(PROVIDER_RELOAD);
-                if let Err(error) = providers.reload() {
-                    eprintln!("weft: {error}");
+                let now = late.generation();
+                match providers.reload() {
+                    Err(error) => eprintln!("weft: {error}"),
+                    // A value added to the store: the providers are checked again.
+                    Ok(false) if now != generation => providers.refresh(),
+                    Ok(_) => {}
                 }
+                generation = now;
             }
         });
         weft_bin::serve(&listener, |request| -> Reply {

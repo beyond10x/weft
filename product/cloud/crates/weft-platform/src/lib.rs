@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+pub mod cloud;
 pub mod local;
 pub mod node;
 pub mod ports;

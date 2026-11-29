@@ -50,6 +50,7 @@ const USER: &str = "u";
 /// environment and the process artifact and runtime.
 pub(crate) struct World {
     pub(crate) host: ControlHost,
+    pub(crate) cloud_id: String,
     pub(crate) client: Client,
     pub(crate) process: ProcessWorld,
     pub(crate) build_nodes: String,
@@ -61,7 +62,13 @@ pub(crate) struct World {
 
 impl World {
     pub(crate) fn new() -> Self {
-        let host = ControlHost::start();
+        Self::new_with(&[])
+    }
+
+    /// As [`World::new`], the control host started with `args` added
+    /// ([`ControlHost::start_with`]).
+    pub(crate) fn new_with(args: &[&str]) -> Self {
+        let host = ControlHost::start_with(args);
         let client = host.client();
         let cloud_id = steps::create_cloud(&client);
         steps::declare_zone(&client, &cloud_id, "z1");
@@ -97,6 +104,7 @@ impl World {
         let runtime_id = cloudspec::register_process_runtime(&client);
         Self {
             host,
+            cloud_id,
             client,
             process: ProcessWorld {
                 caller,
@@ -109,6 +117,15 @@ impl World {
             hosts,
             names: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// This world with its control host restarted on the same state, `extra` added to its
+    /// arguments ([`ControlHost::restart_with`]).
+    pub(crate) fn restart_with(mut self, extra: &[&str]) -> Self {
+        let host = self.host.restart_with(extra);
+        self.client = host.client();
+        self.host = host;
+        self
     }
 
     /// The name of the node `node_id` that [`World::node`] made, which a host placement names.
