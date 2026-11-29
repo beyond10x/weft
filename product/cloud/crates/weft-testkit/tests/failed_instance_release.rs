@@ -16,6 +16,7 @@
 
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{AssignmentStorage, PlacementDecisionStorage};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Row;
 use weft_platform::local::stub::StubWorkloads;
@@ -26,6 +27,7 @@ use weft_types::nodes::{
     NodeSessionSnapshot, NodeSessionState,
 };
 use weft_types::primitives::Uuid;
+use weft_types::scheduling::PlacementDecisionState;
 use weft_types::shared::{
     AssignmentId, InstanceId, IsolationLevel, NodeId, NodeSessionId, PlacementDecisionId,
 };
@@ -34,10 +36,10 @@ use crate::host_paths::lines;
 use crate::substrate_restart::{agent, running, state_of, wait, FirstRun};
 
 /// The states of a decision that holds its node (`weft.scheduling.PlaceInstance`, `no-capacity`).
-const HOLDING: [&str; 3] = ["Reserved", "Bound", "Evicting"];
+pub(crate) const HOLDING: [&str; 3] = ["Reserved", "Bound", "Evicting"];
 
 /// The rows of `weft.scheduling.PlacementDecisions` of `instance_id`.
-fn decisions_of(client: &Client, instance_id: &str) -> Vec<Value> {
+pub(crate) fn decisions_of(client: &Client, instance_id: &str) -> Vec<Value> {
     client
         .view("weft.scheduling.PlacementDecisions", &[])
         .ok_body(200)["rows"]
@@ -50,7 +52,7 @@ fn decisions_of(client: &Client, instance_id: &str) -> Vec<Value> {
 }
 
 /// Whether a decision of `instance_id` holds its node.
-fn holds_node(client: &Client, instance_id: &str) -> bool {
+pub(crate) fn holds_node(client: &Client, instance_id: &str) -> bool {
     decisions_of(client, instance_id)
         .iter()
         .any(|row| HOLDING.iter().any(|state| row["state"] == *state))
@@ -101,15 +103,45 @@ fn an_instance_ended_unknown_workload_leaves_no_bound_decision_and_its_node_take
     assert_ne!(placed, first.instance);
 }
 
+/// Puts the state of `instance_id` back to what it was before
+/// `story:terminal-instance-ends-assignment` ended an assignment from the recorded end: each of
+/// its `Ended` assignments `Active` again, each of its `Released` decisions `Bound` again. The
+/// control host is stopped for the write; the caller restarts it.
+fn as_before_the_end_bindings(host: &mut ControlHost, instance_id: &str) {
+    host.stop();
+    let mut ports = weft_impl::Ports::open(&host.state_path()).expect("the state file opens");
+    for mut assignment in AssignmentStorage::list(&ports) {
+        if assignment.data.instance_id.0 .0 == instance_id
+            && assignment.state == AssignmentState::Ended
+        {
+            assignment.state = AssignmentState::Active;
+            assignment.data.ended_at = None;
+            AssignmentStorage::put(&mut ports, assignment);
+        }
+    }
+    for mut decision in PlacementDecisionStorage::list(&ports) {
+        if decision.data.instance_id.0 .0 == instance_id
+            && decision.state == PlacementDecisionState::Released
+        {
+            decision.state = PlacementDecisionState::Bound;
+            decision.data.released_at = None;
+            PlacementDecisionStorage::put(&mut ports, decision);
+        }
+    }
+}
+
 /// Acceptance 2: a state that already holds the `Bound` decision of a `Failed` instance (the
 /// instance recorded failed as the node agent did before this story, its assignment left
 /// `Active`) places a new instance after a restart of the control host and the node agent, with
-/// no operator's `weft.scheduling.ReleasePlacement`.
+/// no operator's `weft.scheduling.ReleasePlacement`. Since
+/// `story:terminal-instance-ends-assignment` the record of the failure ends the assignment
+/// itself, so such a state is written back through the storage port
+/// ([`as_before_the_end_bindings`]): the node agent's report stays its repair.
 #[test]
 fn a_bound_decision_of_a_failed_instance_frees_its_node_after_a_restart() {
     let first = FirstRun::start(1);
     // The first run's control address is gone with the restart: its agent reaches nothing.
-    let w = first.world.restart_with(&[]);
+    let mut w = first.world.restart_with(&[]);
     let failed = w
         .client
         .command(
@@ -139,13 +171,14 @@ fn a_bound_decision_of_a_failed_instance_frees_its_node_after_a_restart() {
         state_of(&w, &first.workload, &first.instance),
         json!("Failed")
     );
+    as_before_the_end_bindings(&mut w.host, &first.instance);
+    let w = w.restart_with(&[]);
     assert!(
         holds_node(&w.client, &first.instance),
         "the state holds no decision of the failed instance: {:?}",
         decisions_of(&w.client, &first.instance)
     );
 
-    let w = w.restart_with(&[]);
     let place: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     let report = first.dir.path().join("second.jsonl");
     agent(&w, &first.node, first.node_facts, place, &report);
@@ -213,7 +246,7 @@ fn assignment_row(assignment_id: &str, instance_id: &str, node_id: &str, session
 }
 
 /// The outcome `command` answered as `actor` for `input`.
-fn outcome(client: &Client, command: &str, actor: &str, input: Value) -> String {
+pub(crate) fn outcome(client: &Client, command: &str, actor: &str, input: Value) -> String {
     let answer = client
         .command(command, actor, json!({}), input)
         .expect("the control host answers");
@@ -313,4 +346,14 @@ fn instance_observed_and_end_assignment_answer_their_guards_in_order() {
     );
     // The binding ended it in the request of the observation.
     assert_eq!(end(), "not-active");
+    // A second Stopped is no second end (`story:terminal-instance-ends-assignment`); another
+    // state of the ended assignment is still recorded.
+    assert_eq!(
+        observed(&open, &assignment, &instance, "Stopped"),
+        "already-ended"
+    );
+    assert_eq!(
+        observed(&open, &assignment, &instance, "Failed"),
+        "recorded"
+    );
 }

@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "b553b893751deed9ce3a8033ac5dcaca432f552a5671fdbe009ad76248aee601",
+  "after": "0fa6fdfde22b9e8eceb04010cdfb3d249ae7e6f03d316c5e8c4a0c5624eab2cd",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
@@ -798,6 +798,7 @@
     "command/weft.metering.SetPrice/outcome-error-changed/no-such-price-list",
     "command/weft.metering.SetRate/removed",
     "command/weft.nodes.CloseExecSession/outcome-condition-changed/not-callers-account",
+    "command/weft.nodes.InstanceObserved/outcome-added/already-ended",
     "command/weft.nodes.OpenExecSession/input-added/scope_id",
     "command/weft.nodes.OpenExecSession/input-removed/account_id",
     "command/weft.nodes.OpenExecSession/outcome-condition-changed/instance-of-other-account",
@@ -2138,6 +2139,7 @@
     "component/weft-control/accepts-added/weft.node.StartProcess",
     "component/weft-control/accepts-added/weft.node.StopAssignmentProcesses",
     "component/weft-control/accepts-added/weft.node.StopProcess",
+    "component/weft-control/accepts-added/weft.nodes.EndInstanceAssignment",
     "component/weft-control/accepts-added/weft.observability.DeleteScopeAlertRules",
     "component/weft-control/accepts-added/weft.observability.RemoveScopeNotificationTargets",
     "component/weft-control/accepts-added/weft.observability.RemoveScopeTelemetryPolicies",
@@ -2370,6 +2372,8 @@
     "binding/r1-submit-scheduling-request/mapping-removed/account_id",
     "binding/r1-submit-scheduling-request/mapping-removed/formation_id",
     "binding/r1-submit-scheduling-request/refusal-policy-changed",
+    "binding/r2-end-assignment-on-exit/added",
+    "binding/r2-end-assignment-on-failure/added",
     "binding/r2-replica-ended-on-exit/refusal-policy-changed",
     "binding/r2-replica-ended-on-failure/refusal-policy-changed",
     "binding/r3-replica-ended-on-eviction/refusal-policy-changed",
