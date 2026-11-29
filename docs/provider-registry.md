@@ -58,7 +58,7 @@ file declares it, no command registers a provider, and the state file keeps noth
 | `adapter` | yes | The code that calls it: `runpod` or `claude`. |
 | `contributes` | yes | What the adapter may contribute: Runpod `machines` and `offerings`, Claude `credentials` and `offerings`. Not empty, no repeats. Another contribution is refused, and the message names it and the adapter. |
 | `secret` | Runpod; Claude with `offerings` | The name of the provider's own secret in the secret source. Never a value. |
-| `settings` | no | The adapter's own settings. Runpod has one: `base_url`, default `https://api.runpod.io/graphql`. Claude: [Claude](#claude). |
+| `settings` | no | The adapter's own settings. Runpod: [Runpod](#runpod). Claude: [Claude](#claude). |
 
 A field the parser does not know, at either level, is refused. A file the control host refuses at
 start stops the start (exit 2), and the message names the entry and the field. The control host
@@ -115,12 +115,54 @@ to `base_url`:
 | Call | Query | Read as |
 |---|---|---|
 | Check | `myself { id }` | Passes when the account has an id. |
-| Machines | `gpuTypes { id displayName memoryInGb maxGpuCount }` | One machine type per GPU type: `device_kind` is the id, `count` is `maxGpuCount`, `memory_gb` is `memoryInGb`. |
+| Machines | `gpuTypes { id displayName memoryInGb maxGpuCount }` | One machine type per GPU type: `device_kind` is the id, `count` is `maxGpuCount`, `memory_gb` is `memoryInGb`. A `null` count or memory is unknown: the row shows `null` and the provider stays Ready. Any other value that is not a whole number makes it `unexpected-answer`. |
 | Offerings | `myself { endpoints { id name } }` | One `model_endpoint` offering per serverless endpoint. |
 
 The check runs first. If it fails, nothing is listed. Tests serve recorded bodies from a stub on
 loopback (`product/cloud/crates/weft-testkit/tests/providers/`). The bodies were written by hand to
-Runpod's documented shapes. No request went to Runpod to make them.
+Runpod's documented shapes. No request went to Runpod to make them. On 2026-11-29, 46 of Runpod's
+47 GPU types answered `maxGpuCount: null`. The console counts machine types only, so the unknown
+count does not show there.
+
+| Setting | Default | Means |
+|---|---|---|
+| `base_url` | `https://api.runpod.io/graphql` | Where the queries and mutations go. |
+| `image` | `vllm/vllm-openai:v0.29.0` | The image a pod serves its model with. No spaces, quotes or control characters. |
+| `cloud_type` | (none) | Only `SECURE` is accepted. Any other value is refused at start. |
+
+### Pods
+
+`story:runpod-secure-pods`. The adapter can start, stop and remove an on-demand pod that serves one
+model (`Runpod::start_pod`, `stop_pod`, `terminate_pod`). No gateway route and no control host
+command calls these functions yet. A start costs money, and a live start needs the owner's word.
+
+| Call | Mutation |
+|---|---|
+| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000", env: [{key: "MODEL_NAME", value: "<model>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId }` |
+| Stop | `podStop(input: {podId}) { id desiredStatus }`: frees the GPU and keeps the volume. |
+| Remove | `podTerminate(input: {podId})`: answers no fields. |
+
+A start request names `gpu_type_id` (a machine type's id) and `model`, both required. It may also
+name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50) and `container_disk_gb` (20).
+The model is a Hugging Face repository or a path in the pod. It goes into the start command, so a
+space, a quote or a control character in it is refused.
+
+Every pod runs on Runpod's secure cloud. Four things hold that:
+
+- a start request has no field that chooses the cloud;
+- a `cloud_type` of anything but `"SECURE"` in a request or in the settings is refused before any
+  call (`cloud-type-refused`);
+- the deploy always writes `cloudType: SECURE`;
+- the mutation text is checked last: it must name `cloudType` exactly once, as `SECURE`.
+
+Runpod's public GraphQL documentation (read 2026-11-29) shows the mutation names and input fields
+above. It does not show:
+
+- the enum value `SECURE` in GraphQL. The GraphQL examples show only `ALL`; Runpod's REST APIs name
+  `SECURE` and `COMMUNITY`, and its schema reference did not load;
+- that `dockerArgs` reaches the image's entrypoint (`vllm serve`) as its arguments.
+
+Neither was checked against a live pod.
 
 ## Claude
 
@@ -196,6 +238,11 @@ operation.
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.
 - OPEN: a check on a timer, so that a Failing provider recovers without a file change.
+- OPEN: pods. Which command starts a pod, and how the gateway routes to its port 8000, are not
+  decided. Also open: a gated model's token (`HF_TOKEN` from the secret store), a CUDA version
+  filter for the image (`allowedCudaVersions`), and Runpod's error message when no machine is free
+  (today it reads `unexpected-answer`). Runpod plans to retire the GraphQL API in early 2027 in
+  favour of REST v2 (`POST /v2/pods` with `cloud: SECURE`).
 - OPEN: weft serves no `machines` port. A Ready provider's machine types are listed, not
   provisioned, and node pools do not name a provider.
 - OPEN: a console page. The route is readable through the consoles' forwarding, but no UI document

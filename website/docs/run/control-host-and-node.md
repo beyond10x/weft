@@ -115,8 +115,11 @@ registers the providers listed in the file that `--providers` names:
 
 `secret` names the provider's key. It is never the key itself; Runpod needs one, Claude only with
 `offerings`. Each Claude member names its own secret, the model it serves and its cap. `settings`
-is optional for Runpod. The control host reads the file again every second, and a provider removed
-from it is `Retired`.
+is optional for Runpod: `base_url`, `image` (the image a Runpod pod serves a model with, default
+`vllm/vllm-openai:v0.29.0`) and `cloud_type`, which takes only `SECURE`: the adapter starts Runpod
+pods on its secure cloud only, and no command of the control host starts one yet. A GPU type for
+which Runpod states no count or memory is listed with `null` for it. The control host reads the
+file again every second, and a provider removed from it is `Retired`.
 
 The control host calls a provider, and the model gateway the address its `--provider` names, over
 `http://` or `https://`. An `https://` server is verified against the host's root certificates
