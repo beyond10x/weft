@@ -4,7 +4,7 @@
     "border": [
       "poold"
     ],
-    "format": "cloudspec-architecture/1",
+    "format": "cloudspec-architecture/2",
     "links": [
       {
         "carries": "tree",
@@ -31,7 +31,6 @@
     },
     "parts": {
       "agentd": {
-        "block": "workloads",
         "checks": {
           "ready": {
             "command": [
@@ -108,7 +107,7 @@
         ]
       },
       "node": {
-        "block": "scope",
+        "kind": "scope",
         "placement": {
           "lease": {
             "max_hours": 8
@@ -117,7 +116,6 @@
         }
       },
       "poold": {
-        "block": "workloads",
         "command": [
           "poold",
           "serve",
@@ -182,7 +180,6 @@
         ]
       },
       "sweeper": {
-        "block": "workloads",
         "command": [
           "poold",
           "sweep",
@@ -202,7 +199,7 @@
         "shape": "daemon"
       },
       "workstation": {
-        "block": "scope",
+        "kind": "scope",
         "placement": {
           "host": "workstation"
         }
@@ -507,8 +504,8 @@
           }
         ],
         "source": {
-          "digest": "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4",
-          "format": "cloudspec-architecture/1"
+          "digest": "sha256:9415e76b41dbe39262b10a606a5736ee9caed4795bb09205cbb1f361d36b6ec3",
+          "format": "cloudspec-architecture/2"
         },
         "status": "mapped_with_loss",
         "step": "generate weft"
@@ -516,7 +513,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4",
+    "architecture": "sha256:9415e76b41dbe39262b10a606a5736ee9caed4795bb09205cbb1f361d36b6ec3",
     "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
   },
   "format": "cloudspec-weft-submission/1"

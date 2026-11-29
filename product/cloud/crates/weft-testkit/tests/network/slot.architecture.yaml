@@ -1,19 +1,18 @@
-format: cloudspec-architecture/1
+format: cloudspec-architecture/2
 architecture: slot
 summary: One shared pool of build slots on a workstation; agent sessions submit build jobs over a unix socket; the daemon queues them on one jobserver and runs them here or on a cloud build node, syncing the tree there over ssh and copying what the job wrote back.
 parts:
   workstation:
-    block: scope
+    kind: scope
     placement:
       host: workstation
   build-node:
-    block: scope
+    kind: scope
     placement:
       pool: build-nodes
       lease:
         max_hours: 12
   slot-daemon:
-    block: workloads
     kind: process
     in: workstation
     command: ["${home}/.local/bin/slot", serve]
@@ -70,7 +69,6 @@ parts:
       carries: job
       link: slot-daemon -> node-daemon carries job
   node-daemon:
-    block: workloads
     kind: process
     in: build-node
     command: [/usr/local/bin/slot, serve]
@@ -119,7 +117,6 @@ parts:
     egress:
     - name: crates.io:443
   sccache:
-    block: workloads
     kind: process
     in: workstation
     command: [sccache, --start-server]
@@ -145,7 +142,6 @@ parts:
     secrets: []
     egress: []
   toolchain-refresh:
-    block: workloads
     kind: process
     in: workstation
     per: build-node
@@ -163,14 +159,12 @@ parts:
     secrets: []
     egress: []
   agent-session:
-    block: actors
     in: workstation
-    kind: agent
+    kind: remote_agent
     external: true
     reach:
       name: agent-session
   operator:
-    block: actors
     kind: human
     external: true
     reach:

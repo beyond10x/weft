@@ -20,8 +20,7 @@ pub const FORMAT: &str = "cloudspec-weft-submission/1";
 /// The members of a submission; a document has exactly these.
 const MEMBERS: [&str; 5] = ["format", "architecture", "binding", "coverage", "digests"];
 
-/// The kinds of a workload part: cloudspec's `format.json` maps each to the block `workloads`
-/// (`story:cloudspec-parts-by-kind`). weft's one list of them.
+/// The kinds of a workload part (`story:cloudspec-parts-by-kind`): weft's one list of them.
 pub const WORKLOAD_KINDS: [&str; 6] = [
     "service",
     "process",
@@ -31,33 +30,23 @@ pub const WORKLOAD_KINDS: [&str; 6] = [
     "ess_system",
 ];
 
-/// The kind of a scope part, the one kind of the block `scope`.
+/// The kind of a scope part.
 pub const SCOPE_KIND: &str = "scope";
 
-/// The block of `part`, a part of an architecture: its `block` where it names one
-/// (`cloudspec-architecture/1`), else the block of its `kind` (`cloudspec-architecture/2` names a
-/// kind and no block): `workloads` for one of [`WORKLOAD_KINDS`], `scope` for [`SCOPE_KIND`],
-/// `None` for another kind or none.
-fn block_of(part: &Value) -> Option<&str> {
-    if let Some(block) = part.get("block") {
-        return block.as_str();
-    }
-    match part.get("kind").and_then(Value::as_str)? {
-        kind if WORKLOAD_KINDS.contains(&kind) => Some("workloads"),
-        SCOPE_KIND => Some("scope"),
-        _ => None,
-    }
+/// The `kind` of `part`, a part of an architecture. `cloudspec-architecture/2` names one kind per
+/// part and refuses `block`; weft reads no `block` (`story:cloudspec-goldens-kind-only`).
+fn kind_of(part: &Value) -> Option<&str> {
+    part.get("kind").and_then(Value::as_str)
 }
 
-/// Whether `part` is a workload part: `block: workloads`, or no block and a kind of
-/// [`WORKLOAD_KINDS`].
+/// Whether `part` is a workload part: its kind is one of [`WORKLOAD_KINDS`].
 pub fn is_workload(part: &Value) -> bool {
-    block_of(part) == Some("workloads")
+    kind_of(part).is_some_and(|kind| WORKLOAD_KINDS.contains(&kind))
 }
 
-/// Whether `part` is a scope part: `block: scope`, or no block and `kind: scope`.
+/// Whether `part` is a scope part: its kind is [`SCOPE_KIND`].
 pub fn is_scope(part: &Value) -> bool {
-    block_of(part) == Some("scope")
+    kind_of(part) == Some(SCOPE_KIND)
 }
 
 /// A member of the submission that carries a digest.
@@ -346,7 +335,7 @@ impl Submission {
         })
     }
 
-    /// The `cloudspec-architecture/1` document, as JSON.
+    /// The `cloudspec-architecture/2` document, as JSON.
     pub fn architecture(&self) -> &Value {
         &self.architecture
     }

@@ -259,7 +259,6 @@ fn sha256(text: &str) -> String {
 fn with_refused_bye() -> Vec<u8> {
     let mut doc: Value = serde_json::from_slice(&golden("snippet")).expect("JSON");
     doc["architecture"]["parts"]["bye"] = json!({
-        "block": "workloads",
         "command": ["sh", "-c", "echo bye"],
         "environment": {},
         "in": "jobs",

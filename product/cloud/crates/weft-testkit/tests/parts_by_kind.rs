@@ -1,7 +1,8 @@
-//! A part told by its `kind` alone (`story:cloudspec-parts-by-kind`): cloudspec's
-//! `cloudspec-architecture/2` names one `kind:` per part and no `block:`. weft takes a part of
-//! each of the six workload kinds as a workload and a part of kind `scope` as a scope, so an
-//! architecture applies the same with `block:` and without it. No network, no cloudspec binary.
+//! A part told by its `kind` alone (`story:cloudspec-parts-by-kind`,
+//! `story:cloudspec-goldens-kind-only`): cloudspec's `cloudspec-architecture/2` names one `kind:`
+//! per part and no `block:`. weft takes a part of each of the six workload kinds as a workload and
+//! a part of kind `scope` as a scope, and reads no `block:`: an architecture whose parts name a
+//! `block:` against their kind applies the same. No network, no cloudspec binary.
 
 use std::collections::BTreeMap;
 
@@ -26,22 +27,20 @@ const PARTS: [(&str, &str); 6] = [
     ("ess", "ess_system"),
 ];
 
-/// An architecture with one part of each workload kind, in the form cloudspec writes before
-/// `cloudspec-architecture/2` (`block: workloads`, `block: scope`): the scope `site` on host
-/// `workstation`; the process part `runner` in it, serving TCP port `p`; the snippet part `job`;
-/// a part of each other kind serving one TCP port. Links go from `runner` to the port of each of
-/// those four and from `svc` to `runner`'s, each by `to_port`, so each is admitted only when its
-/// target serves that port.
+/// An architecture with one part of each workload kind, as `cloudspec-architecture/2` writes it
+/// (each part one `kind`, no `block`): the scope `site` on host `workstation`; the process part
+/// `runner` in it, serving TCP port `p`; the snippet part `job`; a part of each other kind serving
+/// one TCP port. Links go from `runner` to the port of each of those four and from `svc` to
+/// `runner`'s, each by `to_port`, so each is admitted only when its target serves that port.
 fn architecture() -> Value {
-    let served = |kind: &str, name: &str, port: i64| json!({"block": "workloads", "kind": kind, "ports": [{"name": name, "port": port}]});
+    let served = |kind: &str, name: &str, port: i64| json!({"kind": kind, "ports": [{"name": name, "port": port}]});
     let link = |from: &str, to: &str, to_port: &str| json!({"from": from, "to": to, "carries": "calls", "to_port": to_port});
     json!({
-        "format": "cloudspec-architecture/1",
+        "format": "cloudspec-architecture/2",
         "architecture": "kinds",
         "parts": {
-            "site": {"block": "scope", "placement": {"host": "workstation"}},
+            "site": {"kind": "scope", "placement": {"host": "workstation"}},
             "runner": {
-                "block": "workloads",
                 "kind": "process",
                 "in": "site",
                 "isolation": "none",
@@ -51,7 +50,6 @@ fn architecture() -> Value {
                 "ports": [{"name": "p", "port": 7001}],
             },
             "job": {
-                "block": "workloads",
                 "kind": "snippet",
                 "command": ["sh", "-c", "echo hello"],
             },
@@ -118,6 +116,22 @@ fn apply(bytes: &[u8]) -> Applied {
     (answer.status, parts, links, workloads)
 }
 
+/// [`architecture`] with a `block` against its kind on every part, as `cloudspec-architecture/1`
+/// named blocks: `actors` on each workload part, `resources` on the scope `site`. weft reads only
+/// `kind`, so this copy is the same architecture to it (`story:cloudspec-goldens-kind-only`,
+/// outcome 3; cloudspec refuses such a part).
+fn with_blocks_against_their_kinds(architecture: &Value) -> Value {
+    let mut copy = architecture.clone();
+    for (key, part) in copy["parts"]
+        .as_object_mut()
+        .expect("the architecture has parts")
+    {
+        let block = if key == "site" { "resources" } else { "actors" };
+        part["block"] = json!(block);
+    }
+    copy
+}
+
 /// Asserts what an apply of [`architecture`], in either form, makes: the snippet part `job` and
 /// the process part `runner` as workloads, `runner` placed on host `workstation` by its scope
 /// `site`, and the five links on the ports their targets serve.
@@ -161,10 +175,11 @@ fn assert_applied(form: &str, applied: &Applied) {
     );
 }
 
-/// Acceptance 1: one part of each of the six workload kinds and a scope, told by `kind` alone,
-/// applies the same workloads, scope placement and links as the same architecture with `block:`.
+/// One part of each of the six workload kinds and a scope, told by `kind` alone, apply their
+/// workloads, scope placement and links; the same architecture with a `block:` against each
+/// part's kind applies the same (`story:cloudspec-goldens-kind-only`, outcome 3).
 #[test]
-fn a_part_of_each_workload_kind_and_a_scope_told_by_kind_alone_apply_as_with_block() {
+fn a_part_of_each_workload_kind_and_a_scope_told_by_kind_alone_apply_whatever_block_they_name() {
     let architecture = architecture();
     let kinds: Vec<(&str, &str)> = PARTS
         .iter()
@@ -179,7 +194,13 @@ fn a_part_of_each_workload_kind_and_a_scope_told_by_kind_alone_apply_as_with_blo
     named.sort_unstable();
     listed.sort_unstable();
     assert_eq!(named, listed, "one part of each kind of weft's list");
-    let with_block = cloudspec::submission_of(&architecture, &[]);
-    assert_applied("block", &apply(&with_block));
-    assert_applied("kind", &apply(&cloudspec::by_kind(&with_block)));
+    assert_applied(
+        "kind",
+        &apply(&cloudspec::submission_of(&architecture, &[])),
+    );
+    let against = with_blocks_against_their_kinds(&architecture);
+    assert_applied(
+        "block against kind",
+        &apply(&cloudspec::submission_of(&against, &[])),
+    );
 }

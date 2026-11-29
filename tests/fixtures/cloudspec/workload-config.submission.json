@@ -1,14 +1,13 @@
 {
   "architecture": {
     "architecture": "workload-config",
-    "format": "cloudspec-architecture/1",
+    "format": "cloudspec-architecture/2",
     "parts": {
       "api": {
         "args": [
           "--log-format",
           "json"
         ],
-        "block": "workloads",
         "claims": {
           "cpu_millis": 250,
           "memory_mib": 256
@@ -49,7 +48,6 @@
         "args": [
           "--once"
         ],
-        "block": "workloads",
         "claims": {
           "cpu_millis": 250,
           "memory_mib": 256
@@ -84,7 +82,7 @@
         "shape": "job"
       },
       "shop": {
-        "block": "scope"
+        "kind": "scope"
       }
     },
     "summary": "A service and an agent with each form of environment, arguments and secret files; a secret is named, never given a value."
@@ -227,8 +225,8 @@
           }
         ],
         "source": {
-          "digest": "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee",
-          "format": "cloudspec-architecture/1"
+          "digest": "sha256:d62e3ba9dd5594eccee8abcbc8c1b933850d8185e0ce4215d4871cedd96abff5",
+          "format": "cloudspec-architecture/2"
         },
         "status": "refused",
         "step": "generate weft"
@@ -236,7 +234,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee",
+    "architecture": "sha256:d62e3ba9dd5594eccee8abcbc8c1b933850d8185e0ce4215d4871cedd96abff5",
     "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
   },
   "format": "cloudspec-weft-submission/1"
