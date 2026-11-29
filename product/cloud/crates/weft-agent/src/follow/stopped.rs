@@ -23,6 +23,15 @@
 //! in this run: a refusal does not change by sending it again; one not answered (a transport
 //! failure, a `5xx` without `committed: true`) is sent again in the next pass. A follower without
 //! a session reports nothing.
+//!
+//! Since `story:terminal-instance-ends-assignment` the specification ends the assignment from the
+//! recorded end itself (`ess/components.yaml`: `r2-end-assignment-on-failure` and
+//! `r2-end-assignment-on-exit` on `InstanceFailed` and `InstanceExited`), in the request that
+//! records it, so an end this agent records leaves no `Active` assignment to report here, and a
+//! node that never comes back holds nothing. This report stays as the repair of a state recorded
+//! before those bindings existed: the event of such an end was delivered then and is not
+//! delivered again. A `Stopped` of an assignment that ended in between is refused
+//! (`already-ended`) and changes nothing.
 
 use serde_json::{json, Value};
 

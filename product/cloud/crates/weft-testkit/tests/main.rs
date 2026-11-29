@@ -30,6 +30,7 @@ mod ratchet;
 mod release_later_steps;
 mod release_live;
 mod release_steps;
+mod runpod_scale_down;
 mod secret_store;
 mod short_dir;
 mod single_rules;
@@ -37,6 +38,7 @@ mod state_upgrade;
 mod step_refusal;
 mod storage_unit_deletes;
 mod substrate_restart;
+mod terminal_instance_end;
 mod workload_inputs;
 
 mod trivial {

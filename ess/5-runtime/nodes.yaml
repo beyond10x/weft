@@ -200,7 +200,7 @@ entities:
       states:
         - {name: Active, summary: The node holds the assignment under a lease.}
         - {name: Released, summary: "The lease ended unrenewed; the instance is free to be placed again."}
-        - {name: Ended, summary: "The instance was stopped on order and the node observed it stopped."}
+        - {name: Ended, summary: "The instance stopped: the node observed it stopped, or recorded it exited or failed."}
       terminal: [Released, Ended]
       transitions:
         - name: release
@@ -591,6 +591,10 @@ errors:
     summary: The node has not reported the instance stopped, so the assignment does not end.
   - name: weft.nodes.InstanceNotAssigned
     summary: The instance named is not the one the assignment places, and nothing was recorded.
+  - name: weft.nodes.AssignmentAlreadyEnded
+    summary: >-
+      The assignment already ended, so a stop of its instance is no second end, and nothing was
+      recorded.
   - name: weft.nodes.UsageAmountNegative
     summary: The reported amount is below zero, and nothing was recorded.
   - name: weft.nodes.UsageWindowInvalid
@@ -1367,7 +1371,9 @@ commands:
   # once the node reported the instance stopped, not when the stop was ordered. An instance that
   # ran to completion (a Job, an Invocation) ends the same way, without a Stop order.
   # OPEN: whether an observed Failed also ends the assignment, or the node restarts it under the
-  # instance's RestartPolicy. Taken: only Stopped ends it.
+  # instance's RestartPolicy. Taken: only Stopped ends it. An instance whose end its node recorded
+  # (workloads.RecordInstanceFailed, RecordInstanceExited) ends its assignment without an
+  # observation, through EndInstanceAssignment below (story:terminal-instance-ends-assignment).
   - name: weft.nodes.EndAssignment
     naming:
       display: End an assignment whose instance stopped
@@ -1400,6 +1406,51 @@ commands:
       - name: not-active
         wrong_state: true
         error: weft.nodes.AssignmentNotActive
+
+  # 11. Node control and § 14 R2 (line 586), story:terminal-instance-ends-assignment: an instance
+  # whose end its node recorded (workloads.RecordInstanceFailed, RecordInstanceExited) runs
+  # nowhere, so its assignment ends without the node's Stopped observation: a node that records
+  # the end and never comes back would otherwise keep the placement Bound until the lease ends,
+  # and weft runs no lease step. Bound to workloads.InstanceFailed and InstanceExited, which name
+  # the instance and no assignment (ess/components.yaml r2-end-assignment-on-failure, -on-exit).
+  # Assign refuses a second Active assignment of one instance (`already-assigned`), so the set
+  # selects at most one row; AssignmentEnded per changed row carries what
+  # scheduling.ReleasePlacement needs, as EndAssignment's does.
+  # not-active: the instance has no Active assignment (never assigned, already ended by a Stopped
+  # observation or an earlier delivery, or released); its bindings drop it.
+  # No actor is granted it (ess/9-actors/actors.yaml): only its bindings run it, on the event of
+  # an instance's recorded end, so no caller ends the assignment of a live instance on its word.
+  - name: weft.nodes.EndInstanceAssignment
+    naming:
+      display: End the assignment of an instance that failed or exited
+    input:
+      - {name: instance_id, type: weft.shared.InstanceId}
+    outcomes:
+      - name: not-active
+        when_related:
+          entity: weft.nodes.Assignment
+          where:
+            all:
+              - instance_id == input.instance_id
+              - state == Active
+          exists: false
+        error: weft.nodes.AssignmentNotActive
+      - name: ended
+        moves: weft.nodes.Assignment.end
+        instances:
+          where:
+            all:
+              - instance_id == input.instance_id
+              - state == Active
+        sets:
+          ended_at: {generated: true}
+        emits:
+          - {event: weft.nodes.AssignmentEnded, each: changed}
+        payload:
+          weft.nodes.AssignmentEnded:
+            assignment_id: {changed: assignment_id}
+            instance_id: {changed: instance_id}
+            placement_decision_id: {changed: placement_decision_id}
 
   # 11. Node control: InstanceObserved. A node reports about instances assigned to itself only:
   # the session, the assignment and the certificate must all name the reporting node.
@@ -1441,6 +1492,14 @@ commands:
       - name: instance-not-assigned
         when_related: {via: input.assignment_id, predicate: instance_id != input.instance_id}
         error: weft.nodes.InstanceNotAssigned
+      # story:terminal-instance-ends-assignment: a Stopped of an assignment that already ended
+      # (its instance's recorded end, EndInstanceAssignment, or an earlier Stopped) is no second
+      # end and is not recorded. Any other observation, and one of a released assignment, is
+      # still recorded (InstanceObservation above).
+      - name: already-ended
+        when: observed == Stopped
+        when_related: {via: input.assignment_id, predicate: state == Ended}
+        error: weft.nodes.AssignmentAlreadyEnded
       - name: recorded
         creates: weft.nodes.InstanceObservation
         instance: observation_id

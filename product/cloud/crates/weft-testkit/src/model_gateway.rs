@@ -33,8 +33,30 @@
 //! `held_until`, and after a provider's `429` the header `Retry-After`), `timeout` (`504`, the
 //! provider or the local runtime did not answer within `--timeout-ms`). Other failures answer
 //! `{"error": "<code>"}`: `bad_request` (`400`), `pool_failed` (`502`), `provider_failed` (`502`),
-//! `local_failed` (`502`), `credential_missing` (`500`, naming the secret and its variable, never a
-//! value).
+//! `local_failed` (`502`), `pod_failed` (`502`), `pod_starting` (`503`), `credential_missing`
+//! (`500`, naming the secret and its variable, never a value).
+//!
+//! A pod route (`story:runpod-idle-scale-down`): each pod of a runpod provider's `settings.pods`
+//! in `--providers` routes its model `<name>@<version>` to the pod's OpenAI-compatible endpoint
+//! (its `base_url`, else `https://<pod id>-8000.proxy.runpod.net/v1`): `POST
+//! <endpoint>/chat/completions` with `<name>` as the model, as a local invocation, with no
+//! credential and no pool session; a failure answers `pod_failed`. A local route wins over a pod
+//! route, and a pod route over a pool member of the same model. `/models` lists the model as
+//! `hosted`, and `/stats` counts it under the route `hosted` with no member. With the provider's
+//! `scale_down` enabled, one thread checks every pod each [`POD_TICK`]: a pod no request called for
+//! `idle_seconds` is stopped (`podStop`, never terminated; its volume stays), and the next request
+//! for it resumes it (`podResume`, sent once for all requests that wait) and waits until
+//! `GET <endpoint>/models` answers `200`, at most `resume_seconds` from its arrival; past that it
+//! answers `503` `pod_starting`. The gateway does not take a pod to run: when it starts, that
+//! thread reads each pod's `desiredStatus` once (`pod(input: {podId})`, read-only, one line
+//! `pod_status`), and a pod that reads `EXITED` is resumed by its first request. A request whose
+//! call finds the pod down (no connection, or `502`, `503` or `404`, Runpod's proxy's answers for
+//! a pod that does not run) while the pod does not answer `GET <endpoint>/models` takes the same
+//! resume path (one line `pod_down`) and calls the pod once more, instead of answering
+//! `pod_failed`. Each stop and resume is one line on standard error, `pod_stopped` or
+//! `pod_resumed`, with the pod, the model, the reason and the idle seconds. The Runpod key is the gateway's variable of the provider's
+//! `secret` ([`variable_of`]). Without `scale_down`, or with `enabled: false`, the gateway never
+//! calls Runpod. It never creates or removes a pod.
 //!
 //! A local invocation: no credential and no pool session. The local runtime is called at its
 //! OpenAI-compatible chat endpoint, the one Ollama serves beside its native API (and other local
@@ -125,14 +147,15 @@
 //!   response), or to the gateway's own answer when it called neither.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-use weft_platform::providers::claude;
+use weft_platform::providers::{claude, runpod, PlainHttp, Secret};
 
 use crate::http_json::{self, Answer, Request, Response};
 use crate::providers_file;
@@ -154,6 +177,8 @@ pub struct Config {
     pub local: Option<String>,
     /// The local routes: `<name>@<version>` to the name the local runtime knows the model by.
     pub local_models: BTreeMap<String, String>,
+    /// The pod routes: `<name>@<version>` to the Runpod pod that serves it ([`pod_routes`]).
+    pub pods: BTreeMap<String, Arc<PodRoute>>,
     /// The largest input taken, in bytes.
     pub max_input_bytes: usize,
     /// How long the provider may take to answer.
@@ -395,6 +420,9 @@ fn list_models(config: &Config) -> Result<Vec<Value>, Response> {
     for model in rows.iter().filter_map(|row| row["model"].as_str()) {
         models.insert(split(model), "hosted");
     }
+    for model in config.pods.keys() {
+        models.insert(split(model), "hosted");
+    }
     for model in config.local_models.keys() {
         models.insert(split(model), "local");
     }
@@ -451,6 +479,10 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
         let invoked = invoke_local(config, local, &model, runtime_model, &messages, max_tokens);
         trace.answered();
         return invoked;
+    }
+    if let Some(pod) = config.pods.get(&model) {
+        trace.route = Some(Route::Hosted);
+        return invoke_pod_route(config, pod, &model, &messages, max_tokens, trace);
     }
     let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let rows = members(config)?;
@@ -715,6 +747,131 @@ fn invoke_local(
     messages: &Value,
     max_tokens: i64,
 ) -> Result<Invoked, Response> {
+    let (output, input_tokens, output_tokens) = chat_completion(
+        config,
+        local,
+        "/v1/chat/completions",
+        runtime_model,
+        messages,
+        max_tokens,
+    )
+    .map_err(|failure| match failure {
+        ChatFailure::Timeout => refusal(504, "timeout"),
+        ChatFailure::Failed(detail) => {
+            if let Some(detail) = detail {
+                eprintln!("local_failed model={model} {detail}");
+            }
+            error(502, "local_failed")
+        }
+        ChatFailure::Down(detail) => {
+            eprintln!("local_failed model={model} {detail}");
+            error(502, "local_failed")
+        }
+    })?;
+    eprintln!(
+        "invoke route=local model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
+    );
+    Ok(Invoked {
+        output,
+        input_tokens,
+        output_tokens,
+        session_id: None,
+        member_id: None,
+    })
+}
+
+/// A pod invocation (`story:runpod-idle-scale-down`) through `pod`'s route. With `scale_down`
+/// enabled, a call that finds the pod down ([`ChatFailure::Down`]) while the pod does not answer
+/// `GET <endpoint>/models` takes the resume path once ([`PodRoute::taken_down`], then
+/// [`PodRoute::acquire`] again) and calls the pod a second time. A failure answers `502`
+/// `pod_failed`.
+fn invoke_pod_route(
+    config: &Config,
+    pod: &PodRoute,
+    model: &str,
+    messages: &Value,
+    max_tokens: i64,
+    trace: &mut Trace,
+) -> Result<Invoked, Response> {
+    let in_use = pod.acquire()?;
+    trace.attempt();
+    let mut called = invoke_pod(config, pod, model, messages, max_tokens);
+    drop(in_use);
+    if matches!(called, Err(ChatFailure::Down(_))) && pod.taken_down() {
+        let in_use = pod.acquire()?;
+        trace.attempt();
+        called = invoke_pod(config, pod, model, messages, max_tokens);
+        drop(in_use);
+    }
+    trace.answered();
+    let id = &pod.pod.id;
+    called.map_err(|failure| match failure {
+        ChatFailure::Timeout => refusal(504, "timeout"),
+        ChatFailure::Failed(detail) => {
+            let detail = detail.unwrap_or_else(|| "error=answer".to_owned());
+            eprintln!("pod_failed pod={id} model={model} {detail}");
+            error(502, "pod_failed")
+        }
+        ChatFailure::Down(detail) => {
+            eprintln!("pod_failed pod={id} model={model} {detail}");
+            error(502, "pod_failed")
+        }
+    })
+}
+
+/// One call of the pod's OpenAI-compatible chat endpoint, `POST <endpoint>/chat/completions`
+/// with the model's `<name>`, as a local invocation calls the local runtime: no credential, no
+/// pool session.
+fn invoke_pod(
+    config: &Config,
+    pod: &PodRoute,
+    model: &str,
+    messages: &Value,
+    max_tokens: i64,
+) -> Result<Invoked, ChatFailure> {
+    let id = &pod.pod.id;
+    let (output, input_tokens, output_tokens) = chat_completion(
+        config,
+        &pod.endpoint,
+        "/chat/completions",
+        pod.pod.name(),
+        messages,
+        max_tokens,
+    )?;
+    eprintln!(
+        "invoke pod={id} model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
+    );
+    Ok(Invoked {
+        output,
+        input_tokens,
+        output_tokens,
+        session_id: None,
+        member_id: None,
+    })
+}
+
+/// Why an OpenAI-compatible chat call gave no answer.
+enum ChatFailure {
+    /// No answer within `--timeout-ms`.
+    Timeout,
+    /// Any other failure, with what may be logged of it (`error=…` or `status=…`), when anything.
+    Failed(Option<String>),
+    /// No connection, or an answer `502`, `503` or `404` (what Runpod's proxy answers for a pod
+    /// that does not run), with what may be logged of it.
+    Down(String),
+}
+
+/// One call of an OpenAI-compatible chat endpoint at `base` and `path`: `{"model": runtime_model,
+/// "messages", "max_tokens", "stream": false}`, no `Authorization` header; the output is the first
+/// choice's message, the token counts `usage.prompt_tokens` and `usage.completion_tokens`.
+fn chat_completion(
+    config: &Config,
+    base: &str,
+    path: &str,
+    runtime_model: &str,
+    messages: &Value,
+    max_tokens: i64,
+) -> Result<(String, i64, i64), ChatFailure> {
     let messages: Vec<Value> = messages
         .as_array()
         .map(|messages| {
@@ -728,26 +885,28 @@ fn invoke_local(
         "model": runtime_model, "messages": messages, "max_tokens": max_tokens, "stream": false,
     });
     let answer = http_json::request(
-        local,
+        base,
         "POST",
-        "/v1/chat/completions",
+        path,
         &[],
         body.to_string().as_bytes(),
         config.timeout,
     )
     .map_err(|failure| match failure.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => refusal(504, "timeout"),
-        _ => {
-            eprintln!("local_failed model={model} error={failure}");
-            error(502, "local_failed")
-        }
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => ChatFailure::Timeout,
+        _ => ChatFailure::Down(format!("error={failure}")),
     })?;
+    if matches!(answer.status, 404 | 502 | 503) {
+        return Err(ChatFailure::Down(format!("status={}", answer.status)));
+    }
     if answer.status != 200 {
-        eprintln!("local_failed model={model} status={}", answer.status);
-        return Err(error(502, "local_failed"));
+        return Err(ChatFailure::Failed(Some(format!(
+            "status={}",
+            answer.status
+        ))));
     }
     let answer: Value =
-        serde_json::from_slice(&answer.body).map_err(|_| error(502, "local_failed"))?;
+        serde_json::from_slice(&answer.body).map_err(|_| ChatFailure::Failed(None))?;
     let output = answer["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or_default()
@@ -756,18 +915,379 @@ fn invoke_local(
         answer["usage"]["prompt_tokens"].as_i64(),
         answer["usage"]["completion_tokens"].as_i64(),
     ) else {
-        return Err(error(502, "local_failed"));
+        return Err(ChatFailure::Failed(None));
     };
-    eprintln!(
-        "invoke route=local model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
-    );
-    Ok(Invoked {
-        output,
-        input_tokens,
-        output_tokens,
-        session_id: None,
-        member_id: None,
-    })
+    Ok((output, input_tokens, output_tokens))
+}
+
+/// How often the gateway checks its pods for idle time.
+const POD_TICK: Duration = Duration::from_millis(200);
+/// How long one call of Runpod's API may take.
+const RUNPOD_LIMIT: Duration = Duration::from_secs(30);
+/// The pause between two checks whether a resumed pod answers.
+const READY_PAUSE: Duration = Duration::from_millis(100);
+/// How long one check whether a resumed pod answers waits at most.
+const READY_LIMIT: Duration = Duration::from_secs(5);
+
+/// Where a pod is in its stop-and-resume cycle, as the gateway knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Taken to answer: a request calls it at once. A pod starts so until its status read
+    /// ([`PodRoute::read_status`]) or a call that finds it down ([`PodRoute::taken_down`]) says
+    /// otherwise.
+    Running,
+    /// Its `podStop` is on its way; a request waits for it to end.
+    Stopping,
+    /// Stopped by the gateway; the next request resumes it.
+    Stopped,
+    /// Its `podResume` was sent; requests wait until it answers.
+    Starting,
+}
+
+#[derive(Debug)]
+struct PodState {
+    phase: Phase,
+    /// The end of its last request, or the gateway's start.
+    last_used: Instant,
+    /// The requests calling it now.
+    in_flight: u32,
+    /// The requests waiting for it to answer after a resume.
+    waiting: u32,
+}
+
+/// One pod route (`story:runpod-idle-scale-down`): a model a Runpod pod serves, the pod's
+/// endpoint, and, with `scale_down` enabled, its stop-and-resume state. Built by [`pod_routes`].
+pub struct PodRoute {
+    pod: runpod::PodRoute,
+    endpoint: String,
+    runpod: runpod::Runpod,
+    /// The gateway's variable of the provider's Runpod key ([`variable_of`] its secret).
+    variable: Option<String>,
+    /// The idle time and the resume wait; `None` when the pod is never stopped or resumed.
+    scale_down: Option<(Duration, Duration)>,
+    state: Mutex<PodState>,
+    changed: Condvar,
+}
+
+impl fmt::Debug for PodRoute {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PodRoute")
+            .field("pod", &self.pod)
+            .field("endpoint", &self.endpoint)
+            .field("variable", &self.variable)
+            .field("scale_down", &self.scale_down)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The pod routes of the providers of a providers file: each pod of a runpod provider's
+/// `settings.pods`, by its model, with the provider's `scale_down` when it is enabled. A model a
+/// pod of an earlier provider serves keeps that pod.
+pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Arc<PodRoute>> {
+    let mut routes = BTreeMap::new();
+    for provider in providers
+        .iter()
+        .filter(|provider| provider.adapter == runpod::ADAPTER)
+    {
+        let scale_down = provider
+            .scale_down
+            .active()
+            .map(|(idle, resume)| (Duration::from_secs(idle), Duration::from_secs(resume)));
+        for pod in &provider.pods {
+            let settings = runpod::Settings {
+                base_url: provider.endpoint.clone(),
+                ..runpod::Settings::default()
+            };
+            let route = PodRoute {
+                pod: pod.clone(),
+                endpoint: pod.endpoint(),
+                runpod: runpod::Runpod::new(settings, Arc::new(PlainHttp::new(RUNPOD_LIMIT))),
+                variable: provider.secret.as_deref().map(variable_of),
+                scale_down,
+                state: Mutex::new(PodState {
+                    phase: Phase::Running,
+                    last_used: Instant::now(),
+                    in_flight: 0,
+                    waiting: 0,
+                }),
+                changed: Condvar::new(),
+            };
+            routes
+                .entry(pod.model.clone())
+                .or_insert_with(|| Arc::new(route));
+        }
+    }
+    routes
+}
+
+/// Starts the one thread that stops idle pods: every [`POD_TICK`] it checks each route with
+/// `scale_down` enabled ([`PodRoute::tick`]). Starts none when no route has it enabled.
+pub fn start_scale_down(routes: &BTreeMap<String, Arc<PodRoute>>) {
+    let scaled: Vec<Arc<PodRoute>> = routes
+        .values()
+        .filter(|route| route.scale_down.is_some())
+        .cloned()
+        .collect();
+    if scaled.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for route in &scaled {
+            route.read_status();
+        }
+        loop {
+            std::thread::sleep(POD_TICK);
+            for route in &scaled {
+                route.tick();
+            }
+        }
+    });
+}
+
+/// A request that calls a pod: counted in its `in_flight` until dropped, which also makes its end
+/// the pod's last use. Counts nothing for a pod without `scale_down`.
+struct InUse<'a>(Option<&'a PodRoute>);
+
+impl Drop for InUse<'_> {
+    fn drop(&mut self) {
+        if let Some(route) = self.0 {
+            let mut state = route.lock();
+            state.in_flight = state.in_flight.saturating_sub(1);
+            state.last_used = Instant::now();
+        }
+    }
+}
+
+impl PodRoute {
+    fn lock(&self) -> MutexGuard<'_, PodState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The provider's Runpod key from the gateway's environment.
+    ///
+    /// # Errors
+    ///
+    /// What may be logged of a key that is not there: its variable, never a value.
+    fn secret(&self) -> Result<Secret, String> {
+        let Some(variable) = &self.variable else {
+            return Err("credential_missing variable=-".to_owned());
+        };
+        std::env::var(variable)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .map(Secret::new)
+            .ok_or_else(|| format!("credential_missing variable={variable}"))
+    }
+
+    /// The status read at start: the pod's `desiredStatus` from Runpod ([`runpod::Runpod::pod_status`],
+    /// unverified), once, with one log line `pod_status`. A pod that reads `EXITED` is stopped
+    /// for the gateway, so the first request resumes it, unless a request took it already (that
+    /// request falls back to the resume when the pod does not answer). Any other status, or a
+    /// read that fails (`pod_status_failed`), leaves the pod taken to run.
+    fn read_status(&self) {
+        let (id, model) = (&self.pod.id, &self.pod.model);
+        let read = self.secret().and_then(|secret| {
+            self.runpod
+                .pod_status(id, &secret)
+                .map_err(|failure| format!("error={}", failure.reason()))
+        });
+        match read {
+            Ok(pod) => {
+                let desired = pod
+                    .desired_status
+                    .and_then(|status| identifier(&Value::String(status)))
+                    .unwrap_or_else(|| "-".to_owned());
+                let mut state = self.lock();
+                if desired == "EXITED"
+                    && state.phase == Phase::Running
+                    && state.in_flight == 0
+                    && state.waiting == 0
+                {
+                    state.phase = Phase::Stopped;
+                }
+                drop(state);
+                self.changed.notify_all();
+                eprintln!("pod_status pod={id} model={model} desired_status={desired}");
+            }
+            Err(detail) => eprintln!("pod_status_failed pod={id} model={model} {detail}"),
+        }
+    }
+
+    /// After a call that found the pod down: whether the request calls the pod once more through
+    /// [`PodRoute::acquire`]. Never without `scale_down`. A pod that answers `GET
+    /// <endpoint>/models` now (another request resumed it meanwhile) is called again as it is.
+    /// Otherwise a pod taken to run is stopped for the gateway (one log line `pod_down`), so
+    /// `acquire` resumes it; a pod another request is stopping or resuming already is waited for.
+    fn taken_down(&self) -> bool {
+        if self.scale_down.is_none() {
+            return false;
+        }
+        if self.answers(READY_LIMIT) {
+            return true;
+        }
+        let mut state = self.lock();
+        if state.phase == Phase::Running {
+            state.phase = Phase::Stopped;
+            drop(state);
+            eprintln!(
+                "pod_down pod={} model={} reason=unreachable",
+                self.pod.id, self.pod.model
+            );
+        }
+        true
+    }
+
+    /// Whether the pod answers `GET <endpoint>/models` with `200` within `limit`.
+    fn answers(&self, limit: Duration) -> bool {
+        http_json::request(&self.endpoint, "GET", "/models", &[], &[], limit)
+            .is_ok_and(|answer| answer.status == 200)
+    }
+
+    /// One idle check: a pod with `scale_down` enabled that is taken to run (or was resumed and
+    /// is waited for by no request), with no request calling it, and whose last use is
+    /// `idle_seconds` ago is stopped (`podStop`, never terminated), with one log line
+    /// `pod_stopped`. A stop that fails leaves the phase as it was, logs `pod_stop_failed`, and
+    /// is tried again after another idle time.
+    fn tick(&self) {
+        let Some((idle_limit, _)) = self.scale_down else {
+            return;
+        };
+        let mut state = self.lock();
+        let idle = state.last_used.elapsed();
+        let before = state.phase;
+        if !matches!(before, Phase::Running | Phase::Starting)
+            || state.in_flight > 0
+            || state.waiting > 0
+            || idle < idle_limit
+        {
+            return;
+        }
+        state.phase = Phase::Stopping;
+        drop(state);
+        let stopped = self.secret().and_then(|secret| {
+            self.runpod
+                .stop_pod(&self.pod.id, &secret)
+                .map_err(|failure| format!("error={}", failure.reason()))
+        });
+        let mut state = self.lock();
+        let (id, model) = (&self.pod.id, &self.pod.model);
+        match stopped {
+            Ok(_) => {
+                state.phase = Phase::Stopped;
+                eprintln!(
+                    "pod_stopped pod={id} model={model} reason=idle idle_seconds={}",
+                    idle.as_secs()
+                );
+            }
+            Err(detail) => {
+                state.phase = before;
+                state.last_used = Instant::now();
+                eprintln!("pod_stop_failed pod={id} model={model} reason=idle {detail}");
+            }
+        }
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// Takes the pod for one request. Without `scale_down` it is called as it is. With it: a
+    /// running pod is taken at once; a stopping one is waited for; a stopped one is resumed
+    /// (`podResume`, one log line `pod_resumed`) by the first request, and every request waits
+    /// until the pod answers at `<endpoint>/models`, at most `resume_seconds` from its arrival.
+    ///
+    /// # Errors
+    ///
+    /// `503` `pod_starting` when the pod did not answer in time; `502` `pod_failed` when the
+    /// resume failed (the pod stays stopped, the next request resumes it).
+    fn acquire(&self) -> Result<InUse<'_>, Response> {
+        let Some((_, resume_limit)) = self.scale_down else {
+            return Ok(InUse(None));
+        };
+        let arrived = Instant::now();
+        let (id, model) = (&self.pod.id, &self.pod.model);
+        let mut state = self.lock();
+        loop {
+            match state.phase {
+                Phase::Running => {
+                    state.in_flight += 1;
+                    state.last_used = Instant::now();
+                    return Ok(InUse(Some(self)));
+                }
+                Phase::Stopping => {
+                    state = self
+                        .changed
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                Phase::Stopped => {
+                    let idle = state.last_used.elapsed();
+                    state.phase = Phase::Starting;
+                    state.waiting += 1;
+                    drop(state);
+                    let resumed = self.secret().and_then(|secret| {
+                        self.runpod
+                            .resume_pod(id, self.pod.gpu_count, &secret)
+                            .map_err(|failure| format!("error={}", failure.reason()))
+                    });
+                    if let Err(detail) = resumed {
+                        let mut state = self.lock();
+                        state.phase = Phase::Stopped;
+                        state.waiting -= 1;
+                        drop(state);
+                        self.changed.notify_all();
+                        eprintln!(
+                            "pod_resume_failed pod={id} model={model} reason=request {detail}"
+                        );
+                        return Err(error(502, "pod_failed"));
+                    }
+                    eprintln!(
+                        "pod_resumed pod={id} model={model} reason=request idle_seconds={}",
+                        idle.as_secs()
+                    );
+                    break;
+                }
+                Phase::Starting => {
+                    state.waiting += 1;
+                    drop(state);
+                    break;
+                }
+            }
+        }
+        let ready = self.wait_ready(arrived + resume_limit);
+        let mut state = self.lock();
+        state.waiting -= 1;
+        state.last_used = Instant::now();
+        if ready {
+            if state.phase == Phase::Starting {
+                state.phase = Phase::Running;
+            }
+            state.in_flight += 1;
+            return Ok(InUse(Some(self)));
+        }
+        drop(state);
+        eprintln!(
+            "pod_starting pod={id} model={model} waited_seconds={}",
+            arrived.elapsed().as_secs()
+        );
+        Err(error(503, "pod_starting"))
+    }
+
+    /// Whether the pod answers `GET <endpoint>/models` with `200` (or another request saw it
+    /// answer) before `deadline`.
+    fn wait_ready(&self, deadline: Instant) -> bool {
+        loop {
+            if self.lock().phase == Phase::Running {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            if self.answers(left.min(READY_LIMIT)) {
+                return true;
+            }
+            std::thread::sleep(READY_PAUSE.min(deadline.saturating_duration_since(Instant::now())));
+        }
+    }
 }
 
 /// The text of a message's `content`: the string, or its `text` blocks joined.
@@ -1202,8 +1722,9 @@ fn end_session(
 /// [--providers <file>] [--local <url> --local-models <name>@<version>[=<runtime model>],...]
 /// [--max-input-bytes N] [--timeout-ms N]`. `--providers` is the control host's providers file
 /// ([`crate::providers_file`]): the Claude Code CLI of each of its claude providers
-/// ([`provider_routes`]). Prints `listening <address>` once it listens and serves until it is
-/// ended.
+/// ([`provider_routes`]) and the pods of its runpod providers ([`pod_routes`]), whose idle check
+/// starts with the program ([`start_scale_down`]). Prints `listening <address>` once it listens
+/// and serves until it is ended.
 ///
 /// # Errors
 ///
@@ -1214,6 +1735,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
     let mut pool = None;
     let mut provider = None;
     let mut providers = BTreeMap::new();
+    let mut pods = BTreeMap::new();
     let mut local = None;
     let mut local_models = BTreeMap::new();
     let mut max_input_bytes = DEFAULT_MAX_INPUT_BYTES;
@@ -1230,7 +1752,11 @@ pub fn run(args: &[String]) -> io::Result<()> {
             "--listen" => listen = Some(value()?),
             "--pool" => pool = Some(value()?),
             "--provider" => provider = Some(value()?),
-            "--providers" => providers = provider_routes(&providers_file::read(&value()?)?),
+            "--providers" => {
+                let read = providers_file::read(&value()?)?;
+                providers = provider_routes(&read);
+                pods = pod_routes(&read);
+            }
             "--local" => local = Some(value()?),
             "--local-models" => local_models.extend(parse_local_models(&value()?)?),
             "--max-input-bytes" => {
@@ -1255,10 +1781,12 @@ pub fn run(args: &[String]) -> io::Result<()> {
         providers,
         local,
         local_models,
+        pods,
         max_input_bytes,
         timeout: Duration::from_millis(timeout_ms),
     };
     let listen = listen.ok_or_else(|| usage("--listen <address> is required"))?;
+    start_scale_down(&config.pods);
     let stats = Stats::new();
     let address = http_json::serve(&listen, move |request| route(&config, &stats, request))?;
     println!("listening {address}");

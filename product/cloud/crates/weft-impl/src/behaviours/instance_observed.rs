@@ -9,7 +9,10 @@
 //! 2. the related rows that must exist, in declaration order: `no-such-session`,
 //!    `no-such-assignment`;
 //! 3. the present-related refusals, in declaration order: `session-of-other-node`,
-//!    `session-not-open`, `assignment-of-other-node`, `instance-not-assigned`;
+//!    `session-not-open`, `assignment-of-other-node`, `instance-not-assigned`, then
+//!    `already-ended`: a `Stopped` of an assignment that reads `Ended` (its instance's recorded
+//!    end ended it, `weft.nodes.EndInstanceAssignment`, or an earlier `Stopped` did) is no second
+//!    end and records nothing (`story:terminal-instance-ends-assignment`);
 //! 4. `recorded` otherwise: a new `weft.nodes.InstanceObservation` with what the node observed,
 //!    recorded now on the control plane's clock, and `InstanceObservationRecorded`, whose binding
 //!    `r2-end-assignment-on-stopped` ends the assignment of an instance observed `Stopped`
@@ -18,9 +21,10 @@
 use crate::behaviour::{AssignmentStorage, InstanceObservationStorage, NodeSessionStorage};
 use weft_types::nodes::obligations::InstanceObservedBehavior;
 use weft_types::nodes::{
-    AssignmentNotFound, InstanceNotAssigned, InstanceObservationData, InstanceObservationRecorded,
-    InstanceObservationSnapshot, InstanceObservationState, InstanceObserved,
-    InstanceObservedOutcome, NodeSessionState, NotOwnNode, SessionNotFound, SessionNotOpen,
+    AssignmentAlreadyEnded, AssignmentNotFound, AssignmentState, InstanceNotAssigned,
+    InstanceObservationData, InstanceObservationRecorded, InstanceObservationSnapshot,
+    InstanceObservationState, InstanceObserved, InstanceObservedOutcome, NodeSessionState,
+    NotOwnNode, ObservedInstanceState, SessionNotFound, SessionNotOpen,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
@@ -58,6 +62,13 @@ impl InstanceObservedBehavior for Ports {
         if assignment.data.instance_id != input.instance_id {
             return Ok(InstanceObservedOutcome::InstanceNotAssigned {
                 error: InstanceNotAssigned,
+            });
+        }
+        if input.observed == ObservedInstanceState::Stopped
+            && assignment.state == AssignmentState::Ended
+        {
+            return Ok(InstanceObservedOutcome::AlreadyEnded {
+                error: AssignmentAlreadyEnded,
             });
         }
         let observation_id = InstanceObservationId(Uuid(mint()));

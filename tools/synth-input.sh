@@ -21,7 +21,8 @@
 #   edge-backend-restarting, r1-rollout-submit-job, job-start-on-submit, job-task-instances,
 #   job-instance-scheduling-request, job-task-succeeded-on-exit, job-complete-on-task,
 #   edge-backend-exited, node-stop-processes-on-release, node-close-endpoint-on-release,
-#   node-stop-processes-on-end, node-close-endpoint-on-end
+#   node-stop-processes-on-end, node-close-endpoint-on-end, r2-end-assignment-on-failure,
+#   r2-end-assignment-on-exit
 #   (r1-rollout-submit-job, job-task-instances and job-task-succeeded-on-exit also map from a row
 #   the event names, which ESS cannot say, and job-task-succeeded-on-exit filters on an Integer
 #   leaf of its event, which a binding condition cannot compare: OPEN (ESS) in
@@ -47,7 +48,7 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 yq_version=v4.30.8
 yq_sha256=6c911103e0dcc54e2ba07e767d2d62bcfc77452b39ebaee45b1c46f062f4fd26
-removed_bindings='r1-set-workload-replicas r1-rollout-submit-job job-start-on-submit job-task-instances job-instance-scheduling-request job-task-succeeded-on-exit job-complete-on-task r1-create-replica r1-submit-scheduling-request r4-bind-placement r4-assign r4-schedule-instance r4-record-placement-assigned telemetry-close-log-streams-on-exit telemetry-close-log-streams-on-eviction telemetry-retire-series-on-exit telemetry-retire-series-on-eviction edge-backend-ready edge-backend-restore edge-backend-restarting edge-backend-exited node-stop-processes-on-release node-close-endpoint-on-release node-stop-processes-on-end node-close-endpoint-on-end'
+removed_bindings='r1-set-workload-replicas r1-rollout-submit-job job-start-on-submit job-task-instances job-instance-scheduling-request job-task-succeeded-on-exit job-complete-on-task r1-create-replica r1-submit-scheduling-request r4-bind-placement r4-assign r4-schedule-instance r4-record-placement-assigned telemetry-close-log-streams-on-exit telemetry-close-log-streams-on-eviction telemetry-retire-series-on-exit telemetry-retire-series-on-eviction edge-backend-ready edge-backend-restore edge-backend-restarting edge-backend-exited node-stop-processes-on-release node-close-endpoint-on-release node-stop-processes-on-end node-close-endpoint-on-end r2-end-assignment-on-failure r2-end-assignment-on-exit'
 
 pinned_yq() {
   if [ -n "${YQ:-}" ]; then echo "$YQ"; return; fi

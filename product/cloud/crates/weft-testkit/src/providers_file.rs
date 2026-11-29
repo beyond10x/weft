@@ -9,7 +9,8 @@
 //! `weft.providers.Provider` has a `provider_id`, which the file does not carry). Its endpoint is
 //! the base URL the adapter calls: claude's `settings.base_url` (default `https://api.anthropic.com`),
 //! Runpod's `settings.base_url` (default its GraphQL URL). Claude's CLI is `settings.cli` (default
-//! `claude`, looked up on the gateway's `PATH`).
+//! `claude`, looked up on the gateway's `PATH`). Runpod's `settings.pods` and
+//! `settings.scale_down` are the gateway's pod routes (`story:runpod-idle-scale-down`).
 
 use std::io;
 
@@ -29,6 +30,14 @@ pub struct Provider {
     /// The Claude Code CLI the model gateway runs for its members: claude's `settings.cli`; none
     /// for another adapter.
     pub cli: Option<String>,
+    /// The name of the provider's own secret, when the entry names one (never a value).
+    pub secret: Option<String>,
+    /// The pods the model gateway routes a model to: Runpod's `settings.pods`; none for another
+    /// adapter.
+    pub pods: Vec<runpod::PodRoute>,
+    /// When the gateway stops an idle pod: Runpod's `settings.scale_down`; disabled for another
+    /// adapter.
+    pub scale_down: runpod::ScaleDown,
 }
 
 impl Provider {
@@ -53,21 +62,27 @@ pub fn read(path: &str) -> io::Result<Vec<Provider>> {
         .into_iter()
         .map(|config| {
             // The parser checked the settings, so each read passes; the defaults are never used.
-            let (endpoint, cli) = match config.adapter.as_str() {
+            let (endpoint, cli, pods, scale_down) = match config.adapter.as_str() {
                 claude::ADAPTER => {
-                    match claude::Settings::read(0, &config.settings, &config.contributes) {
-                        Ok(settings) => (settings.base_url, Some(settings.cli)),
-                        Err(_) => (
-                            claude::DEFAULT_BASE_URL.to_string(),
-                            Some(claude::DEFAULT_CLI.to_string()),
-                        ),
-                    }
+                    let (endpoint, cli) =
+                        match claude::Settings::read(0, &config.settings, &config.contributes) {
+                            Ok(settings) => (settings.base_url, settings.cli),
+                            Err(_) => (
+                                claude::DEFAULT_BASE_URL.to_string(),
+                                claude::DEFAULT_CLI.to_string(),
+                            ),
+                        };
+                    (
+                        endpoint,
+                        Some(cli),
+                        Vec::new(),
+                        runpod::ScaleDown::default(),
+                    )
                 }
-                _ => (
-                    runpod::Settings::read(0, &config.settings)
-                        .map_or_else(|_| runpod::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
-                    None,
-                ),
+                _ => {
+                    let settings = runpod::Settings::read(0, &config.settings).unwrap_or_default();
+                    (settings.base_url, None, settings.pods, settings.scale_down)
+                }
             };
             Provider {
                 provider_id: config.name,
@@ -75,6 +90,9 @@ pub fn read(path: &str) -> io::Result<Vec<Provider>> {
                 contributes: config.contributes,
                 endpoint,
                 cli,
+                secret: config.secret,
+                pods,
+                scale_down,
             }
         })
         .collect())
