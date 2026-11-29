@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-goldens-kind-only
 kind: story
-status: active
+status: implemented
 title: 'cloudspec goldens at 84663ec (architecture/2): weft reads parts by kind only'
 relations:
 - serves: vision:weft
@@ -15,10 +15,11 @@ scope:
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
   path: tests/fixtures/cloudspec/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T00:50:47Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-29T00:50:48Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T01:31:11Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
