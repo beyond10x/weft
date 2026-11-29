@@ -1,0 +1,23 @@
+format: cloudspec-contract/1
+contract: model_endpoint
+version: 1
+summary: A model endpoint. A model is addressed by name and version and served by that version only; token counts are recorded per invocation, never the input or the output. Each invocation ends with one answered event that carries its status class (success, client_error, throttled, server_error), its time to the first byte and its duration.
+operations:
+- {name: invoke, summary: "invoke a model by name and version, request and response; ends with answered", refusals: [model_unknown, limit_exceeded, input_too_large, timeout], events: [answered]}
+- {name: invoke_streaming, summary: "invoke with the output in chunks, ending with the token counts and answered", refusals: [model_unknown, limit_exceeded, input_too_large, timeout], events: [answered]}
+- {name: list_models, summary: "list the models and versions served"}
+refusals: [model_unknown, limit_exceeded, input_too_large, timeout]
+kpis:
+- {id: model_endpoint.first_token_latency_p99, event: invoke_streaming, measure: latency_p99, unit: ms}
+- {id: model_endpoint.latency_p99, event: invoke, measure: latency_p99, unit: ms}
+- {id: model_endpoint.timeouts, event: invoke, measure: count, unit: invocations}
+- {id: model_endpoint.requests, event: answered, measure: count, unit: requests}
+- {id: model_endpoint.success, event: answered, measure: count, unit: requests}
+- {id: model_endpoint.client_error, event: answered, measure: count, unit: requests}
+- {id: model_endpoint.throttled, event: answered, measure: count, unit: requests}
+- {id: model_endpoint.server_error, event: answered, measure: count, unit: requests}
+- {id: model_endpoint.time_to_first_byte_p50, event: answered, measure: latency_p50, unit: ms}
+- {id: model_endpoint.time_to_first_byte_p95, event: answered, measure: latency_p95, unit: ms}
+- {id: model_endpoint.duration_p50, event: answered, measure: latency_p50, unit: ms}
+- {id: model_endpoint.duration_p95, event: answered, measure: latency_p95, unit: ms}
+- {id: model_endpoint.in_flight, event: invoke, measure: gauge, unit: requests}

@@ -64,10 +64,35 @@ listening 127.0.0.1:8080 callers=test-header
 | `--tick-ms <n>` | `200` | The controllers run once every `n` milliseconds. |
 | `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](#providers)). A file the control host refuses stops the start (exit 2). |
 | `--secret-store <dir>` | none | The secret store: an encrypted file and its key of mode 0600 in `<dir>` ([Secrets](#secrets)). A store that does not open stops the start (exit 2). |
-| `--secret-scope <scope_id>` | none | With `--secret-store`: the scope whose secrets the providers read. |
 
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
 `test-header` for the test build and `none` otherwise. A bad argument exits 2.
+
+### A state file of a build before the platform scope
+
+Before cloudspec 7cc0c24 no scope was marked as the platform's. The control host read the secrets
+of its providers from the scope its option `--secret-scope` named, where they were secrets of
+scope `Scope`. That option is gone, and a command never marks a scope that is open: the mark is
+set by `weft.scope.OpenScope`. So the control host upgrades such a state file once, when it opens
+it, and prints one line per step on standard error before it listens:
+
+1. It does nothing when a scope is marked already, or when no open scope holds a secret of scope
+   `Scope`.
+2. It marks the one open scope that holds secrets of scope `Scope` as the platform's.
+3. It moves that scope's secrets of scope `Scope` to scope `Platform`. Their identities, versions
+   and values stay, so no value is entered again.
+4. It keeps the grants of those secrets. A grant to an identity that no `Defined` workload of the
+   scope holds would be refused if it were made now; each such grant is named.
+
+```text
+weft: state upgrade: scope 0b6f… (local) marked as the platform's: no scope was marked, and it is the one open scope that holds secrets of scope Scope
+weft: state upgrade: 5 secrets of scope 0b6f… moved to scope Platform, their identities, versions and values kept
+weft: state upgrade: 4 grants of those secrets kept, 0 of them to an identity no Defined workload of scope 0b6f… holds
+```
+
+When more than one open scope holds secrets of scope `Scope`, the control host cannot tell which
+is the platform's: it names them and does not start (exit 1), and it changes no row. The next
+start finds the marked scope and does nothing.
 
 The routes, all on that one port:
 
@@ -116,8 +141,11 @@ registers the providers listed in the file that `--providers` names:
 `secret` names the provider's key. It is never the key itself; Runpod needs one, Claude only with
 `offerings`. Each Claude member names its own secret, the model it serves (`model`) or the models
 (`models`: one member of the pool per model, named `<secret>.<model>`), and its cap. `settings`
-is optional for Runpod. The control host reads the file again every second, and a provider removed
-from it is `Retired`.
+is optional for Runpod: `base_url`, `image` (the image a Runpod pod serves a model with, default
+`vllm/vllm-openai:v0.29.0`) and `cloud_type`, which takes only `SECURE`: the adapter starts Runpod
+pods on its secure cloud only, and no command of the control host starts one yet. A GPU type for
+which Runpod states no count or memory is listed with `null` for it. The control host reads the
+file again every second, and a provider removed from it is `Retired`.
 
 The control host calls a provider, and the model gateway the address its `--provider` names, over
 `http://` or `https://`. An `https://` server is verified against the host's root certificates
@@ -125,8 +153,10 @@ The control host calls a provider, and the model gateway the address its `--prov
 verify is refused before the request, and its key, is sent: the provider is `Failing` with the
 reason `unreachable`, and the gateway answers `provider_failed`.
 
-A secret resolves only from the secret store, in the scope `--secret-scope` names
-([Secrets](#secrets)). While any of its secrets is missing, a provider stays `Registered` with the
+A secret resolves only from the secret store, as a `Platform` secret of the open scope marked as
+the platform's: the scope the cluster operator opened with `weft.scope.OpenScope` and `platform:
+true` (cloudspec 7cc0c24, [Secrets](#secrets)). A second open scope with the mark is refused
+`PlatformScopeTaken`, and while no open scope has it, no provider secret resolves. While any of its secrets is missing, a provider stays `Registered` with the
 reason `secret-missing`, and the control host never calls it; each Claude member shows its own
 state. A value entered into the store makes the control host check its providers again. A provider becomes `Ready` only when
 its secret resolves and its check passes. It becomes `Failing` when the check fails.
@@ -158,8 +188,11 @@ value of secret claude-token-a (not shown):
 secret claude-token-a version 3f0c2a5e-8f0b-4d43-9a57-2d1c6f8e4b10
 ```
 
-It creates the secret in the scope when it has none of that name and sends
-`weft.secrets.AddSecretVersion`; it prints the name and the version only. On the local weft,
+It creates the secret in the scope when it has none of that name, of kind `Platform` when the
+scope is the one marked as the platform's (`weft.scope.Scope.platform`, cloudspec 7cc0c24), else of
+kind `Scope`, and sends `weft.secrets.AddSecretVersion`; it prints the name and the version only.
+A `Platform` secret lives only in the marked scope, and is granted only to a workload defined in
+that scope (`GranteeNotPlatformPart` otherwise). On the local weft,
 `tools/local-weft.sh secret <name>` prints this command with the address and scope filled in.
 
 A grant (`weft.secrets.GrantSecret`, mode `EnvVar`) delivers a secret to the processes of one
@@ -304,10 +337,8 @@ $ tools/local-weft.sh down
    example
    [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json);
    `WEFT_LOCAL_PROVIDERS` names another. The local file is ignored by git: it holds your own
-   members, so their account names stay out of the repository. Once the first `apply`
-   made the account's scope, it also gets `--secret-scope` of that scope, where the providers read
-   their secrets. That `apply` restarts the control host alone with it; the other units and the
-   parts keep running.
+   members, so their account names stay out of the repository. The providers read their
+   secrets as `Platform` secrets of the platform's scope, which the first `apply` opens.
 4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
    operator, from `CreateCloud` to `ProvisionPoolNode`, and writes the node and its join token to
    `node.env`. The node is named `workstation`, the host that cloudspec's architectures place a
@@ -366,9 +397,12 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    ([Submit a cloudspec architecture](cloudspec-submission.md)). An exit of 1, a coverage that
    refuses objects, goes on.
 6. Sends the tenant and formation steps once, and writes each identity to `tenant.env`:
-   `CreateDefaultCluster`, `CreateTenant`, `CreateAccount`, `RecordAccountScope`, `GrantTopQuota`
-   (64 cpu), then `CreateFormation`, `PinFormation`, `CreateEnvironment`, the artifact of package
-   kind `Process`, the runtime `process` and the resource class `egress`.
+   `CreateDefaultCluster`, `CreateTenant`, `CreateAccount`; `OpenScope` of the platform's scope
+   (`platform: true`, as the cluster operator; an open scope that has the mark already is taken),
+   recorded as the account's scope with `RecordAccountScope`, so the account's parts are parts of
+   the platform that a `Platform` secret may be granted to; `GrantTopQuota` (64 cpu), then
+   `CreateFormation`, `PinFormation`, `CreateEnvironment`, the artifact of package kind `Process`,
+   the runtime `process` and the resource class `egress`.
 7. Creates the trust domain `weft.local` of the cloud once (`weft.identity.CreateTrustDomain`,
    written to `tenant.env`). A start that gets secrets is issued its identity document under it.
 8. When a file beside the binding is `<stem>.members.json`, the members of the credential pool:
@@ -379,13 +413,18 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    `provider claude: member claude-token-a.claude-sonnet-5-5 (model claude-sonnet-5-5, cap 4) added to the members of the pool`.
    The pool adds the members of that file when it starts (`AddMember`), so a pool that starts
    again holds them again. Then it
-   makes each member's secret in the account's scope without a value, unless the scope has a
-   secret of that name (`weft.secrets.CreateSecret`), and grants it to the part `gateway` as an
-   environment variable (`weft.secrets.GrantSecret`, mode `EnvVar`, the latest version), before
-   the part starts. `gateway` is the part that calls the provider with a member's credential. The
-   variable is the secret's name in upper snake case: each letter upper case, each `-` an `_`, so
-   `model-credential-a` is `MODEL_CREDENTIAL_A`, the variable `model-gateway` reads. Each secret
-   and grant is written to `tenant.env` and not sent again. It then refuses (exit 1) when the
+   makes each secret the submission grants a part (cloudspec 7cc0c24: `generate weft` writes a
+   variable of a host process from a secret as a grant on its part, `{secret, mode: EnvVar,
+   target, pin: Latest}`) in the platform's scope without a value, as a `Platform` secret, unless
+   the scope has one of that name (`weft.secrets.CreateSecret`). The apply grants it from the
+   submission ([Apply a plan](cloudspec-submission.md)); the script sends no
+   `weft.secrets.GrantSecret`. Each secret is written to `tenant.env` and not sent again. A
+   member's secret that no grant of the submission names is printed. When it holds an active grant
+   that an earlier build sent, the grant is named and the secret counts as granted: a new value
+   starts the gateway again at the next `apply`. Otherwise the gateway does not get it: cloudspec
+   6be94bc grants it through `weft.credentials.DeliverMemberSecret`, which no component of weft
+   accepts yet.
+   It then refuses (exit 1) when the
    gateway's environment file exists, `$HOME/.config/model-gateway/credentials.env`: weft writes the
    granted values into that file for each start, with mode 0600, and removes it after the start,
    and it leaves a file it did not make alone.
@@ -442,6 +481,22 @@ binds each session itself, as before. The control host runs the level step of th
 `control`: on each tick it refuses every open scale-up of a node pool whose machine the provider
 could not make, with the provider's reason. A scale-down makes no machine and is not refused.
 
+The control host runs no build pool (cloudspec's block `cloud.builds`, component `build-pool`) and
+no trace stream or telemetry declaration of the observability block. Before it listens it writes
+what it does not run on its standard error, one JSON line each: a `cloudspec-step-refusal/1` line
+for each of the three level steps of `build-pool` (reason `component_not_run`), and a line of
+weft's own format `weft-not-run/1` (keys `format`, `block`, `name`, `reason`) for the component
+`build-pool`, its time step `weft.builds.MarkDue`, `weft.observability.TraceStream` and
+`telemetry`, which cloudspec's record cannot name:
+
+```json
+{"format":"cloudspec-step-refusal/1","component":"build-pool","view":"weft.builds.QueuedJobs","command":"weft.builds.AdmitJob","actor":"weft.actors.Instance","every":"PT1S","reason":"component_not_run"}
+{"format":"weft-not-run/1","block":"cloud.builds","name":"weft.builds.MarkDue","reason":"time_step_not_run"}
+```
+
+No component accepts the commands of `weft.builds`, `weft.observability.OpenTraceStream` or
+`RetireTraceStream`, so the control host has no route for them and answers `404`.
+
 Pool and gateway read the control host's providers file (`--providers`, the same format and
 parser). A provider's id is its `name`. `AddMember` with a `provider_id` is accepted for a provider
 of the file that contributes `credentials`. It is refused `404 no_such_provider` for a name the
@@ -471,7 +526,7 @@ provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models`
 version `latest`, and an invoke of that name with version `latest` reaches its members. A model
 that is `<name>@<version>` is listed as it is.
 
-A member of the pool is `Active`, `Rejected` or `Retired`. When the provider answers `401` or `403`
+A member of the pool is `Active`, `LoginRequired`, `Rejected` or `Retired`. When the provider answers `401` or `403`
 for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
 `unauthorized`, or `expired` or `revoked` when the provider's message says so). The member is
 `Rejected` with the reason and the time and takes no new session, its session ends with
@@ -480,6 +535,17 @@ Once the member's secret is replaced, `ReinstateMember` makes it `Active` again;
 removes it for good. `GET /views/Capacity` on the pool gives one row per model over its `Active`
 members, and the console's model gateway page shows it with each member's state and each session's
 `ended_reason`.
+
+The pool keeps the figures of cloudspec 7cc0c24 (`story:credential-pool-kpis`). A member carries
+`counted` (whether it counts in the usable capacity; `true` when a members file does not say),
+`in_flight_cap`, and, from `RecordLimit`, its limit `windows`, `weekly_used_percent` and
+`limited_until` (a report without `limited_until` lifts the limit). `RequireLogin` makes an
+`Active` member `LoginRequired` until `CompleteLogin`: it takes no session and counts in no
+`Capacity` row. A session carries `attempts`, `rebinds`, `queue_wait_ms`, `last_model`,
+`last_ttfb_ms` and `last_seen`, which `QueueRequest`, `StartRequest` and `RecordRequest` write;
+`RecordRequest` also gives the member its `last_outcome` and `last_model`. `Capacity` adds
+`usable_now`, `usable_with_weekly_room`, `usable_in_use` and `weekly_room_percent`. The gateway
+sends none of the request commands yet.
 
 The ports on `127.0.0.1`:
 
@@ -554,11 +620,16 @@ gateway restarts:
 | Field | Means |
 |---|---|
 | `window_minutes` | 15, the minutes the counts cover. |
-| `requests` | One entry per minute, oldest first: `minute` (its first second since the epoch), and for each route (`local`, `hosted`, `none` for a request that took no route) the count per status class (`2xx`, `4xx`, `429`, `5xx`; `429` is not in `4xx`). |
-| `by_status_class` | The counts over the 15 minutes, per route and status class. |
+| `per_minute` | One entry per minute, oldest first: `minute` (its first second since the epoch), and for each route (`local`, `hosted`, `none` for a request that took no route) the count per status class (`success` 2xx, `client_error` 4xx other than 429, `throttled` 429, `server_error` 5xx). |
+| `by_route` | The counts over the 15 minutes, per route and status class. |
+| `requests`, `success`, `client_error`, `throttled`, `server_error` | The requests answered over the 15 minutes, and of them each status class. |
+| `timeouts` | Of them, those answered `504` (the refusal `timeout`). |
 | `in_flight` | The requests the gateway has taken and not answered yet. |
 | `queued` | Always 0. The gateway has no queue: it answers each request on a thread of its own. |
-| `ttfb_ms_p50`, `ttfb_ms_p95` | The time to first byte over the 15 minutes, nearest rank, in milliseconds; `null` before the first request. |
+| `time_to_first_byte_p50`, `time_to_first_byte_p95` | The time to first byte over the 15 minutes, nearest rank, in milliseconds; `null` before the first request. |
+| `duration_p50`, `duration_p95` | The duration over the 15 minutes, nearest rank, in milliseconds; `null` before the first request. |
+| `latency_p99` | The duration of the requests other than streaming ones, 99th percentile, in milliseconds. |
+| `first_token_latency_p99` | The time to first byte of the streaming requests (`POST /invoke_streaming`), 99th percentile, in milliseconds; `null` before the first one. |
 | `recent` | The last 50 requests, newest first: `at` (seconds since the epoch), `route`, `member`, `model`, `status`, `attempts`, `duration_ms`. |
 
 The gateway counts `POST /invoke`, `POST /invoke_streaming` and `POST /probe`, but not `GET
@@ -571,11 +642,11 @@ when the provider sends no number. It ends the session with nothing spent and tr
 another member. The client gets `200` when that member answers. When the pool has no other member
 free, or the provider answers `429` again, the client gets `429` with the refusal
 `limit_exceeded`, `held_until` (the earliest time a member of the model is free again) and the
-header `Retry-After`. A request that got `200` on the second member counts as `2xx` with 2
+header `Retry-After`. A request that got `200` on the second member counts as `success` with 2
 attempts.
 
-These field names are weft's own. cloudspec's KPIs of a `model_endpoint` replace them when its field
-list arrives.
+The counts and times are named by the KPIs of cloudspec's contract `model_endpoint` (cloudspec
+7cc0c24), each id without its prefix `model_endpoint.`; `queued` by `credential_pool.queued`.
 
 ### Enter a token on the local weft
 
@@ -585,25 +656,32 @@ weft:
 | Secret | Read by | Reaches it |
 |---|---|---|
 | `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
-| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | at once; the gateway at the next `apply` |
-| `model-credential-a`, `model-credential-b` | the gateway of `model-gateway-host`, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B` | at the next `apply` |
+| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway only through a grant an earlier build sent, kept by the state upgrade, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | the members at once; the gateway at the next `apply` |
+| `model-credential-a`, `model-credential-b` | the gateway, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B`, the grants of cloudspec's `fixtures/weft/model-gateway-host-secrets.yaml` | at the next `apply` |
 
-1. Run `up`, then `apply` once. The apply makes the account's scope, the trust domain, the
-   secrets `model-credential-a` and `model-credential-b` without a value, and their grants:
+Each is a `Platform` secret of the platform's scope: the scope the first `apply` opens with the
+mark `platform` and records as the account's scope.
+
+1. Run `up`, then `apply` once, with the architecture whose gateway takes its credentials from
+   secrets. The apply opens the platform's scope, makes the trust domain and the secrets
+   `model-credential-a` and `model-credential-b` without a value; the apply of the submission
+   grants them to the gateway:
 
    ```shell-session
    $ tools/local-weft.sh up
-   $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
+   $ tools/local-weft.sh apply fixtures/weft/model-gateway-host-secrets.yaml deploy/local/model-gateway-host.binding.yaml
+   local-weft: OpenScope: opened
+   ...
    local-weft: CreateTrustDomain: created
    local-weft: provider claude: member claude-token-a.claude-opus-5-5 (model claude-opus-5-5, cap 4) added to the members of the pool
    local-weft: provider claude: member claude-token-a.claude-sonnet-5-5 (model claude-sonnet-5-5, cap 4) added to the members of the pool
    local-weft: provider claude: member claude-token-a.claude-haiku-5-5 (model claude-haiku-5-5, cap 4) added to the members of the pool
    local-weft: provider claude: member claude-token-b.claude-opus-5-5 (model claude-opus-5-5, cap 4) added to the members of the pool
    ...
-   local-weft: secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A
-   local-weft: secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B
-   local-weft: secret claude-token-a: granted to gateway as CLAUDE_TOKEN_A
-   local-weft: secret claude-token-b: granted to gateway as CLAUDE_TOKEN_B
+   local-weft: secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A
+   local-weft: secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B
+   local-weft: member secret claude-token-a: no grant names it, so gateway does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)
+   local-weft: member secret claude-token-b: ...
    ```
 
    When it refuses because `~/.config/model-gateway/credentials.env` exists, move that file aside
@@ -623,13 +701,9 @@ weft:
 
    Do the same for `claude-token-a`, `claude-token-b` and `model-credential-a`. The stub
    provider takes any value for `model-credential-a`. The path of `bin/weft` is in the state
-   directory, `WEFT_LOCAL_DIR`, and `<scope_id>` is the scope of `tenant.env`; `secret` prints
-   both filled in.
-3. The control host reads the providers' secrets in the scope `--secret-scope` names. A control
-   host started before the first `apply` made the scope has none: that `apply` restarts the unit
-   `weft-local-control` alone with the scope, and says so. The substrate daemon, the agent and the
-   parts keep running.
-4. See the providers leave `secret-missing`:
+   directory, `WEFT_LOCAL_DIR`, and `<scope_id>` is the scope of `tenant.env`, the platform's;
+   `secret` prints both filled in. The control host reads the providers' secrets there at once.
+3. See the providers leave `secret-missing`:
 
    ```shell-session
    $ tools/local-weft.sh status
@@ -646,9 +720,36 @@ weft:
    one. `claude` is `Ready` once both members' secrets resolve. `runpod` then reads `Failing,
    transport-unsupported`: its default address is `https://`, and the control host's client speaks
    `http://` only ([Providers](#providers)).
-5. Run the same `apply` again. It finds that a granted secret has a value it did not have at the
+4. Run the same `apply` again. It finds that a granted secret has a value it did not have at the
    last apply, applies the same file again, and the gateway starts with `MODEL_CREDENTIAL_A`. The
    invoke of `stub-model@1` then answers 200 through member `a`.
+
+### Upgrade a local weft from before the platform scope
+
+A state directory written before cloudspec 7cc0c24 holds its secrets in the account's scope that
+the control host's `--secret-scope` named, with the grants an earlier `apply` sent. It opens with
+this build, and no value is entered again:
+
+1. Stop the units and start them with this build. The control host upgrades the state file at its
+   start ([A state file of a build before the platform scope](#a-state-file-of-a-build-before-the-platform-scope)):
+
+   ```shell-session
+   $ tools/local-weft.sh down
+   $ tools/local-weft.sh up
+   $ journalctl --user -u weft-local-control | grep 'state upgrade'
+   ```
+
+2. Apply the same architecture and binding as before. Each member's secret with a kept grant is
+   named:
+
+   ```shell-session
+   $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
+   ...
+   local-weft: member secret claude-token-a: granted to <scope>/<formation>/<environment>/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build
+   ```
+
+3. `tools/local-weft.sh status` lists the providers and members as before the upgrade. The file
+   `control.scope` in the state directory is no longer read.
 
 The daemon's socket is `$XDG_RUNTIME_DIR/weft-local/sock`. The units are transient: they do not
 start again after a reboot, and `up` starts them again. The unit names are fixed, so one user runs

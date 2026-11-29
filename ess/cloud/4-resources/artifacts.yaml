@@ -124,7 +124,7 @@ entities:
       # SLSA `builder.id` (to be checked): which builder produced the artifact.
       - name: builder
         type: String
-      # The forge repository, exactly as the forge names it (`owner/name`, a GitLab path).
+      # The forge repository, exactly as the forge names it (`owner/name`, or a nested group path).
       - name: source_repository
         type: String
       - name: source_commit

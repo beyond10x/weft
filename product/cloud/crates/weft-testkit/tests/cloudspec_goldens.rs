@@ -1,10 +1,11 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec a910c53, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 7cc0c24, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
 //! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 74a1185,
-//! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`, `story:binding-environment`) through
-//! the control host: each committed golden is submitted, planned, made `Ready` and applied with
+//! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`, `story:binding-environment`), and
+//! the `model-gateway-host-secrets` golden (cloudspec 7cc0c24, grants on a part) through the
+//! control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
 
@@ -607,7 +608,7 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
     let kept = DeploymentSourceStorage::get(&ports, source).expect("the source");
     assert_eq!(
         kept.data.source_digest.0,
-        "sha256:d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87"
+        "sha256:a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentStorage::list(&ports), Vec::new());
@@ -620,7 +621,8 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
 /// The `workstation` golden (cloudspec 08fb5d0, `story:cloudspec-goldens-ports`) is submitted,
 /// planned, made `Ready` and applied. Its coverage refuses every workload part as a whole
 /// (services and agents) and the volume `tree`, and names the fields that need a runtime port
-/// weft's target does not serve (`port_not_served`: `images`, `secret-store`, `volumes`), each
+/// weft's target does not serve (`port_not_served`: `images`, `volumes`; `secret-store` too before
+/// cloudspec 7cc0c24), each
 /// inside one of those parts, and since cloudspec a910c53 the gateway's need on `model_endpoint`
 /// whose player the binding does not name (`contract_unbound`). The apply defines no workload and adds no
 /// release step, so none of these fields reaches a workload, and the release stays `Planned`. The
@@ -651,7 +653,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(sources.len(), 1, "{sources:?}");
     assert_eq!(
         sources[0].data.source_digest.0,
-        "sha256:00b517c5e367b21366a2d1d2b40ebc152d626a19c8bd6554f2e8e7a1974b025a"
+        "sha256:afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentWorkloadStorage::list(&ports), Vec::new());
@@ -803,6 +805,146 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         .map(|rule| (rule.host.clone(), rule.port))
         .collect();
     assert_eq!(allowed, vec![("models.provider.example".to_owned(), 443)]);
+}
+
+/// `story:cloudspec-pin-7cc0c24`, Acceptance 3: the `model-gateway-host-secrets` golden (cloudspec
+/// 7cc0c24: `generate weft` writes each variable of a host process from a secret as a grant on its
+/// part) is applied in the platform's own scope. Before its secrets exist the apply is refused
+/// `GrantSecretMissing` and runs no command; with both made as `Platform` secrets (no value), the
+/// apply grants each secret the golden's part `gateway` names to the gateway's workload identity,
+/// as the golden writes it (secret, mode, target, pin), and nothing to another part: the grants
+/// are read from the submission, not sent by a script.
+#[test]
+fn the_secrets_golden_grants_the_secrets_of_its_gateway_part_from_the_submission() {
+    let host = ControlHost::start_with(&["--secret-store", "{dir}/secrets"]);
+    let world = ProcessWorld::new_platform(&host.client());
+    let (host, _pool_id) = seed_placement(host);
+    let client = host.client();
+    operator(
+        &client,
+        "weft.inventory.DefineResourceClass",
+        json!({
+            "class_name": "egress",
+            "category": "Network",
+            "unit": "Count",
+            "divisible": false,
+            "sharing": ["Exclusive"],
+            "scope": "Cluster",
+            "lifetime": "Independent",
+        }),
+        "defined",
+    );
+    let bytes = cloudspec::golden("model-gateway-host-secrets");
+    let golden: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    let wanted: Vec<serde_json::Value> = golden["architecture"]["parts"]["gateway"]["grants"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(wanted.len(), 2, "the golden's gateway names two grants");
+    for (key, part) in golden["architecture"]["parts"].as_object().expect("parts") {
+        assert!(
+            key == "gateway" || part.get("grants").is_none(),
+            "parts.{key} names grants"
+        );
+    }
+
+    let refused = world.apply(&client, &bytes);
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    assert_eq!(
+        refused.body,
+        json!({"refusal": "GrantSecretMissing", "part": "gateway", "secret": "model-credential-a"})
+    );
+
+    let backends = client
+        .view("weft.secrets.SecretBackends", &[])
+        .expect("the control host answers");
+    let backend_id = backends.body["rows"][0]["backend_id"].clone();
+    for grant in &wanted {
+        let created = client
+            .command(
+                "weft.secrets.CreateSecret",
+                "weft.actors.AccountAdmin",
+                world.caller.clone(),
+                json!({"scope_id": world.scope_id, "scope": "Platform", "path": null, "name": grant["secret"], "backend_id": backend_id}),
+            )
+            .expect("the control host answers");
+        assert_eq!(created.body["outcome"], "created", "{}", created.body);
+    }
+
+    let applied = world.apply(&client, &bytes);
+    assert_eq!(applied.status, 202, "{}", applied.body);
+    let identity = format!(
+        "{}/{}/{}/gateway",
+        world.scope_id, world.formation_id, world.environment_id
+    );
+    let answered: Vec<(String, String, String)> = applied.body["grants"]
+        .as_array()
+        .expect("grants")
+        .iter()
+        .map(|g| {
+            (
+                g["part"].as_str().unwrap_or_default().to_owned(),
+                g["secret"].as_str().unwrap_or_default().to_owned(),
+                g["target"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    let from_golden: Vec<(String, String, String)> = wanted
+        .iter()
+        .map(|g| {
+            (
+                "gateway".to_owned(),
+                g["secret"].as_str().unwrap_or_default().to_owned(),
+                g["target"].as_str().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(answered, from_golden, "{}", applied.body);
+
+    let secrets = client
+        .view("weft.secrets.Secrets", &[("scope_id", &world.scope_id)])
+        .expect("the control host answers");
+    for grant in &wanted {
+        let secret_id = secrets.body["rows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["name"] == grant["secret"] && row["scope"] == "Platform")
+            .and_then(|row| row["secret_id"].as_str())
+            .unwrap_or_else(|| panic!("no secret {} in {}", grant["secret"], secrets.body))
+            .to_owned();
+        let rows = client
+            .view("weft.secrets.SecretGrants", &[("secret_id", &secret_id)])
+            .expect("the control host answers")
+            .body["rows"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        let row = &rows[0];
+        assert_eq!(
+            (&row["identity"], &row["mode"], &row["target"], &row["pin"]),
+            (
+                &json!(identity),
+                &grant["mode"],
+                &grant["target"],
+                &grant["pin"]
+            ),
+            "{row}"
+        );
+        let answered_id = applied.body["grants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|g| g["secret"] == grant["secret"])
+            .map(|g| g["grant_id"].clone());
+        assert_eq!(
+            answered_id,
+            Some(row["grant_id"].clone()),
+            "{}",
+            applied.body
+        );
+    }
 }
 
 /// `story:binding-environment`: the `model-gateway-host` golden's binding gives `local-models` the

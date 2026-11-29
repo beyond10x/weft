@@ -2,8 +2,13 @@
 //! cloudspec 74a1185 added the optional `NodePool.machine_failure`, and a control host built after
 //! it ended at start on the rows of the build before. A row without an optional member reads it
 //! absent; a row without a required member is still refused, the member named.
+//!
+//! The platform scope of a state written before the mark (`story:cloudspec-pin-7cc0c24`, cloudspec
+//! 6be94bc): a control host of that build read its Platform secrets from the scope `--secret-scope`
+//! named, where they were secrets of scope `Scope`. Its first start after the pin marks that scope
+//! as the platform's and moves its secrets to scope `Platform`, once, and logs each step.
 
-use weft_impl::behaviour::NodePoolStorage;
+use weft_impl::behaviour::{NodePoolStorage, ScopeStorage, SecretGrantStorage, SecretStorage};
 use weft_impl::context::mint;
 use weft_impl::storage::codec::{Codec, Value};
 use weft_impl::storage::Store;
@@ -11,9 +16,18 @@ use weft_impl::Row;
 use weft_testkit::TempDir;
 use weft_types::infrastructure::{NodePoolData, NodePoolSnapshot, NodePoolState};
 use weft_types::primitives::Uuid;
-use weft_types::shared::{CloudId, CpuArch, NodePoolId, ZoneName};
+use weft_types::scope::{ScopeData, ScopeSnapshot, ScopeState};
+use weft_types::secrets::{
+    DeliveryMode, DeliveryTarget, SecretData, SecretGrantData, SecretGrantSnapshot,
+    SecretGrantState, SecretName, SecretScope, SecretSnapshot, SecretState, VersionPin,
+};
+use weft_types::shared::{
+    CloudId, CpuArch, NodePoolId, ScopeId, SecretBackendId, SecretGrantId, SecretId,
+    WorkloadIdentity, ZoneName,
+};
 
 const NODE_POOL: &str = "weft.infrastructure.NodePool";
+const SCOPE: &str = "weft.scope.Scope";
 
 /// A stored row as it is in the state file, whatever it holds.
 struct Raw(Value);
@@ -118,4 +132,288 @@ fn a_row_without_a_required_member_is_refused_naming_it() {
         message.contains(NODE_POOL) && message.contains("no member name"),
         "{message}"
     );
+}
+
+fn uuid() -> Uuid {
+    Uuid(mint())
+}
+
+/// The text of an identity, as the upgrade's log lines name it.
+fn text<K: Codec>(key: &K) -> String {
+    match key.encode() {
+        Value::String(text) => text,
+        other => other.to_string(),
+    }
+}
+
+/// An open scope named `name`, its row written again without the member `platform`, as a build
+/// before the mark wrote it.
+fn scope_before_the_mark(name: &str) -> (ScopeId, Row) {
+    let scope_id = ScopeId(uuid());
+    let row = Row::Scope(ScopeSnapshot {
+        state: ScopeState::Open,
+        data: ScopeData {
+            scope_id: scope_id.clone(),
+            name: name.to_owned(),
+            placement: None,
+            platform: Some(false),
+        },
+    });
+    (scope_id, row)
+}
+
+/// An `Active` secret named `name` of scope `Scope` in `scope_id`.
+fn scope_secret(scope_id: &ScopeId, name: &str) -> (SecretId, Row) {
+    let secret_id = SecretId(uuid());
+    let row = Row::Secret(SecretSnapshot {
+        state: SecretState::Active,
+        data: SecretData {
+            secret_id: secret_id.clone(),
+            scope_id: scope_id.clone(),
+            scope: SecretScope::Scope,
+            path: None,
+            name: SecretName(name.to_owned()),
+            backend_id: SecretBackendId(uuid()),
+        },
+    });
+    (secret_id, row)
+}
+
+/// An `Active` grant of `secret_id` to `identity` as the variable `target`.
+fn grant(secret_id: &SecretId, identity: &str, target: &str) -> (SecretGrantId, Row) {
+    let grant_id = SecretGrantId(uuid());
+    let row = Row::SecretGrant(SecretGrantSnapshot {
+        state: SecretGrantState::Active,
+        data: SecretGrantData {
+            grant_id: grant_id.clone(),
+            secret_id: secret_id.clone(),
+            identity: WorkloadIdentity(identity.to_owned()),
+            mode: DeliveryMode::EnvVar,
+            target: DeliveryTarget(target.to_owned()),
+            pin: VersionPin::Latest,
+            pinned_version_id: None,
+        },
+    });
+    (grant_id, row)
+}
+
+/// A state file holding `rows`, each scope's row written again without `platform` unless the
+/// scope is in `marked`.
+fn state_before_the_mark(dir: &TempDir, rows: Vec<Row>, marked: &[&ScopeId]) -> std::path::PathBuf {
+    let state = dir.path().join("state.db");
+    weft_testkit::seed(&state, rows);
+    let store = Store::open(&state).expect("the state file opens");
+    for Raw(mut row) in store.list::<Raw>(SCOPE) {
+        let id = row["data"]["scope_id"].clone();
+        if marked
+            .iter()
+            .any(|scope| text(*scope) == id.as_str().unwrap_or_default())
+        {
+            continue;
+        }
+        let data = row["data"].as_object_mut().expect("the row's data");
+        assert!(data.remove("platform").is_some(), "no platform: {row}");
+        let key = ScopeId::decode(&id).expect("a scope id");
+        store.put(SCOPE, &key, &Raw(row));
+    }
+    state
+}
+
+/// What a state file holds of the upgrade, compared before and after a start: each scope's
+/// `platform`, each secret's scope and scope id, and each grant.
+fn upgraded_rows(host: &weft_bin::Host) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let ports = host.ports();
+    let scopes = ScopeStorage::list(ports)
+        .iter()
+        .map(|row| format!("{} {:?}", text(&row.data.scope_id), row.data.platform))
+        .collect();
+    let secrets = SecretStorage::list(ports)
+        .iter()
+        .map(|row| {
+            format!(
+                "{} {} {:?} {}",
+                text(&row.data.secret_id),
+                row.data.name.0,
+                row.data.scope,
+                text(&row.data.scope_id)
+            )
+        })
+        .collect();
+    let grants = SecretGrantStorage::list(ports)
+        .iter()
+        .map(|row| format!("{} {:?}", text(&row.data.grant_id), row.data))
+        .collect();
+    (scopes, secrets, grants)
+}
+
+/// The notes of the start that name the upgrade.
+fn upgrade_notes(host: &weft_bin::Host) -> Vec<String> {
+    host.notes()
+        .iter()
+        .filter(|note| note.starts_with("state upgrade:"))
+        .cloned()
+        .collect()
+}
+
+/// A pre-pin state with one scope holding secrets of scope `Scope` (as the `--secret-scope` of a
+/// local weft did) and another open scope without secrets: the first start marks that one scope
+/// as the platform's, moves its two secrets to scope `Platform` with their identities and scope
+/// id kept, keeps the grant on one of them and lists it, since no `Defined` workload of the scope
+/// holds the identity it names. One log line per step, naming no value.
+#[test]
+fn a_pre_pin_state_with_one_secret_scope_is_upgraded_to_the_platform_scope() {
+    let dir = TempDir::new();
+    let (secret_scope, scope_row) = scope_before_the_mark("account");
+    let (other_scope, other_row) = scope_before_the_mark("other");
+    let (token_a, token_a_row) = scope_secret(&secret_scope, "claude-token-a");
+    let (token_b, token_b_row) = scope_secret(&secret_scope, "claude-token-b");
+    let (granted, grant_row) = grant(&token_a, "a/f/e/gateway", "CLAUDE_TOKEN_A");
+    let state = state_before_the_mark(
+        &dir,
+        vec![scope_row, other_row, token_a_row, token_b_row, grant_row],
+        &[],
+    );
+
+    let host = open_host(&dir, &state);
+    let ports = host.ports();
+    let scope = ScopeStorage::get(ports, &secret_scope).expect("the secret scope");
+    assert_eq!(scope.data.platform, Some(true), "{scope:?}");
+    assert_eq!(scope.state, ScopeState::Open);
+    let other = ScopeStorage::get(ports, &other_scope).expect("the other scope");
+    assert_eq!(other.data.platform, None, "{other:?}");
+    for (id, name) in [(&token_a, "claude-token-a"), (&token_b, "claude-token-b")] {
+        let secret = SecretStorage::get(ports, id).expect("the secret");
+        assert_eq!(
+            (
+                &secret.data.scope,
+                &secret.data.scope_id,
+                secret.data.name.0.as_str(),
+                &secret.state
+            ),
+            (
+                &SecretScope::Platform,
+                &secret_scope,
+                name,
+                &SecretState::Active
+            ),
+            "{secret:?}"
+        );
+    }
+    let kept = SecretGrantStorage::get(ports, &granted).expect("the grant");
+    assert_eq!(kept.state, SecretGrantState::Active);
+    assert_eq!(
+        (
+            kept.data.secret_id,
+            kept.data.identity.0,
+            kept.data.target.0
+        ),
+        (
+            token_a.clone(),
+            "a/f/e/gateway".to_owned(),
+            "CLAUDE_TOKEN_A".to_owned()
+        )
+    );
+
+    let notes = upgrade_notes(&host);
+    let scope_text = text(&secret_scope);
+    assert_eq!(notes.len(), 4, "{notes:?}");
+    assert!(
+        notes[0].contains(&scope_text) && notes[0].contains("marked as the platform's"),
+        "{notes:?}"
+    );
+    assert!(
+        notes[1].contains(&scope_text) && notes[1].contains("2 secrets"),
+        "{notes:?}"
+    );
+    assert!(notes[2].contains("1 grant"), "{notes:?}");
+    assert!(
+        notes[3].contains(&text(&granted)) && notes[3].contains("a/f/e/gateway"),
+        "{notes:?}"
+    );
+}
+
+/// The upgrade runs once: a second start finds a scope marked as the platform's, changes no row
+/// and logs no upgrade.
+#[test]
+fn a_second_start_after_the_upgrade_changes_nothing() {
+    let dir = TempDir::new();
+    let (secret_scope, scope_row) = scope_before_the_mark("account");
+    let (token, token_row) = scope_secret(&secret_scope, "runpod-api-key");
+    let (_, grant_row) = grant(&token, "a/f/e/gateway", "RUNPOD_API_KEY");
+    let state = state_before_the_mark(&dir, vec![scope_row, token_row, grant_row], &[]);
+
+    let first = open_host(&dir, &state);
+    assert_eq!(upgrade_notes(&first).len(), 4, "{:?}", first.notes());
+    let after_first = upgraded_rows(&first);
+    drop(first);
+
+    let second = open_host(&dir, &state);
+    assert_eq!(upgrade_notes(&second), Vec::<String>::new());
+    assert_eq!(upgraded_rows(&second), after_first);
+}
+
+/// Two open scopes holding secrets of scope `Scope`: which is the platform's is not known, so the
+/// control host does not start, the message naming both, and no row changes.
+#[test]
+fn two_scopes_holding_secrets_refuse_to_start() {
+    let dir = TempDir::new();
+    let (first_scope, first_row) = scope_before_the_mark("one");
+    let (second_scope, second_row) = scope_before_the_mark("two");
+    let (_, first_secret) = scope_secret(&first_scope, "token-one");
+    let (_, second_secret) = scope_secret(&second_scope, "token-two");
+    let state = state_before_the_mark(
+        &dir,
+        vec![first_row, second_row, first_secret, second_secret],
+        &[],
+    );
+
+    let refused = weft_bin::Host::open(
+        &state,
+        &dir.path().join("control-host.log"),
+        weft_bin::placement(weft_testkit::PLACEMENT).expect("a placement"),
+    )
+    .err()
+    .expect("a state with two secret scopes opens")
+    .to_string();
+    assert!(
+        refused.contains(&text(&first_scope)) && refused.contains(&text(&second_scope)),
+        "{refused}"
+    );
+    let store = Store::open(&state).expect("the state file opens");
+    for Raw(row) in store.list::<Raw>(SCOPE) {
+        assert!(
+            row["data"].get("platform").is_none(),
+            "a scope changed: {row}"
+        );
+    }
+}
+
+/// A state with no secrets, and one whose platform scope is marked already, are left alone.
+#[test]
+fn a_state_without_secrets_or_with_a_marked_scope_is_left_alone() {
+    let dir = TempDir::new();
+    let (scope_id, scope_row) = scope_before_the_mark("account");
+    let state = state_before_the_mark(&dir, vec![scope_row], &[]);
+    let host = open_host(&dir, &state);
+    assert_eq!(upgrade_notes(&host), Vec::<String>::new());
+    let scope = ScopeStorage::get(host.ports(), &scope_id).expect("the scope");
+    assert_eq!(scope.data.platform, None);
+    drop(host);
+
+    let dir = TempDir::new();
+    let (marked, marked_row) = scope_before_the_mark("platform");
+    let (account, account_row) = scope_before_the_mark("account");
+    let (secret, secret_row) = scope_secret(&account, "token");
+    let state = state_before_the_mark(&dir, vec![marked_row, account_row, secret_row], &[&marked]);
+    let store = Store::open(&state).expect("the state file opens");
+    let Raw(mut row) = store
+        .get::<_, Raw>(SCOPE, &marked)
+        .expect("the marked scope");
+    row["data"]["platform"] = serde_json::json!([true]);
+    store.put(SCOPE, &marked, &Raw(row));
+    drop(store);
+    let host = open_host(&dir, &state);
+    assert_eq!(upgrade_notes(&host), Vec::<String>::new());
+    let kept = SecretStorage::get(host.ports(), &secret).expect("the secret");
+    assert_eq!(kept.data.scope, SecretScope::Scope);
 }

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:formation-edit-commands
 kind: story
-status: active
+status: implemented
 title: The account console removes a component and a link of a formation and reads its links, border and workloads
 relations:
 - decomposes: epic:consoles
@@ -14,10 +14,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: product/console/
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T14:14:09Z", actor: "human:operator", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-29T14:14:09Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T15:25:35Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

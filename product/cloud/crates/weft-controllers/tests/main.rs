@@ -601,9 +601,9 @@ mod replicas {
 /// precedence of its contract (`PLAN.md`), and the rows and event of the accepting outcome.
 mod obligations {
     use weft_impl::behaviour::{
-        BoxStorage, GangStorage, InstanceStorage, InvocationStorage, JobStorage,
-        PriorityClassStorage, QuotaStorage, SchedulingRequestStorage, ServiceStorage,
-        WarmPoolStorage, WeftWorkloadsSessionStorage, WorkloadStorage,
+        BoxStorage, GangStorage, InstanceStorage, InvocationStorage, PriorityClassStorage,
+        QuotaStorage, SchedulingRequestStorage, ServiceStorage, WarmPoolStorage,
+        WeftWorkloadsJobStorage, WeftWorkloadsSessionStorage, WorkloadStorage,
     };
     use weft_impl::bindings::outcome_name;
     use weft_impl::context::mint;
@@ -714,7 +714,7 @@ mod obligations {
             session: SessionId(id()),
             warm_pool: WarmPoolId(id()),
         };
-        JobStorage::put(
+        WeftWorkloadsJobStorage::put(
             &mut ports,
             JobSnapshot {
                 state: JobState::Running,
@@ -4163,8 +4163,10 @@ mod adversary_cloud_blocks_rust {
 }
 
 /// `weft.scope.OpenScope` with a placement (cloudspec's `Scope.placement`): `placement-form` in its
-/// declaration order, ahead of `name-taken`, and what `opened` writes.
+/// declaration order, ahead of `name-taken`, and what `opened` writes; the platform's scope
+/// (cloudspec 7cc0c24, `story:platform-scope-marker`): at most one open scope is marked.
 mod open_scope {
+    use serde_json::{json, Value};
     use weft_impl::behaviour::ScopeStorage;
     use weft_impl::bindings::outcome_name;
     use weft_impl::context::mint;
@@ -4172,11 +4174,14 @@ mod open_scope {
     use weft_types::scope::obligations::OpenScopeBehavior;
     use weft_types::scope::{Lease, OpenScope, Placement};
 
+    const OPERATOR: &str = "weft.actors.ClusterOperator";
+
     fn open(process: &InProcess, name: &str, placement: Option<Placement>) -> String {
         let mut ports = process.ports();
         let input = OpenScope {
             name: name.to_owned(),
             placement,
+            platform: false,
         };
         outcome_name(&OpenScopeBehavior::open_scope(&mut ports, input).expect("an outcome"))
             .to_owned()
@@ -4225,6 +4230,62 @@ mod open_scope {
             .find(|row| row.data.name == name)
             .expect("the scope row");
         assert_eq!(row.data.placement, leased);
+    }
+
+    /// `OpenScope` over HTTP as the cluster operator, with `platform`: the answer's status and body.
+    fn open_platform(process: &InProcess, name: &str, platform: bool) -> (u16, Value) {
+        let answer = process
+            .client()
+            .command(
+                "weft.scope.OpenScope",
+                OPERATOR,
+                json!({}),
+                json!({"name": name, "placement": null, "platform": platform}),
+            )
+            .expect("the control host answers");
+        (answer.status, answer.body)
+    }
+
+    /// Two scopes opened with `platform: true`: the first is the platform's, the second is refused
+    /// `PlatformScopeTaken` whatever its name, and nothing is created; a scope without the mark
+    /// still opens beside it. The `Scopes` view carries the mark.
+    #[test]
+    fn a_second_open_platform_scope_is_refused_platform_scope_taken() {
+        let process = InProcess::start();
+        let (status, first) = open_platform(&process, "platform", true);
+        assert!((200..300).contains(&status), "{status} {first}");
+        assert_eq!(first["outcome"], "opened", "{first}");
+        let scopes = || ScopeStorage::list(&process.ports()).len();
+        let before = scopes();
+
+        let (status, second) = open_platform(&process, "platform-two", true);
+        assert_eq!(status, 409, "{second}");
+        assert_eq!(second["outcome"], "platform-taken", "{second}");
+        assert_eq!(second["error"], "weft.scope.PlatformScopeTaken", "{second}");
+        assert_eq!(scopes(), before, "the refused scope was created");
+
+        let (status, plain) = open_platform(&process, &mint(), false);
+        assert!((200..300).contains(&status), "{status} {plain}");
+        let marked: Vec<(String, bool)> = ScopeStorage::list(&process.ports())
+            .into_iter()
+            .map(|row| (row.data.name, row.data.platform == Some(true)))
+            .collect();
+        assert_eq!(
+            marked.iter().filter(|(_, platform)| *platform).count(),
+            1,
+            "{marked:?}"
+        );
+        let view = process
+            .client()
+            .view("weft.scope.Scopes", &[])
+            .expect("the Scopes view answers");
+        let rows = view.body["rows"].as_array().cloned().unwrap_or_default();
+        assert!(
+            rows.iter()
+                .any(|row| row["name"] == "platform" && row["platform"] == true),
+            "{}",
+            view.body
+        );
     }
 }
 

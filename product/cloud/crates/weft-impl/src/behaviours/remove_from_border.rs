@@ -1,0 +1,70 @@
+//! `weft.architecture.RemoveFromBorder` (`ess/cloud/9-composition/architecture.yaml`,
+//! `story:formation-edit-commands`), in the selection precedence of its contract:
+//!
+//! 1. the input refusal `not-callers-scope` (a caller acting in no scope counts as another
+//!    scope's);
+//! 2. the existence checks in declaration order: `no-such-formation`, then `unknown-component`
+//!    for a component no row carries (its `no-such-component` names the same case and is never
+//!    reached);
+//! 3. the predicates in declaration order: `formation-of-other-scope`, `retired`,
+//!    `foreign-component` (a component of another formation), `routed`;
+//! 4. `unbordered` otherwise: the component reads `on_border` false, and `ComponentUnbordered`. A
+//!    component off the border is unbordered again, unchanged.
+//!
+//! `routed` is false while weft keeps no route (`remove_component.rs` says why).
+
+use crate::behaviour::{ComponentStorage, Context, FormationStorage};
+use weft_types::architecture::obligations::RemoveFromBorderBehavior;
+use weft_types::architecture::{
+    ComponentUnbordered, FormationState, FormationStateConflict, NoSuchComponent, NoSuchFormation,
+    RemoveFromBorder, RemoveFromBorderOutcome,
+};
+use weft_types::obligation::UnmetObligation;
+
+use crate::Ports;
+
+impl RemoveFromBorderBehavior for Ports {
+    fn remove_from_border(
+        &mut self,
+        input: RemoveFromBorder,
+    ) -> Result<RemoveFromBorderOutcome, UnmetObligation> {
+        if Context::caller_scope_id(self).as_ref() != Some(&input.scope_id) {
+            return Ok(RemoveFromBorderOutcome::NotCallersScope {
+                error: NoSuchFormation,
+            });
+        }
+        let Some(formation) = FormationStorage::get(self, &input.formation_id) else {
+            return Ok(RemoveFromBorderOutcome::NoSuchFormation {
+                error: NoSuchFormation,
+            });
+        };
+        let Some(mut component) = ComponentStorage::get(self, &input.component_id) else {
+            return Ok(RemoveFromBorderOutcome::UnknownComponent {
+                error: NoSuchComponent,
+            });
+        };
+        if formation.data.scope_id != input.scope_id {
+            return Ok(RemoveFromBorderOutcome::FormationOfOtherScope {
+                error: NoSuchFormation,
+            });
+        }
+        if formation.state == FormationState::Retired {
+            return Ok(RemoveFromBorderOutcome::Retired {
+                error: FormationStateConflict,
+            });
+        }
+        if component.data.formation_id != input.formation_id {
+            return Ok(RemoveFromBorderOutcome::ForeignComponent {
+                error: NoSuchComponent,
+            });
+        }
+        component.data.on_border = false;
+        ComponentStorage::put(self, component);
+        Ok(RemoveFromBorderOutcome::Unbordered {
+            component_unbordered: ComponentUnbordered {
+                component_id: input.component_id,
+                formation_id: input.formation_id,
+            },
+        })
+    }
+}

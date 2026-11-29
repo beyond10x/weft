@@ -1,0 +1,700 @@
+# The build pool (story:build-pool-block): the state and rules of a shared pool of build slots, the
+# domain a runtime that plays the `build_pool` contract (contracts/ci/build_pool.yaml) runs, and
+# the one `cloudspec simulate` is to run. A slot is one unit of the pool's capacity; a token is
+# a job's claim on one slot. The tokens are a counter on the pool (`free`), never a row per slot,
+# as the live sessions are on a credential member.
+#
+# A job waits in the queue until its tokens fit, no older job of its pool is queued or waiting
+# before it (first in, first out) and the free disk is at or above the floor; the pool's level
+# step admits it, or moves it to Waiting. Every command that can make room for a waiting job (an
+# admission, a release, a kill, a machine that joins, a disk report at or above the floor) marks
+# the pool's Waiting jobs `recheck`, and a second level step moves each marked job back to the
+# queue, where the first step judges it again. A periodic step marks every running job with a
+# deadline `due_check`, and a third level step kills each marked job whose deadline has passed and
+# frees its tokens, or clears the mark.
+#
+# Three limits of ess 0.99.18 shape the commands:
+# - A computed value (`{expr: …}`) is written only on the subject of an outcome; an effect on
+#   another row takes a literal or an input (docs/layers/services.md § Credential pool). So the
+#   pool is the subject of each command that changes `free`, and the job is changed beside it by
+#   its identity; the caller (or the step's row) names the job's pool and tokens, and a job that
+#   does not hold those is refused.
+# - An outcome takes one transition per entity, so an admission, a release or a kill cannot also
+#   move the waiting jobs; it marks them `recheck` (a field, no transition) instead.
+# - A Duration has no ordering, so the limits are whole seconds in an Integer, and a deadline is
+#   the start moved by `1s * limit`.
+domain: weft.builds
+
+summary: >-
+  A shared pool of build slots: the pool with its size, its free tokens, its default time limit,
+  the ceiling of a limit, its free disk and the disk floor, and the jobs that acquire tokens, wait
+  in the queue, run under a time limit they may extend up to the ceiling, and are released or
+  killed at their deadline. A job is admitted in arrival order when its tokens fit and the free
+  disk is at or above the floor; a release or a kill returns its tokens in the same command.
+
+naming:
+  wire: builds
+  display: Build pool
+
+types:
+  - name: weft.builds.MachineChange
+    kind: enum
+    naming:
+      summary: Whether a machine joins the pool, adding its slots, or leaves it, taking them away.
+    variants: [joins, leaves]
+
+entities:
+
+  - name: weft.builds.Pool
+    naming:
+      summary: A shared pool of build slots, its tokens as a counter, its limits and its disk floor.
+    identity:
+      name: pool_id
+      type: weft.shared.BuildPoolId
+    fields:
+      - name: size
+        type: Integer
+        summary: The tokens of the pool in all, the slots of its machines.
+      - name: free
+        type: Integer
+        summary: The tokens no running job holds.
+      - name: default_limit
+        type: Integer
+        summary: The time limit, in seconds, of a job that names none.
+      - name: ceiling
+        type: Integer
+        summary: The longest limit, in seconds, an extension reaches.
+      - name: disk_free
+        type: Integer
+        summary: The free disk the runtime last reported, in bytes.
+      - name: disk_floor
+        type: Integer
+        summary: The free disk, in bytes, below which the pool admits no job.
+    lifecycle:
+      initial: Active
+      states: [Active]
+      terminal: [Active]
+
+  - name: weft.builds.Job
+    naming:
+      summary: A job that holds tokens of one pool, from its arrival in the queue to its release or its kill.
+    identity:
+      name: job_id
+      type: weft.shared.BuildJobId
+    fields:
+      - name: pool_id
+        type: weft.shared.BuildPoolId
+      - name: tokens
+        type: Integer
+        summary: The tokens the job asked for and holds while it runs.
+      - name: limit
+        type: Integer
+        summary: The time, in seconds, the job may run, counted from its start; the wait in the queue does not count.
+      - name: ceiling
+        type: Integer
+        summary: The pool's ceiling when the job arrived; an extension reaches no further.
+      - name: queued_at
+        type: Timestamp
+        summary: When the job arrived in the queue; the queue is in this order.
+      - name: started_at
+        type: Optional<Timestamp>
+        summary: When the job started, as the runtime recorded it (RecordStart).
+      - name: deadline
+        type: Optional<Timestamp>
+        summary: The start moved by the limit; the pool kills the job once it has passed.
+      - name: cpu_seconds
+        type: Optional<Integer>
+        summary: The CPU seconds the job used while it held its tokens, recorded at its release.
+      - name: recheck
+        type: Boolean
+        summary: The job waits, and room may have been made since; the pool's level step puts it back in the queue.
+      - name: due_check
+        type: Boolean
+        summary: The job runs with a deadline, marked by the pool's periodic step; its level step kills it once the deadline has passed.
+    relations:
+      - {name: pool, kind: references, target: weft.builds.Pool, cardinality: one, via: pool_id}
+    lifecycle:
+      initial: Queued
+      states: [Queued, Waiting, Running, Released, Killed]
+      terminal: [Released, Killed]
+      transitions:
+        - {name: hold, from: [Queued], to: Waiting}
+        - {name: requeue, from: [Waiting], to: Queued}
+        - {name: admit, from: [Queued], to: Running}
+        - {name: release, from: [Queued, Waiting, Running], to: Released}
+        - {name: kill, from: [Running], to: Killed}
+
+errors:
+  - name: weft.builds.PoolUnknown
+    summary: No pool has that identity.
+    fields: []
+  - name: weft.builds.TokensInvalid
+    summary: A job asks for at least one token.
+    fields: []
+  - name: weft.builds.TokensOverPool
+    summary: The job asks for more tokens than the pool holds in all.
+    fields: []
+  - name: weft.builds.LimitInvalid
+    summary: A time limit is at least one second.
+    fields: []
+  - name: weft.builds.JobUnknown
+    summary: The pool holds no such job, with those tokens, in a state the command takes.
+    fields: []
+  - name: weft.builds.CeilingReached
+    summary: The job's limit is the ceiling already.
+    fields: []
+  - name: weft.builds.StartRecorded
+    summary: The job's start is recorded already.
+    fields: []
+  - name: weft.builds.ShrinkBelowHeld
+    summary: The pool would hold fewer tokens than its running jobs hold.
+    fields: []
+  - name: weft.builds.NotQueued
+    summary: The job is not queued in that pool with those tokens.
+    fields: []
+  - name: weft.builds.NotRunning
+    summary: The job is not running in that pool with those tokens.
+    fields: []
+
+events:
+  - name: weft.builds.PoolChanged
+    fields:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+  - name: weft.builds.PoolResized
+    fields:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: machine, type: String}
+      - {name: change, type: weft.builds.MachineChange}
+      - {name: slots, type: Integer}
+  - name: weft.builds.JobQueued
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+  - name: weft.builds.JobHeld
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobAdmitted
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobStarted
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobExtended
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobReleased
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: cpu_seconds, type: Integer}
+  - name: weft.builds.JobKilled
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobNotDue
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+  - name: weft.builds.JobsMarkedDue
+    fields:
+      - {name: jobs, type: Integer}
+
+views:
+  - name: weft.builds.Pools
+    source: weft.builds.Pool
+    consistency: read_your_writes
+    fields:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: state, type: weft.builds.Pool.State}
+      - {name: size, type: Integer}
+      - {name: free, type: Integer}
+      - {name: default_limit, type: Integer}
+      - {name: ceiling, type: Integer}
+      - {name: disk_free, type: Integer}
+      - {name: disk_floor, type: Integer}
+  - name: weft.builds.Jobs
+    source: weft.builds.Job
+    consistency: read_your_writes
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: state, type: weft.builds.Job.State}
+      - {name: tokens, type: Integer}
+      - {name: limit, type: Integer}
+      - {name: ceiling, type: Integer}
+      - {name: queued_at, type: Timestamp}
+      - {name: started_at, type: Optional<Timestamp>}
+      - {name: deadline, type: Optional<Timestamp>}
+      - {name: cpu_seconds, type: Optional<Integer>}
+      - {name: recheck, type: Boolean}
+      - {name: due_check, type: Boolean}
+
+  # The view of the admission step: the Queued jobs only, in arrival order. AdmitJob moves every
+  # Queued job (Running, or Waiting), so each row leaves the view and the rounds end.
+  - name: weft.builds.QueuedJobs
+    source: weft.builds.Job
+    consistency: read_your_writes
+    filter: state == Queued
+    order_by: [queued_at asc, job_id asc]
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+      - {name: queued_at, type: Timestamp}
+
+  # The view of the requeue step: the Waiting jobs marked for a recheck. RequeueJob moves each back
+  # to Queued and clears the mark, so each row leaves the view.
+  - name: weft.builds.RecheckJobs
+    source: weft.builds.Job
+    consistency: read_your_writes
+    filter: {all: [state == Waiting, recheck == true]}
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+
+  # The view of the kill step: the Running jobs the periodic step marked. KillJob kills each whose
+  # deadline has passed and clears the mark of the others, so each row leaves the view.
+  - name: weft.builds.DueJobs
+    source: weft.builds.Job
+    consistency: read_your_writes
+    filter: {all: [state == Running, due_check == true]}
+    fields:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+
+commands:
+  - name: weft.builds.OpenPool
+    naming:
+      display: Open a build pool
+    input:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: size, type: Integer}
+      - {name: default_limit, type: Integer}
+      - {name: ceiling, type: Integer}
+      - {name: disk_free, type: Integer}
+      - {name: disk_floor, type: Integer}
+    outcomes:
+      - name: opened
+        creates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          size: input.size
+          free: input.size
+          default_limit: input.default_limit
+          ceiling: input.ceiling
+          disk_free: input.disk_free
+          disk_floor: input.disk_floor
+        emits: [weft.builds.PoolChanged]
+        payload:
+          weft.builds.PoolChanged: {pool_id: input.pool_id}
+
+  # A machine joins the pool or leaves it, named as a node of layer 2 is named; its slots are added
+  # to the size and the free tokens, or taken from both. A machine that leaves takes no token a
+  # running job holds: the size never falls below the tokens held (size - free).
+  - name: weft.builds.ResizePool
+    naming:
+      display: Add or take away the slots of a machine
+    input:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: machine, type: String}
+      - {name: change, type: weft.builds.MachineChange}
+      - {name: slots, type: Integer}
+    outcomes:
+      - name: grown
+        when: change == joins
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          size: {expr: "subject.size + input.slots"}
+          free: {expr: "subject.free + input.slots"}
+        affects:
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.PoolResized]
+        payload:
+          weft.builds.PoolResized: {pool_id: input.pool_id, machine: input.machine, change: input.change, slots: input.slots}
+      - name: shrink-below-held
+        when: change == leaves
+        when_subject: {predicate: free < input.slots}
+        error: weft.builds.ShrinkBelowHeld
+      - name: shrunk
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          size: {expr: "subject.size - input.slots"}
+          free: {expr: "subject.free - input.slots"}
+        emits: [weft.builds.PoolResized]
+        payload:
+          weft.builds.PoolResized: {pool_id: input.pool_id, machine: input.machine, change: input.change, slots: input.slots}
+
+  # The runtime reports the free disk. At or above the floor the Waiting jobs are marked for a
+  # recheck.
+  - name: weft.builds.RecordDisk
+    naming:
+      display: Record the free disk
+    input:
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: disk_free, type: Integer}
+    outcomes:
+      - name: recorded-above-floor
+        when_subject: {predicate: disk_floor <= input.disk_free}
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          disk_free: input.disk_free
+        affects:
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.PoolChanged]
+        payload:
+          weft.builds.PoolChanged: {pool_id: input.pool_id}
+      - name: recorded-below-floor
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          disk_free: input.disk_free
+        emits: [weft.builds.PoolChanged]
+        payload:
+          weft.builds.PoolChanged: {pool_id: input.pool_id}
+
+  # A job arrives in the queue, with the pool's default limit when it names none and the pool's
+  # ceiling as its own. OPEN: the instant of its arrival is the decision's `now`, and in ess
+  # 0.99.18 no command value reads the clock (ess
+  # story:a-command-value-may-read-the-clock-and-a-generated-view-query-reads-the-instant-of-its-read).
+  # So `queued_at` is an input of the type the runtime stamps (weft.shared.StampedAt); the queue
+  # is in its order. Two jobs stamped at one instant have no order between them.
+  - name: weft.builds.Acquire
+    naming:
+      display: Acquire tokens
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+      - {name: limit, type: Optional<Integer>}
+      - {name: queued_at, type: weft.shared.StampedAt}
+    outcomes:
+      - name: tokens-invalid
+        when: tokens < 1
+        error: weft.builds.TokensInvalid
+      - name: limit-invalid
+        when: {all: [defined(limit), limit < 1]}
+        error: weft.builds.LimitInvalid
+      - name: pool-unknown
+        when_related: {via: input.pool_id, exists: false}
+        error: weft.builds.PoolUnknown
+      - name: tokens-over-pool
+        when_related: {via: input.pool_id, predicate: size < input.tokens}
+        error: weft.builds.TokensOverPool
+      - name: queued
+        when: defined(limit)
+        creates: weft.builds.Job
+        instance: job_id
+        sets:
+          pool_id: input.pool_id
+          tokens: input.tokens
+          limit: input.limit
+          ceiling: {related: {via: input.pool_id, field: ceiling}}
+          queued_at: input.queued_at
+          recheck: false
+          due_check: false
+        emits: [weft.builds.JobQueued]
+        payload:
+          weft.builds.JobQueued: {job_id: input.job_id, pool_id: input.pool_id}
+      - name: queued-default-limit
+        creates: weft.builds.Job
+        instance: job_id
+        sets:
+          pool_id: input.pool_id
+          tokens: input.tokens
+          limit: {related: {via: input.pool_id, field: default_limit}}
+          ceiling: {related: {via: input.pool_id, field: ceiling}}
+          queued_at: input.queued_at
+          recheck: false
+          due_check: false
+        emits: [weft.builds.JobQueued]
+        payload:
+          weft.builds.JobQueued: {job_id: input.job_id, pool_id: input.pool_id}
+
+  # The level step of component build-pool runs this command for each row of QueuedJobs, its input
+  # read from the row. Every Queued job moves: Running when it is admitted, Waiting otherwise, so
+  # no row stays. A job waits when an older job of its pool is Queued or Waiting (first in, first
+  # out), when the free disk is below the floor, or when its tokens do not fit in `free`;
+  # otherwise it is admitted, its tokens taken from `free` in the same command, and the pool's
+  # Waiting jobs are marked for a recheck, so one held back only by this job is judged again.
+  # OPEN: the instant of the admission is the decision's `now`, and a level step fills an input
+  # only from its row (ess
+  # story:a-command-value-may-read-the-clock-and-a-generated-view-query-reads-the-instant-of-its-read),
+  # and an effect on another row takes no computed value. So the admission writes no start and no
+  # deadline: the runtime records the start (RecordStart), and the deadline is computed there.
+  # Once that story lands, the admitted outcome sets `started_at` from `now` and the deadline with
+  # it, and RecordStart goes.
+  - name: weft.builds.AdmitJob
+    naming:
+      display: Admit a queued job
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+      - {name: queued_at, type: Timestamp}
+    outcomes:
+      - name: no-such-job
+        unknown_instance: true
+        error: weft.builds.JobUnknown
+      - name: not-queued
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [job_id == input.job_id, pool_id == input.pool_id, tokens == input.tokens, queued_at == input.queued_at, state == Queued]}
+          exists: false
+        error: weft.builds.NotQueued
+      - name: waiting-behind
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [pool_id == input.pool_id, job_id != input.job_id, queued_at < input.queued_at, {any: [state == Queued, state == Waiting]}]}
+          exists: true
+        moves: weft.builds.Job.hold
+        instance: job_id
+        emits: [weft.builds.JobHeld]
+        payload:
+          weft.builds.JobHeld: {job_id: input.job_id}
+      - name: waiting-disk
+        when_related:
+          entity: weft.builds.Pool
+          where: {all: [pool_id == input.pool_id, disk_free < disk_floor]}
+          exists: true
+        moves: weft.builds.Job.hold
+        instance: job_id
+        emits: [weft.builds.JobHeld]
+        payload:
+          weft.builds.JobHeld: {job_id: input.job_id}
+      - name: waiting-room
+        when_related:
+          entity: weft.builds.Pool
+          where: {all: [pool_id == input.pool_id, free < input.tokens]}
+          exists: true
+        moves: weft.builds.Job.hold
+        instance: job_id
+        emits: [weft.builds.JobHeld]
+        payload:
+          weft.builds.JobHeld: {job_id: input.job_id}
+      - name: admitted
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          free: {expr: "subject.free - input.tokens"}
+        affects:
+          - entity: weft.builds.Job
+            where: job_id == input.job_id
+            moves: weft.builds.Job.admit
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.JobAdmitted, weft.builds.PoolChanged]
+        payload:
+          weft.builds.JobAdmitted: {job_id: input.job_id}
+          weft.builds.PoolChanged: {pool_id: input.pool_id}
+
+  # The second level step of component build-pool runs this command for each row of RecheckJobs:
+  # the job goes back to the queue, unmarked, and the admission step judges it again.
+  - name: weft.builds.RequeueJob
+    naming:
+      display: Put a waiting job back in the queue
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+    outcomes:
+      - name: requeued
+        moves: weft.builds.Job.requeue
+        instance: job_id
+        sets: {recheck: false}
+        emits: [weft.builds.JobQueued]
+        payload:
+          weft.builds.JobQueued: {job_id: input.job_id, pool_id: {subject: pool_id}}
+      - {name: not-waiting, wrong_state: true, error: weft.builds.JobUnknown}
+
+  # The runtime records when an admitted job started, stamped by its clock; the deadline is the
+  # start moved by the limit (OPEN at AdmitJob).
+  - name: weft.builds.RecordStart
+    naming:
+      display: Record the start of an admitted job
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: started_at, type: weft.shared.StampedAt}
+    outcomes:
+      - name: job-unknown
+        unknown_instance: true
+        error: weft.builds.JobUnknown
+      - name: not-running
+        when_subject: {predicate: state != Running}
+        error: weft.builds.JobUnknown
+      - name: started-already
+        when_subject: {predicate: defined(started_at)}
+        error: weft.builds.StartRecorded
+      - name: started
+        updates: weft.builds.Job
+        instance: job_id
+        sets:
+          started_at: input.started_at
+          deadline: {expr: "input.started_at + 1s * subject.limit"}
+        emits: [weft.builds.JobStarted]
+        payload:
+          weft.builds.JobStarted: {job_id: input.job_id}
+
+  # A job gives its tokens back. A running job's tokens return to `free` in the same command; a job
+  # that was queued or waiting held none. Either way the pool's Waiting jobs are marked for a
+  # recheck. The caller names the job's pool and tokens; a job that does not hold them is unknown.
+  - name: weft.builds.Release
+    naming:
+      display: Release a job's tokens
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+      - {name: cpu_seconds, type: Integer}
+    outcomes:
+      - name: no-such-job
+        unknown_instance: true
+        error: weft.builds.JobUnknown
+      - name: job-unknown
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [job_id == input.job_id, pool_id == input.pool_id, tokens == input.tokens, {any: [state == Queued, state == Waiting, state == Running]}]}
+          exists: false
+        error: weft.builds.JobUnknown
+      - name: released
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [job_id == input.job_id, state == Running]}
+          exists: true
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          free: {expr: "subject.free + input.tokens"}
+        affects:
+          - entity: weft.builds.Job
+            where: job_id == input.job_id
+            moves: weft.builds.Job.release
+            sets:
+              cpu_seconds: input.cpu_seconds
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.JobReleased, weft.builds.PoolChanged]
+        payload:
+          weft.builds.JobReleased: {job_id: input.job_id, cpu_seconds: input.cpu_seconds}
+          weft.builds.PoolChanged: {pool_id: input.pool_id}
+      - name: released-unadmitted
+        moves: weft.builds.Job.release
+        instance: job_id
+        sets:
+          cpu_seconds: input.cpu_seconds
+        affects:
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.JobReleased]
+        payload:
+          weft.builds.JobReleased: {job_id: input.job_id, cpu_seconds: input.cpu_seconds}
+
+  # A running job raises its time limit; a limit above its ceiling counts as the ceiling. A job
+  # whose start is recorded gets the deadline of the new limit.
+  - name: weft.builds.Extend
+    naming:
+      display: Extend a job's time limit
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: limit, type: Integer}
+    outcomes:
+      - name: job-unknown
+        unknown_instance: true
+        error: weft.builds.JobUnknown
+      - name: ceiling-reached
+        when_subject: {predicate: ceiling <= limit}
+        error: weft.builds.CeilingReached
+      - name: not-running
+        when_subject: {predicate: state != Running}
+        error: weft.builds.JobUnknown
+      - name: extended-to-ceiling
+        when_subject: {predicate: ceiling < input.limit}
+        updates: weft.builds.Job
+        instance: job_id
+        sets:
+          limit: {subject: ceiling}
+          deadline: {expr: "subject.started_at + 1s * subject.ceiling"}
+        emits: [weft.builds.JobExtended]
+        payload:
+          weft.builds.JobExtended: {job_id: input.job_id}
+      - name: extended
+        updates: weft.builds.Job
+        instance: job_id
+        sets:
+          limit: input.limit
+          deadline: {expr: "subject.started_at + 1s * input.limit"}
+        emits: [weft.builds.JobExtended]
+        payload:
+          weft.builds.JobExtended: {job_id: input.job_id}
+
+  # The pool's periodic step runs this command every period: every Running job with a deadline is
+  # marked for the kill step. OPEN: the step cannot mark only the jobs past their deadline, since
+  # a set effect's filter does not read `now` in ess 0.99.18 (only an outcome's `when:`,
+  # `when_subject:` and `when_related:` do); the kill step decides by the clock instead.
+  - name: weft.builds.MarkDue
+    naming:
+      display: Mark the running jobs with a deadline
+    input: []
+    outcomes:
+      - name: marked
+        updates: weft.builds.Job
+        instances:
+          where: {all: [state == Running, defined(deadline), due_check == false]}
+        sets: {due_check: true}
+        emits: [weft.builds.JobsMarkedDue]
+        payload:
+          weft.builds.JobsMarkedDue: {jobs: {count: changed}}
+
+  # The third level step of component build-pool runs this command for each row of DueJobs. A job
+  # whose deadline has passed is Killed and its tokens return to `free` in the same command, and
+  # the pool's Waiting jobs are marked for a recheck; a job within its deadline is unmarked. Either
+  # way the row leaves the view.
+  - name: weft.builds.KillJob
+    naming:
+      display: Kill a job at its deadline
+    input:
+      - {name: job_id, type: weft.shared.BuildJobId}
+      - {name: pool_id, type: weft.shared.BuildPoolId}
+      - {name: tokens, type: Integer}
+    outcomes:
+      - name: no-such-job
+        unknown_instance: true
+        error: weft.builds.JobUnknown
+      - name: not-running
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [job_id == input.job_id, pool_id == input.pool_id, tokens == input.tokens, state == Running]}
+          exists: false
+        error: weft.builds.NotRunning
+      - name: not-due
+        when_related:
+          entity: weft.builds.Job
+          where: {all: [job_id == input.job_id, {any: [not defined(deadline), deadline > now]}]}
+          exists: true
+        updates: weft.builds.Job
+        instance: job_id
+        sets: {due_check: false}
+        emits: [weft.builds.JobNotDue]
+        payload:
+          weft.builds.JobNotDue: {job_id: input.job_id}
+      - name: killed
+        updates: weft.builds.Pool
+        instance: pool_id
+        sets:
+          free: {expr: "subject.free + input.tokens"}
+        affects:
+          - entity: weft.builds.Job
+            where: job_id == input.job_id
+            moves: weft.builds.Job.kill
+            sets: {due_check: false}
+          - entity: weft.builds.Job
+            where: {all: [pool_id == input.pool_id, state == Waiting]}
+            sets: {recheck: true}
+        emits: [weft.builds.JobKilled, weft.builds.PoolChanged]
+        payload:
+          weft.builds.JobKilled: {job_id: input.job_id}
+          weft.builds.PoolChanged: {pool_id: input.pool_id}

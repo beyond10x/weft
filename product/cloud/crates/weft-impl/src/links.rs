@@ -182,6 +182,20 @@ pub fn set_to_port(ports: &Ports, link_id: &LinkId, to_port: &str) {
     }
 }
 
+/// The link `link_id`, or `None` when no link has that identity.
+pub fn get(ports: &Ports, link_id: &LinkId) -> Option<LinkSnapshot> {
+    ports
+        .store()
+        .get::<String, Row>(TABLE, &link_id.0 .0)
+        .map(|row| row.0)
+}
+
+/// Takes the link `link_id` and its carrier out, in the open transaction if any; nothing when no
+/// link has that identity.
+pub fn delete(ports: &Ports, link_id: &LinkId) {
+    ports.store().delete(TABLE, &link_id.0 .0);
+}
+
 /// Every link kept, in the order of their identities.
 pub fn list(ports: &Ports) -> Vec<LinkSnapshot> {
     carried(ports).into_iter().map(|(link, _)| link).collect()

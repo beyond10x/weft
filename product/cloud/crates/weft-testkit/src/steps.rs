@@ -276,6 +276,15 @@ pub struct Path {
 /// mode and control plane, zones `z1` and `z2`, the priority class, the shared pool, one node,
 /// the default cluster, tenant `acme`, its account, the account's scope and its quota.
 pub fn run_path(client: &Client) -> Path {
+    run_path_in(client, record_account_scope)
+}
+
+/// As [`run_path`], the account acting in the platform's own scope ([`record_platform_scope`]).
+pub fn run_platform_path(client: &Client) -> Path {
+    run_path_in(client, record_platform_scope)
+}
+
+fn run_path_in(client: &Client, scope: fn(&Client, &str) -> String) -> Path {
     let cloud_id = create_cloud(client);
     configure_cloud(client, &cloud_id);
     declare_zone(client, &cloud_id, "z1");
@@ -286,7 +295,7 @@ pub fn run_path(client: &Client) -> Path {
     let cluster_id = create_default_cluster(client, &cloud_id);
     let tenant_id = create_tenant(client, "acme");
     let account_id = create_account(client, &tenant_id);
-    let scope_id = record_account_scope(client, &account_id);
+    let scope_id = scope(client, &account_id);
     let quota_id = grant_top_quota(client, &account_id);
     Path {
         cloud_id,
@@ -496,6 +505,42 @@ pub fn record_account_scope(client: &Client, account_id: &str) -> String {
                 scopes.status, scopes.body
             )
         })
+        .to_owned();
+    let command = "weft.accounts.RecordAccountScope";
+    accepted(
+        client.command(
+            command,
+            CONTROL_PLANE,
+            json!({}),
+            json!({"account_id": account_id, "scope_id": scope_id}),
+        ),
+        command,
+        "recorded",
+    );
+    scope_id
+}
+
+/// The platform's own scope for `account_id` (cloudspec 7cc0c24, `story:platform-scope-marker`):
+/// `OpenScope {name: "platform", platform: true}` as the ClusterOperator, the one open scope
+/// marked as the platform's, then `RecordAccountScope` of it on the account as the ControlPlane,
+/// in place of the scope `account-opens-scope` opened (never marked). The parts the account then
+/// applies are parts of the platform, the only grantees of a `Platform` secret. The scope's
+/// identity.
+pub fn record_platform_scope(client: &Client, account_id: &str) -> String {
+    let command = "weft.scope.OpenScope";
+    let opened = accepted(
+        client.command(
+            command,
+            OPERATOR,
+            json!({}),
+            json!({"name": "platform", "placement": null, "platform": true}),
+        ),
+        command,
+        "opened",
+    );
+    let scope_id = opened["response"]["scope_id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{command} answered no scope_id: {opened}"))
         .to_owned();
     let command = "weft.accounts.RecordAccountScope";
     accepted(

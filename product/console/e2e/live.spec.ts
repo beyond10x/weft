@@ -9,7 +9,7 @@ import type { Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { LIVE_CALLER, LIVE_NODE, closedPort, startControlStub } from './live-stub.ts';
+import { LIVE_CALLER, LIVE_FORMATION, LIVE_LINK, LIVE_NODE, LIVE_SPARE, closedPort, startControlStub } from './live-stub.ts';
 import type { ControlStub } from './live-stub.ts';
 
 const CONSOLE = fileURLToPath(new URL('..', import.meta.url));
@@ -129,4 +129,83 @@ test('an unreachable control host: the failed state, never the fixture rows', as
   await expect(page.locator('main')).not.toContainText(FIXTURE_NODE);
   await expect(page.locator('main')).not.toContainText('zone-a');
   await expect(page.locator('.topbar-env')).toHaveText('Control host');
+});
+
+// ── The formation pages on a control host (story formation-edit-commands) ────────────────────
+
+/** The section titled `title` on the page. */
+const section = (page: Page, title: string) => page.locator('section.card', { has: page.getByRole('heading', { name: new RegExp(`^${title}`) }) });
+
+/** The caller attributes weft.actors.Deployer declares, as the console sends them. */
+const DEPLOYER = { actor: 'weft.actors.Deployer', caller: { principal_id: LIVE_CALLER.principal_id, tenant_id: LIVE_CALLER.tenant_id, scope_id: LIVE_CALLER.scope_id } };
+
+test('account formation pages: the workloads, links and border of the control host', async ({ page }) => {
+  await page.goto(`${live.url}/account/#/formations/detail/${LIVE_FORMATION}`);
+  await settled(page);
+  await expect(page.getByText('This section could not load')).toHaveCount(0);
+  await expect(section(page, 'Workloads')).toContainText('live-web');
+  expect(viewRequests('FormationWorkloads').at(-1)!.query).toEqual({ formation_id: LIVE_FORMATION });
+
+  await page.goto(`${live.url}/account/#/formations/network/${LIVE_FORMATION}`);
+  await settled(page);
+  await expect(page.getByText('This section could not load')).toHaveCount(0);
+  await expect(section(page, 'Links between components')).toContainText('live-store');
+  await expect(section(page, 'Border routes')).toContainText('live.example.test');
+  expect(viewRequests('FormationLinks').at(-1)!.query).toEqual({ formation_id: LIVE_FORMATION });
+  expect(viewRequests('FormationBorder').at(-1)!.query).toEqual({ formation_id: LIVE_FORMATION });
+});
+
+/** A control host and a console of this test's own: a command changes only their rows. */
+async function own(): Promise<{ stub: ControlStub; console: Awaited<ReturnType<typeof serveConsole>>; close: () => Promise<void> }> {
+  const s = await startControlStub();
+  const c = await serveConsole({ WEFT_CONTROL_URL: s.url, WEFT_CONTROL_CALLER: JSON.stringify(LIVE_CALLER) });
+  return { stub: s, console: c, close: async () => { c.proc.kill(); await s.close(); } };
+}
+
+/** Opens the row menu of the row labelled `row` in `of`, chooses Remove and confirms it. */
+async function removeRow(page: Page, of: ReturnType<typeof section>, row: string) {
+  await of.getByRole('button', { name: new RegExp(`^Actions for ${row}`) }).click();
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+}
+
+test('account formation network: Remove on a link removes it on the control host and the list no longer shows it', async ({ page }) => {
+  const o = await own();
+  try {
+    await page.goto(`${o.console.url}/account/#/formations/network/${LIVE_FORMATION}`);
+    await settled(page);
+    const links = section(page, 'Links between components');
+    await expect(links).toContainText('live-store');
+    await removeRow(page, links, 'live-web');
+    await expect(links).toContainText('No component calls another.');
+    await expect(links).not.toContainText('live-store');
+    expect(o.stub.seen.filter((s) => s.method === 'POST')).toEqual([
+      { method: 'POST', path: '/weft/commands/RemoveLink', query: {}, caller: DEPLOYER, body: { formation_id: LIVE_FORMATION, scope_id: LIVE_CALLER.scope_id, link_id: LIVE_LINK } },
+    ]);
+  } finally {
+    await o.close();
+  }
+});
+
+test('account formation detail: Remove on a component removes it on the control host; a linked one is refused and stays', async ({ page }) => {
+  const o = await own();
+  try {
+    await page.goto(`${o.console.url}/account/#/formations/detail/${LIVE_FORMATION}`);
+    await settled(page);
+    const components = section(page, 'Components');
+    await expect(components).toContainText('live-spare');
+    await removeRow(page, components, 'live-spare');
+    await expect(components).not.toContainText('live-spare');
+    await removeRow(page, components, 'live-web');
+    await expect(page.locator('.toast').filter({ hasText: 'linked' })).toBeVisible();
+    await expect(components).toContainText('live-web');
+    const sent = o.stub.seen.filter((s) => s.method === 'POST');
+    expect(sent.map((s) => [s.path, s.body?.component_id])).toEqual([
+      ['/weft/commands/RemoveComponent', LIVE_SPARE],
+      ['/weft/commands/RemoveComponent', expect.any(String)],
+    ]);
+    expect(sent.map((s) => s.caller)).toEqual([DEPLOYER, DEPLOYER]);
+  } finally {
+    await o.close();
+  }
 });

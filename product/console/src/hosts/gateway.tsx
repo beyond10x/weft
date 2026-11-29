@@ -406,14 +406,15 @@ function ProbeAction({ model }: { model: GatewayModel }) {
   );
 }
 
-const CLASS_LABEL: Record<StatusClass, string> = { '2xx': '2xx', '4xx': '4xx', '429': '429', '5xx': '5xx' };
+const CLASS_LABEL: Record<StatusClass, string> = { success: 'Success', client_error: 'Client error', throttled: 'Throttled', server_error: 'Server error' };
 const STAT_ROUTE_TEXT: Record<StatRoute, string> = { local: ROUTE_TEXT.local, hosted: ROUTE_TEXT.hosted, none: 'No route' };
 const ms = (v: number | null) => (v === null ? '—' : `${fmt.number(v)} ms`);
 
 /**
- * The gateway's requests from its `GET /stats`: in flight, queued (the gateway has no queue),
- * the time to first byte p50 and p95 over the last 15 minutes, the requests per minute per route
- * and status class, and the last requests. Read again after each probe and on Refresh.
+ * The gateway's requests from its `GET /stats` (the model_endpoint KPIs, cloudspec 7cc0c24): in
+ * flight, queued (the gateway has no queue), the requests, status classes and timeouts, the time
+ * to first byte and duration p50 and p95 and the two p99 latencies over the last 15 minutes, the
+ * requests per minute per route and status class, and the last requests. Read again after each probe and on Refresh.
  */
 const GatewayRequests: HostComponent = () => {
   const [round, setRound] = useState(0);
@@ -450,6 +451,13 @@ const GatewayRequests: HostComponent = () => {
               <div className="prop"><dt>Queued</dt><dd>{fmt.number(stats.queued)}</dd></div>
               <div className="prop"><dt>Time to first byte p50</dt><dd>{ms(stats.p50)}</dd></div>
               <div className="prop"><dt>Time to first byte p95</dt><dd>{ms(stats.p95)}</dd></div>
+              <div className="prop"><dt>Requests</dt><dd>{fmt.number(stats.totals.requests)}</dd></div>
+              {STATUS_CLASSES.map((c) => <div className="prop" key={c}><dt>{CLASS_LABEL[c]}</dt><dd>{fmt.number(stats.totals[c])}</dd></div>)}
+              <div className="prop"><dt>Timeouts</dt><dd>{fmt.number(stats.totals.timeouts)}</dd></div>
+              <div className="prop"><dt>Duration p50</dt><dd>{ms(stats.durationP50)}</dd></div>
+              <div className="prop"><dt>Duration p95</dt><dd>{ms(stats.durationP95)}</dd></div>
+              <div className="prop"><dt>Latency p99</dt><dd>{ms(stats.latencyP99)}</dd></div>
+              <div className="prop"><dt>First token latency p99</dt><dd>{ms(stats.firstTokenLatencyP99)}</dd></div>
             </dl>
             {rows.length
               ? <RowsTable label="Requests per minute" columns={minuteColumns} rows={rows} rowKey={(r) => `${r.minute}-${r.route}`} />

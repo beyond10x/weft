@@ -295,8 +295,8 @@ fn model_flag(argv: &[String]) -> String {
 /// `Retry-After`) for the only member of another model records that member's limit for 60 s
 /// (`remaining` 0), ends the session with nothing spent, finds no other member to retry on and
 /// answers `429` `limit_exceeded` with `held_until` and `Retry-After: 60`; `GET /stats` counts
-/// both under the hosted route (one `2xx`, one `429`) and lists them with member, model and
-/// attempts. The `--provider` of members without a provider is not called.
+/// both under the hosted route (one `success`, one `throttled`) and lists them with member, model
+/// and attempts. The `--provider` of members without a provider is not called.
 #[test]
 fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
     let dir = TempDir::new();
@@ -418,8 +418,8 @@ fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
     let (status, stats) = get(&gateway_url, "/stats");
     assert_eq!(status, 200, "stats: {stats}");
     assert_eq!(
-        stats["by_status_class"]["hosted"],
-        json!({"2xx": 1, "4xx": 0, "429": 1, "5xx": 0}),
+        stats["by_route"]["hosted"],
+        json!({"success": 1, "client_error": 0, "throttled": 1, "server_error": 0}),
         "{stats}"
     );
     let row = |r: &Value| {
@@ -569,7 +569,7 @@ impl TwoMembers {
 /// The provider's `429` with `Retry-After: 30` for the first member bound records that member's
 /// limit (`RecordLimit`: `remaining` 0, `resets_at` 30 s on), ends its session with nothing spent
 /// and retries once on the other member, whose `200` is the client's answer. `/stats` counts per
-/// request: one `2xx` with two attempts. The next invocation is bound to the other member at once.
+/// request: one `success` with two attempts. The next invocation is bound to the other member at once.
 #[test]
 fn a_providers_429_records_the_limit_and_retries_on_another_member() {
     let token_a = marker("a");
@@ -592,8 +592,8 @@ fn a_providers_429_records_the_limit_and_retries_on_another_member() {
     let (status, stats) = get(&gateway, "/stats");
     assert_eq!(status, 200, "stats: {stats}");
     assert_eq!(
-        stats["by_status_class"]["hosted"],
-        json!({"2xx": 1, "4xx": 0, "429": 0, "5xx": 0}),
+        stats["by_route"]["hosted"],
+        json!({"success": 1, "client_error": 0, "throttled": 0, "server_error": 0}),
         "{stats}"
     );
     let recent = &stats["recent"][0];
@@ -626,7 +626,7 @@ fn a_providers_429_records_the_limit_and_retries_on_another_member() {
 }
 
 /// The provider's `429` with `Retry-After: 30` for both members: one retry, then `429`
-/// `limit_exceeded` with `held_until` from the pool and `Retry-After: 30`, counted in the `429`
+/// `limit_exceeded` with `held_until` from the pool and `Retry-After: 30`, counted in the `throttled`
 /// class with two attempts. The next invocation is held by the pool and calls no provider.
 #[test]
 fn a_429_on_the_retry_answers_limit_exceeded_with_retry_after() {
@@ -656,8 +656,8 @@ fn a_429_on_the_retry_answers_limit_exceeded_with_retry_after() {
     let (status, stats) = get(&gateway, "/stats");
     assert_eq!(status, 200, "stats: {stats}");
     assert_eq!(
-        stats["by_status_class"]["hosted"],
-        json!({"2xx": 0, "4xx": 0, "429": 1, "5xx": 0}),
+        stats["by_route"]["hosted"],
+        json!({"success": 0, "client_error": 0, "throttled": 1, "server_error": 0}),
         "{stats}"
     );
     assert_eq!(stats["recent"][0]["attempts"], 2, "{stats}");

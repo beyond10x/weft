@@ -175,7 +175,8 @@ impl SecretSource for NoSecretStore {
 }
 
 /// One instance type a provider of `machines` offers: its devices' kind, how many of them one
-/// instance holds at most, and each one's memory.
+/// instance holds at most, and each one's memory. A count or memory the provider does not state
+/// is unknown (`None`, `null` in the route's row), not a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineType {
     /// The provider's id of the type.
@@ -184,10 +185,10 @@ pub struct MachineType {
     pub name: String,
     /// The kind of device (the GPU model as the provider names it).
     pub device_kind: String,
-    /// The most devices of the kind one instance holds.
-    pub count: u64,
-    /// The memory of one device, in GB as the provider states it.
-    pub memory_gb: u64,
+    /// The most devices of the kind one instance holds; `None` when the provider does not say.
+    pub count: Option<u64>,
+    /// The memory of one device, in GB as the provider states it; `None` when it does not say.
+    pub memory_gb: Option<u64>,
 }
 
 impl MachineType {
