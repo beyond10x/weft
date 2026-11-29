@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:00:00Z",
+  "actor": "human:operator",
+  "artifact": "story:runpod-key-to-gateway",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's ask of 2026-11-29 (Runpod scales down without activity when enabled and configured); the operator's standing order to take stories that are not blocked"
+  }
+}
