@@ -12,7 +12,7 @@
 //! for another attempt (table `weft.impl.Held`, see [`crate::bindings`]) and the waits of the
 //! controllers' steps (table `weft.impl.StepWait`, [`StepWait`]).
 //!
-//! The port's methods cannot fail (`weft_types::behaviour::…Storage`), so a state file SQLite
+//! The port's methods cannot fail (`crate::behaviour::…Storage`), so a state file SQLite
 //! cannot read or write ends the process with a panic naming the table: a control host whose
 //! store fails must not answer as if it had written. An open transaction is rolled back then.
 

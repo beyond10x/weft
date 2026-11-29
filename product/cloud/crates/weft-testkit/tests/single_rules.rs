@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::NodeSessionStorage;
 use weft_impl::Ports;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
 use weft_platform::node::{
@@ -20,7 +21,6 @@ use weft_platform::node::{
     WorkloadSpec, Workloads,
 };
 use weft_testkit::{cloudspec, TempDir};
-use weft_types::behaviour::NodeSessionStorage;
 
 use crate::host_paths::{
     deployer, follow, follow_with, lines, text_of, wait_until, workload_of, World,

@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "00cddb20fe2a0b4b5ee7d4a69b56f81ebe2170c8";
+const COMMIT: &str = "2dd4ca8c4a59fbb6a54395442654db6f5735ec90";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -57,7 +57,8 @@ fn pin(root: &Path) -> String {
 
 /// `Err` naming both commits when the lock of `dir` names another commit than `rev`. The pin
 /// exception of the goldens (pin 59129eb with goldens 84663ec) ended with the pin at cloudspec
-/// 00cddb2 (`story:cloudspec-pin-00cddb2`), whose goldens are the same bytes.
+/// 00cddb2 (`story:cloudspec-pin-00cddb2`), whose goldens are the same bytes; cloudspec 2dd4ca8 adds
+/// the model-gateway-host golden (`story:cloudspec-pin-2dd4ca8`).
 fn lock_at_pin(dir: &Path, rev: &str) -> Result<(), String> {
     let (commit, _) = lock(dir);
     if commit == rev {
@@ -87,7 +88,8 @@ fn the_lock_names_cloudspecs_commit_and_each_golden_once() {
             "workstation.submission.json",
             "host-daemon.submission.json",
             "process.submission.json",
-            "workload-config.submission.json"
+            "workload-config.submission.json",
+            "model-gateway-host.submission.json"
         ]
     );
     for (hex, file) in &files {
@@ -119,6 +121,7 @@ fn each_golden_matches_its_lock_line() {
         "79e3bb1fb4f70ff01c9495a4307a083aa1d1f24905460128d615867a61f3f4ed",
         "040ac92b744ba15587e10ba9eb0891b7dc76e358747427ec3654a433e80d632a",
         "d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87",
+        "d8bf4116fabc00682d691be6503f142fa9e74443051d35b1ac541321001e9f5d",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();
     assert_eq!(hexes, expected);

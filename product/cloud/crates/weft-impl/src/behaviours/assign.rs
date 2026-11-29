@@ -15,7 +15,7 @@
 //!    `lease_renewed_at` the input's stamped instant through the conversion
 //!    `StampedAt -> Timestamp` ([`crate::conversions`]), and `InstanceAssigned`.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     AssignmentStorage, NodeSessionStorage, NodeStorage, PlacementDecisionStorage,
 };
 use weft_types::infrastructure::NodeState;

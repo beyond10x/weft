@@ -651,11 +651,17 @@ components:
         # commands of weft.secrets
         - weft.secrets.AddSecretVersion
         - weft.secrets.CreateSecret
+        - weft.secrets.DeleteSecret
         - weft.secrets.DeliverSecret
+        - weft.secrets.DestroySecretVersion
+        - weft.secrets.DisableDueVersion
         - weft.secrets.DisableSecretVersion
         - weft.secrets.GrantSecret
+        - weft.secrets.MoveSecret
         - weft.secrets.RegisterSecretBackend
+        - weft.secrets.RetireSecretBackend
         - weft.secrets.RevokeSecretGrant
+        - weft.secrets.SetVersionDeadline
         # commands of weft.workloads
         - weft.workloads.AcquireBoxLease
         - weft.workloads.AttachSession
@@ -1019,11 +1025,16 @@ components:
         - weft.scheduling.UnassignedPlacementReleased
         # events of weft.secrets
         - weft.secrets.SecretBackendRegistered
+        - weft.secrets.SecretBackendRetired
         - weft.secrets.SecretCreated
+        - weft.secrets.SecretDeleted
         - weft.secrets.SecretDelivered
         - weft.secrets.SecretGrantRevoked
         - weft.secrets.SecretGranted
+        - weft.secrets.SecretMoved
         - weft.secrets.SecretVersionAdded
+        - weft.secrets.SecretVersionDeadlineSet
+        - weft.secrets.SecretVersionDestroyed
         - weft.secrets.SecretVersionDisabled
         # events of weft.workloads
         - weft.workloads.AccountInstancesStopped

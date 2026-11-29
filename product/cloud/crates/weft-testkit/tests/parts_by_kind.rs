@@ -7,11 +7,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::WorkloadStorage;
 use weft_impl::Ports;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps;
 use weft_testkit::ControlHost;
-use weft_types::behaviour::WorkloadStorage;
 use weft_types::workloads::{PackageKind, WorkloadData};
 
 use crate::cloudspec_goldens::{seed_placement, selector_values};

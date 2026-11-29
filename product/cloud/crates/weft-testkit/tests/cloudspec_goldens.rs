@@ -1,8 +1,9 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 00cddb2, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 2dd4ca8, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
-//! part one `kind` and no `block`) through
+//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 2dd4ca8,
+//! `story:cloudspec-pin-2dd4ca8`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -10,15 +11,15 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
+use weft_impl::behaviour::{
+    ClaimStorage, ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage, PlanStorage,
+    ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
+};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::{Ports, Row};
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::OPERATOR;
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{
-    ClaimStorage, ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage, PlanStorage,
-    ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
-};
 use weft_types::claims::ClaimHolder;
 use weft_types::deployments::{ReleaseState, ReleaseStepState};
 use weft_types::infrastructure::{NodeData, NodeRole, NodeSnapshot, NodeState};
@@ -659,4 +660,130 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     let releases = ReleaseStorage::list(&ports);
     assert_eq!(releases.len(), 1, "{releases:?}");
     assert_eq!(releases[0].state, ReleaseState::Planned, "{releases:?}");
+}
+
+/// The `model-gateway-host` golden (cloudspec 2dd4ca8, binding `model-gateway-host-a`) is
+/// submitted, planned, made `Ready` and applied. Its two process parts become two `Daemon`
+/// workloads of package kind `Process`, isolation `None`, run as the deploying user on host
+/// `workstation`, each with one `Main` process running the command the binding names and the
+/// environment files of its part: `gateway` runs `/usr/bin/true --listen 127.0.0.1:8400` and
+/// reads `${home}/.config/model-gateway/credentials.env` (named by the architecture), `pool` runs
+/// `/usr/bin/true --listen 127.0.0.1:8401` and reads `/etc/example/pool.env` (named by the
+/// binding). Each serves its TCP port on loopback; the gateway's egress
+/// `models.provider.example:443` is its egress claim.
+#[test]
+fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_its_binding() {
+    let host = ControlHost::start();
+    let world = ProcessWorld::new(&host.client());
+    let (mut host, _pool_id) = seed_placement(host);
+    operator(
+        &host.client(),
+        "weft.inventory.DefineResourceClass",
+        json!({
+            "class_name": "egress",
+            "category": "Network",
+            "unit": "Count",
+            "divisible": false,
+            "sharing": ["Exclusive"],
+            "scope": "Cluster",
+            "lifetime": "Independent",
+        }),
+        "defined",
+    );
+    let answer = world.apply(&host.client(), &cloudspec::golden("model-gateway-host"));
+    assert_eq!(answer.status, 202, "{}", answer.body);
+    let parts: Vec<&str> = answer.body["parts"]
+        .as_array()
+        .expect("parts")
+        .iter()
+        .filter_map(|part| part["part"].as_str())
+        .collect();
+    assert_eq!(parts, ["gateway", "pool"], "{}", answer.body);
+
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let workloads: BTreeMap<String, WorkloadData> = WorkloadStorage::list(&ports)
+        .into_iter()
+        .map(|row| (row.data.component.0.clone(), row.data))
+        .collect();
+    assert_eq!(
+        workloads.keys().collect::<Vec<_>>(),
+        ["gateway", "pool"],
+        "{workloads:?}"
+    );
+    let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+    let file = |path: &str| EnvironmentFile {
+        path: path.to_owned(),
+        optional: None,
+    };
+    for (name, command, environment_file, tcp) in [
+        (
+            "gateway",
+            words(&["/usr/bin/true", "--listen", "127.0.0.1:8400"]),
+            "${home}/.config/model-gateway/credentials.env",
+            8400,
+        ),
+        (
+            "pool",
+            words(&["/usr/bin/true", "--listen", "127.0.0.1:8401"]),
+            "/etc/example/pool.env",
+            8401,
+        ),
+    ] {
+        let workload = &workloads[name];
+        assert_eq!(workload.package_kind, PackageKind::Process, "{name}");
+        assert_eq!(workload.shape, ShapeKind::Daemon, "{name}");
+        assert_eq!(workload.isolation, IsolationLevel::None, "{name}");
+        assert_eq!(
+            workload.run_as,
+            Some(RunAs {
+                user: "deployer".to_owned()
+            }),
+            "{name}"
+        );
+        assert_eq!(
+            selector(workload),
+            BTreeMap::from([("weft.placement/host".to_owned(), HOST.to_owned())]),
+            "{name}"
+        );
+        assert_eq!(
+            workload.processes.len(),
+            1,
+            "{name}: {:?}",
+            workload.processes
+        );
+        assert_eq!(workload.processes[0].role, ProcessRole::Main, "{name}");
+        assert_eq!(workload.processes[0].command, command, "{name}");
+        assert_eq!(
+            workload.environment_files,
+            Some(vec![file(environment_file)]),
+            "{name}"
+        );
+        let port = if name == "gateway" {
+            "models"
+        } else {
+            "sessions"
+        };
+        assert_eq!(
+            served(workload),
+            vec![(port.to_owned(), Some(tcp), None, None)],
+            "{name}"
+        );
+    }
+    let claims = ClaimStorage::list(&ports);
+    assert_eq!(claims.len(), 1, "{claims:?}");
+    let claim = &claims[0].data;
+    assert_eq!(claim.class_name.0, "egress");
+    match &claim.holder {
+        ClaimHolder::Component(holder) => {
+            assert_eq!(holder.identity, workloads["gateway"].identity);
+        }
+        ClaimHolder::Instance(holder) => panic!("an instance holds the claim: {holder:?}"),
+    }
+    let allowed: Vec<(String, i64)> = claim
+        .egress_allow
+        .iter()
+        .map(|rule| (rule.host.clone(), rule.port))
+        .collect();
+    assert_eq!(allowed, vec![("models.provider.example".to_owned(), 443)]);
 }

@@ -105,14 +105,14 @@ mod replicas {
     use std::time::{Duration, Instant};
 
     use serde_json::{json, Value};
+    use weft_impl::behaviour::{
+        ComponentWorkloadStorage, FormationStorage, InstanceStorage, QuotaStorage, ServiceStorage,
+        WorkloadStorage,
+    };
     use weft_impl::Ports;
     use weft_system::SystemEvent;
     use weft_testkit::steps;
     use weft_testkit::ControlHost;
-    use weft_types::behaviour::{
-        ComponentWorkloadStorage, FormationStorage, InstanceStorage, QuotaStorage, ServiceStorage,
-        WorkloadStorage,
-    };
     use weft_types::primitives::Uuid;
     use weft_types::shared::{QuotaId, ServiceId, WorkloadId};
     use weft_types::workloads::{InstanceCreated, ReplicaRequested, WorkloadSnapshot};
@@ -512,9 +512,9 @@ mod replicas {
         let mut ports = w.ports();
         let key = ServiceId(Uuid(w.ids.service_id.clone()));
         let mut service =
-            weft_types::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
+            weft_impl::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
         service.data.replicas = 3;
-        weft_types::behaviour::ServiceStorage::put(&mut ports, service);
+        weft_impl::behaviour::ServiceStorage::put(&mut ports, service);
         w.process.host().tick();
         w.process.host().tick();
         let mut indexes: Vec<i64> = instances(w.process.client(), &w.ids.workload_id)
@@ -538,9 +538,9 @@ mod replicas {
         InstanceStorage::put(&mut ports, failed);
         let key = ServiceId(Uuid(w.ids.service_id.clone()));
         let mut service =
-            weft_types::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
+            weft_impl::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
         service.data.running_replicas = 0;
-        weft_types::behaviour::ServiceStorage::put(&mut ports, service);
+        weft_impl::behaviour::ServiceStorage::put(&mut ports, service);
         w.process.host().tick();
         let mut replicas: Vec<(Option<i64>, String)> = InstanceStorage::list(&w.ports())
             .into_iter()
@@ -600,15 +600,15 @@ mod replicas {
 /// ports of an in-process host after the path and the definitions: each guard in the selection
 /// precedence of its contract (`PLAN.md`), and the rows and event of the accepting outcome.
 mod obligations {
+    use weft_impl::behaviour::{
+        BoxStorage, GangStorage, InstanceStorage, InvocationStorage, JobStorage,
+        PriorityClassStorage, QuotaStorage, SchedulingRequestStorage, ServiceStorage,
+        WarmPoolStorage, WeftWorkloadsSessionStorage, WorkloadStorage,
+    };
     use weft_impl::bindings::outcome_name;
     use weft_impl::context::mint;
     use weft_impl::Ports;
     use weft_testkit::steps;
-    use weft_types::behaviour::{
-        BoxStorage, GangStorage, InstanceStorage, InvocationStorage, JobStorage,
-        PriorityClassStorage, QuotaStorage, SchedulingRequestStorage, ServiceStorage,
-        SessionStorage, WarmPoolStorage, WorkloadStorage,
-    };
     use weft_types::primitives::{Timestamp, Uuid};
     use weft_types::scheduling::obligations::SubmitSchedulingRequestBehavior;
     use weft_types::scheduling::{
@@ -773,7 +773,7 @@ mod obligations {
                 },
             },
         );
-        SessionStorage::put(
+        WeftWorkloadsSessionStorage::put(
             &mut ports,
             SessionSnapshot {
                 state: SessionState::Open,
@@ -1009,7 +1009,7 @@ mod obligations {
         assert_eq!(event.replica_index, Some(0));
         assert_eq!(event.job_id, None);
         // The zones are the formation's the workload is assigned to (`AssignWorkload`).
-        let formation = weft_types::behaviour::FormationStorage::get(
+        let formation = weft_impl::behaviour::FormationStorage::get(
             &ports,
             &FormationId(Uuid(w.ids.formation_id.clone())),
         )
@@ -1378,10 +1378,10 @@ mod adversary {
     use std::time::{Duration, Instant};
 
     use serde_json::json;
+    use weft_impl::behaviour::{InstanceStorage, ServiceStorage, WorkloadStorage};
     use weft_impl::Ports;
     use weft_testkit::steps;
     use weft_testkit::ControlHost;
-    use weft_types::behaviour::{InstanceStorage, ServiceStorage, WorkloadStorage};
     use weft_types::primitives::Uuid;
     use weft_types::shared::{ServiceId, WorkloadId};
     use weft_types::workloads::WorkloadSnapshot;
@@ -1523,12 +1523,12 @@ mod adversary {
 /// scheduling request), its node made schedulable, and readers of the clock.
 mod ready {
     use time::OffsetDateTime;
-    use weft_impl::context::{instant, mint, timestamp, Clock};
-    use weft_impl::Ports;
-    use weft_types::behaviour::{
+    use weft_impl::behaviour::{
         NodeCapacityStorage, NodeSessionStorage, NodeStorage, PlacementDecisionStorage,
         SchedulingRequestStorage,
     };
+    use weft_impl::context::{instant, mint, timestamp, Clock};
+    use weft_impl::Ports;
     use weft_types::infrastructure::NodeState;
     use weft_types::inventory::{NodeCapacityData, NodeCapacitySnapshot, NodeCapacityState};
     use weft_types::nodes::{NodeSessionData, NodeSessionSnapshot, NodeSessionState};
@@ -1763,10 +1763,10 @@ mod ready {
 /// to 3, and the step's candidates, its one placement per request and its waits.
 mod placement {
     use weft_controllers::placement::{PLACE_INSTANCE, STEP};
+    use weft_impl::behaviour::{QuotaStorage, SchedulingRequestStorage};
     use weft_impl::bindings::r4_bind_placement;
     use weft_impl::context::mint;
     use weft_system::SystemEvent;
-    use weft_types::behaviour::{QuotaStorage, SchedulingRequestStorage};
     use weft_types::infrastructure::NodeState;
     use weft_types::nodes::AssignmentState;
     use weft_types::primitives::Uuid;
@@ -1913,10 +1913,10 @@ mod placement {
             .expect("the request row");
         request.data.min_isolation = IsolationLevel::None;
         SchedulingRequestStorage::put(&mut ports, request);
-        let mut cluster = weft_types::behaviour::ClusterStorage::get(&ports, &r.cluster())
+        let mut cluster = weft_impl::behaviour::ClusterStorage::get(&ports, &r.cluster())
             .expect("the cluster row");
         cluster.data.min_isolation = IsolationLevel::None;
-        weft_types::behaviour::ClusterStorage::put(&mut ports, cluster);
+        weft_impl::behaviour::ClusterStorage::put(&mut ports, cluster);
         make_ready(
             &ports,
             &r.node,
@@ -1948,9 +1948,9 @@ mod placement {
         let ports = r.ports();
         let first = another_node(&ports, &r.node, FIRST);
         let mut writer = ports.clone();
-        let mut row = weft_types::behaviour::NodeStorage::get(&ports, &first).expect("the row");
+        let mut row = weft_impl::behaviour::NodeStorage::get(&ports, &first).expect("the row");
         row.data.zone = ZoneName("z9".to_owned());
-        weft_types::behaviour::NodeStorage::put(&mut writer, row);
+        weft_impl::behaviour::NodeStorage::put(&mut writer, row);
 
         assert_eq!(tick(&r), 2);
         let rows = decisions(&r);
@@ -1980,9 +1980,9 @@ mod placement {
         let first = another_node(&ports, &r.node, FIRST);
         let key = weft_types::shared::ServiceId(Uuid(r.w.ids.service_id.clone()));
         let mut service =
-            weft_types::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
+            weft_impl::behaviour::ServiceStorage::get(&ports, &key).expect("the service row");
         service.data.replicas = 2;
-        weft_types::behaviour::ServiceStorage::put(&mut ports, service);
+        weft_impl::behaviour::ServiceStorage::put(&mut ports, service);
 
         for _ in 0..3 {
             r.w.process.host().tick();
@@ -2095,10 +2095,10 @@ mod placement {
 /// step's follow-up, its one command per placement and its waits.
 mod repair {
     use weft_controllers::repair::{ASSIGN, RECORD_PLACEMENT_ASSIGNED, STEP};
+    use weft_impl::behaviour::{AssignmentStorage, PlacementDecisionStorage};
     use weft_impl::bindings::{r4_assign, r4_record_placement_assigned, Entry};
     use weft_impl::context::mint;
     use weft_system::SystemEvent;
-    use weft_types::behaviour::{AssignmentStorage, PlacementDecisionStorage};
     use weft_types::infrastructure::NodeState;
     use weft_types::nodes::{
         AssignmentData, AssignmentSnapshot, AssignmentState, Assignments, DesiredState,
@@ -2278,9 +2278,9 @@ mod repair {
 /// drop list and retries one refusal off it, in the log after the `seq` read before each event.
 mod r4_bindings {
     use serde_json::{json, Value};
+    use weft_impl::behaviour::{AssignmentStorage, PlacementDecisionStorage};
     use weft_impl::context::mint;
     use weft_system::SystemEvent;
-    use weft_types::behaviour::{AssignmentStorage, PlacementDecisionStorage};
     use weft_types::infrastructure::NodeState;
     use weft_types::nodes::{AssignmentState, InstanceAssigned};
     use weft_types::primitives::Uuid;
@@ -2431,15 +2431,15 @@ mod r4_bindings {
 /// `weft.scheduling.PlaceInstance`: each guard in the selection precedence of its contract, and
 /// what `placed` writes.
 mod place_instance {
-    use weft_impl::bindings::outcome_name;
-    use weft_impl::context::mint;
-    use weft_impl::Ports;
-    use weft_types::behaviour::{
+    use weft_impl::behaviour::{
         BindingStorage, ClaimStorage, ClusterNodePoolStorage, ClusterStorage,
         ComponentWorkloadStorage, DeviceStorage, InstanceStorage, NodeSessionStorage, NodeStorage,
         PlacementDecisionStorage, QuotaStorage, SchedulingRequestStorage, TopologyGroupStorage,
         TopologyLinkStorage,
     };
+    use weft_impl::bindings::outcome_name;
+    use weft_impl::context::mint;
+    use weft_impl::Ports;
     use weft_types::claims::{
         BindingData, BindingSnapshot, BindingState, ClaimData, ClaimHolder, ClaimSnapshot,
         ClaimState, InstanceHolder,
@@ -3276,11 +3276,11 @@ mod place_instance {
 /// `weft.nodes.Assign`: each guard in the selection precedence of its contract, and what
 /// `assigned` writes.
 mod assign {
-    use weft_impl::bindings::outcome_name;
-    use weft_impl::context::mint;
-    use weft_types::behaviour::{
+    use weft_impl::behaviour::{
         AssignmentStorage, NodeSessionStorage, NodeStorage, PlacementDecisionStorage,
     };
+    use weft_impl::bindings::outcome_name;
+    use weft_impl::context::mint;
     use weft_types::infrastructure::NodeState;
     use weft_types::nodes::obligations::AssignBehavior;
     use weft_types::nodes::{
@@ -3453,13 +3453,13 @@ mod assign {
 
 /// The cases of the adversary pass on `story:skeleton-controllers`.
 mod adversary_placement {
-    use weft_impl::bindings::outcome_name;
-    use weft_impl::context::mint;
-    use weft_impl::Ports;
-    use weft_types::behaviour::{
+    use weft_impl::behaviour::{
         AssignmentStorage, BindingStorage, ClaimStorage, NodeStorage, PlacementDecisionStorage,
         SchedulingRequestStorage, ServiceStorage,
     };
+    use weft_impl::bindings::outcome_name;
+    use weft_impl::context::mint;
+    use weft_impl::Ports;
     use weft_types::claims::{
         BindingData, BindingSnapshot, BindingState, ClaimData, ClaimHolder, ClaimSnapshot,
         ClaimState, InstanceHolder,
@@ -3715,11 +3715,11 @@ mod adversary_placement {
 /// which the end-to-end test never reaches: on a first start no backend exists.
 mod adversary_edge {
     use serde_json::{json, Value};
+    use weft_impl::behaviour::{InstanceStorage, RouteBackendStorage};
     use weft_impl::bindings::{edge_backend_restarting, Answer, Runner};
     use weft_impl::context::mint;
     use weft_impl::log::BindingResult;
     use weft_system::SystemEvent;
-    use weft_types::behaviour::{InstanceStorage, RouteBackendStorage};
     use weft_types::edge::{BackendSetChanged, RouteBackendState};
     use weft_types::primitives::Uuid;
     use weft_types::shared::{InstanceId, WorkloadId};
@@ -3903,13 +3903,13 @@ mod adversary_edge {
 mod adversary_cloud_blocks_rust {
     use serde_json::json;
     use weft_controllers::placement::STEP;
+    use weft_impl::behaviour::{
+        ClusterStorage, InstanceStorage, NodeStorage, QuotaStorage, SchedulingRequestStorage,
+    };
     use weft_impl::bindings::outcome_name;
     use weft_impl::context::mint;
     use weft_system::SystemEvent;
     use weft_testkit::steps;
-    use weft_types::behaviour::{
-        ClusterStorage, InstanceStorage, NodeStorage, QuotaStorage, SchedulingRequestStorage,
-    };
     use weft_types::cluster::ClusterState;
     use weft_types::primitives::Uuid;
     use weft_types::scheduling::obligations::PlaceInstanceBehavior;
@@ -4165,10 +4165,10 @@ mod adversary_cloud_blocks_rust {
 /// `weft.scope.OpenScope` with a placement (cloudspec's `Scope.placement`): `placement-form` in its
 /// declaration order, ahead of `name-taken`, and what `opened` writes.
 mod open_scope {
+    use weft_impl::behaviour::ScopeStorage;
     use weft_impl::bindings::outcome_name;
     use weft_impl::context::mint;
     use weft_testkit::InProcess;
-    use weft_types::behaviour::ScopeStorage;
     use weft_types::scope::obligations::OpenScopeBehavior;
     use weft_types::scope::{Lease, OpenScope, Placement};
 
@@ -4236,13 +4236,13 @@ mod per_node {
     use std::collections::BTreeMap;
 
     use weft_controllers::per_node::CREATE_INSTANCE;
+    use weft_impl::behaviour::{
+        ComponentWorkloadStorage, InstanceStorage, NodeStorage, WorkloadStorage,
+    };
     use weft_impl::context::mint;
     use weft_impl::placement::{HOST, PER_POOL, POOL};
     use weft_impl::Ports;
     use weft_types::architecture::ComponentWorkloadSnapshot;
-    use weft_types::behaviour::{
-        ComponentWorkloadStorage, InstanceStorage, NodeStorage, WorkloadStorage,
-    };
     use weft_types::infrastructure::NodeState;
     use weft_types::primitives::Uuid;
     use weft_types::shared::{ComponentWorkloadId, NodeId, NodePoolId, WorkloadId};
@@ -4483,9 +4483,9 @@ mod per_node {
 /// the release, its steps and the instances written through the storage port.
 mod release {
     use weft_controllers::release::{COMPLETE_ROLLOUT_STEP, MARK_RELEASE_LIVE, START_RELEASE_STEP};
+    use weft_impl::behaviour::{InstanceStorage, ReleaseStepStorage, ReleaseStorage};
     use weft_impl::context::mint;
     use weft_impl::Ports;
-    use weft_types::behaviour::{InstanceStorage, ReleaseStepStorage, ReleaseStorage};
     use weft_types::deployments::{
         ReleaseData, ReleaseSnapshot, ReleaseState, ReleaseStepData, ReleaseStepSnapshot,
         ReleaseStepState, RolloutStrategy, StepKind,

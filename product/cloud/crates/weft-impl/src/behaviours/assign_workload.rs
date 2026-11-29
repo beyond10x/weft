@@ -16,16 +16,16 @@
 //! 5. `assigned`: an `Assigned` row that ties the workload to the component, revision and
 //!    environment.
 
+use crate::behaviour::{
+    ComponentStorage, ComponentWorkloadStorage, Context, EnvironmentStorage,
+    FormationRevisionStorage, FormationStorage, WorkloadStorage,
+};
 use weft_types::architecture::obligations::AssignWorkloadBehavior;
 use weft_types::architecture::{
     AssignWorkload, AssignWorkloadOutcome, ComponentWorkloadData, ComponentWorkloadSnapshot,
     ComponentWorkloadState, EnvironmentState, EnvironmentStateConflict, FormationState,
     FormationStateConflict, NoSuchComponent, NoSuchEnvironment, NoSuchFormation, NoSuchRevision,
     NoSuchWorkload, WorkloadAlreadyAssigned, WorkloadAssigned,
-};
-use weft_types::behaviour::{
-    ComponentStorage, ComponentWorkloadStorage, Context, EnvironmentStorage,
-    FormationRevisionStorage, FormationStorage, WorkloadStorage,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;

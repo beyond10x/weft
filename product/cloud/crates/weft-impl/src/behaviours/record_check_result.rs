@@ -19,7 +19,7 @@
 //! 5. `observed`: any other result of a `Starting` or `Running` instance, which changes nothing;
 //! 6. `other-state` otherwise.
 
-use weft_types::behaviour::InstanceStorage;
+use crate::behaviour::InstanceStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::RecordCheckResultBehavior;
 use weft_types::workloads::{

@@ -13,7 +13,7 @@
 //!    `restarted`: the move `restart` to `Running`, one restart more, the input's count, wait and
 //!    reason, and `ProcessRestarted` (with `ProcessBackingOff` in `backing-off`).
 
-use weft_types::behaviour::LocalProcessStorage;
+use crate::behaviour::LocalProcessStorage;
 use weft_types::node::obligations::RestartProcessBehavior;
 use weft_types::node::BackoffOutOfRange;
 use weft_types::node::{

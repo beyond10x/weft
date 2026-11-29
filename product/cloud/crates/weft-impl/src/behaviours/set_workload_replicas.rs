@@ -15,7 +15,7 @@
 //! Invoked by the hand-run binding `r1-set-workload-replicas`, which acts in the scope of the
 //! `ReleaseStepStarted` it delivers ([`crate::bindings`]).
 
-use weft_types::behaviour::{Context, ServiceStorage, WorkloadStorage};
+use crate::behaviour::{Context, ServiceStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::SetWorkloadReplicasBehavior;
 use weft_types::workloads::{

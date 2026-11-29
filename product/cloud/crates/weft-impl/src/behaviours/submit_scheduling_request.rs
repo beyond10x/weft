@@ -19,7 +19,7 @@
 //! rule); `weft.scheduling.PlaceInstance` ties the request to its tenant, its formation (through
 //! `weft.architecture.ComponentWorkload`) and its cluster when the scheduler places it.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     Context, GangStorage, InstanceStorage, PriorityClassStorage, SchedulingRequestStorage,
     ScopeStorage, WorkloadStorage,
 };

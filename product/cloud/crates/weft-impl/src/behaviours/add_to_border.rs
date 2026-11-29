@@ -12,12 +12,12 @@
 //! 4. `bordered` otherwise: the component reads `on_border`, and `ComponentBordered`. A component
 //!    already on the border is bordered again, unchanged.
 
+use crate::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::architecture::obligations::AddToBorderBehavior;
 use weft_types::architecture::{
     AddToBorder, AddToBorderOutcome, ComponentBordered, FormationState, FormationStateConflict,
     NoSuchComponent, NoSuchFormation,
 };
-use weft_types::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::obligation::UnmetObligation;
 
 use crate::Ports;

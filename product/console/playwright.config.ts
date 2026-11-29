@@ -19,7 +19,7 @@ const port = Number(process.env.CONSOLE_E2E_PORT);
 
 export default defineConfig({
   testDir: 'e2e',
-  testMatch: 'consoles.spec.ts',
+  testMatch: ['consoles.spec.ts', 'live.spec.ts'],
   timeout: 60_000,
   globalTimeout: 100_000,
   expect: { timeout: 10_000 },
@@ -40,6 +40,8 @@ export default defineConfig({
     command: `node e2e/server.mjs ${port} ../../target/console/dist`,
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,
+    // Fixture data, whatever the shell sets: no control host (build/control-host.ts).
+    env: { WEFT_CONTROL_URL: '' },
     timeout: 15_000,
   },
 });

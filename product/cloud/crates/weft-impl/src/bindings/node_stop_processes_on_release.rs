@@ -13,9 +13,9 @@
 //! refusal and an unmet obligation. The held form of `AssignmentReleased` is the one of
 //! `node-close-endpoint-on-release`.
 
+use crate::behaviour::LocalProcessStorage;
 use serde_json::Value;
 use weft_system::SystemEvent;
-use weft_types::behaviour::LocalProcessStorage;
 use weft_types::node::{
     LocalProcessState, StopAssignmentProcesses, StopAssignmentProcessesOutcome,
 };

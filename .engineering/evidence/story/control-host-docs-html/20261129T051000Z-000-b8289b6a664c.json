@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T05:10:00Z",
+  "actor": "human:operator",
+  "artifact": "story:control-host-docs-html",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, relayed by cloudspec on 2026-11-29: /docs shows raw text in a browser; render HTML, keep Markdown for tools"
+  }
+}

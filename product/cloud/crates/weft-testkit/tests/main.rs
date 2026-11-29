@@ -10,6 +10,7 @@ mod job_run;
 mod machine_failure;
 mod model_gateway_host;
 mod network;
+mod node_devices;
 mod node_records;
 mod parts_by_kind;
 mod placement;
@@ -542,7 +543,7 @@ mod control_host {
         /// host answers `a b` before `a`, and the memory store `a` before `a b`.
         #[test]
         fn zones_read_back_in_the_order_of_the_generated_memory_store() {
-            use weft_types::behaviour::ZoneStorage;
+            use weft_impl::behaviour::ZoneStorage;
             use weft_types::infrastructure::{ZoneData, ZoneSnapshot, ZoneState};
 
             let host = ControlHost::start();
@@ -858,7 +859,7 @@ mod node_channel_adversary {
 
     /// The `cpu` amounts of the capacity reports of `node_id`, in the order the store keeps them.
     fn reported_cpus(process: &InProcess, node_id: &str) -> Vec<i64> {
-        use weft_types::behaviour::NodeCapacityStorage;
+        use weft_impl::behaviour::NodeCapacityStorage;
         NodeCapacityStorage::list(&process.ports())
             .into_iter()
             .filter(|row| row.data.node_id.0 .0 == node_id)
@@ -1153,9 +1154,9 @@ mod node_channel_adversary {
 mod definitions {
     use serde_json::{json, Value};
     use weft_client::Expect;
+    use weft_impl::behaviour::EnvironmentStorage;
     use weft_testkit::steps::{self, input};
     use weft_testkit::ControlHost;
-    use weft_types::behaviour::EnvironmentStorage;
     use weft_types::primitives::Uuid;
     use weft_types::shared::EnvironmentId;
 
@@ -1337,15 +1338,15 @@ mod definitions {
 
         use serde_json::{json, Value};
         use weft_client::Client;
-        use weft_impl::context::mint;
-        use weft_impl::Ports;
-        use weft_testkit::steps::{self, input, Definitions, Path};
-        use weft_types::behaviour::{
+        use weft_impl::behaviour::{
             AccountStorage, ArtifactStorage, ClusterStorage, ComponentStorage,
             ComponentWorkloadStorage, EnvironmentStorage, FormationRevisionStorage,
             FormationStorage, QuotaStorage, RuntimeStorage, ScopeStorage, ServiceStorage,
             WorkloadStorage,
         };
+        use weft_impl::context::mint;
+        use weft_impl::Ports;
+        use weft_testkit::steps::{self, input, Definitions, Path};
         use weft_types::primitives::Uuid;
         use weft_types::shared::{
             AccountId, ArtifactDigest, ClusterId, ComponentId, ComponentWorkloadId, EnvironmentId,
@@ -2896,10 +2897,8 @@ mod definitions {
         /// shape/settings agreement.
         mod adversary {
             use serde_json::{json, Value};
+            use weft_impl::behaviour::{FormationRevisionStorage, ServiceStorage, WorkloadStorage};
             use weft_testkit::steps;
-            use weft_types::behaviour::{
-                FormationRevisionStorage, ServiceStorage, WorkloadStorage,
-            };
             use weft_types::primitives::Uuid;
             use weft_types::shared::{
                 ArtifactDigest, ComponentName, FormationRevisionId, IsolationLevel, ServiceId,

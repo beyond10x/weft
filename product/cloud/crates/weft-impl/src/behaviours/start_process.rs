@@ -10,7 +10,7 @@
 //! 3. `started`: a `Running` `LocalProcess` with the instance's restart policy, no restart yet,
 //!    started now, and `LocalProcessStarted`.
 
-use weft_types::behaviour::{AssignmentStorage, InstanceStorage, LocalProcessStorage};
+use crate::behaviour::{AssignmentStorage, InstanceStorage, LocalProcessStorage};
 use weft_types::node::obligations::StartProcessBehavior;
 use weft_types::node::{
     AssignmentNotHeld, InstanceNotFound, LocalProcessData, LocalProcessSnapshot,

@@ -309,6 +309,7 @@ mod join {
                         gpu_passthrough: None,
                     },
                     deployer: None,
+                    devices: Vec::new(),
                 })
             }
         }
@@ -393,6 +394,7 @@ mod join {
                         gpu_passthrough: Some(false),
                     },
                     deployer: None,
+                    devices: Vec::new(),
                 })
             }
         }
@@ -797,6 +799,7 @@ mod follow {
                         gpu_passthrough: Some(false),
                     },
                     deployer: None,
+                    devices: Vec::new(),
                 })
             }
         }

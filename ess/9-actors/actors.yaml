@@ -103,8 +103,9 @@ actors:
       - weft.identity.FinishKeyRotation
       - weft.identity.RetireTrustDomain
       - weft.identity.RevokeIdentityDocument
-      # secrets: registers backends only; reads no secret value.
+      # secrets: registers and retires backends only; reads no secret value.
       - weft.secrets.RegisterSecretBackend
+      - weft.secrets.RetireSecretBackend # cloudspec 2dd4ca8 (story:secrets-refined)
       # deployments
       - weft.deployments.RegisterTranslator
       - weft.deployments.RetireTranslator
@@ -219,6 +220,13 @@ actors:
       # Disable and Revoke?
       - weft.secrets.DisableSecretVersion
       - weft.secrets.RevokeSecretGrant
+      # cloudspec 2dd4ca8 (story:secrets-refined): deleting a secret, destroying a disabled
+      # version, moving a secret to another backend and the deadline of a rotation. Taken (deny by
+      # default, as for Disable and Revoke above): TenantOwner only.
+      - weft.secrets.DeleteSecret
+      - weft.secrets.DestroySecretVersion
+      - weft.secrets.MoveSecret
+      - weft.secrets.SetVersionDeadline
       # metering
       - weft.limits.SetDeadline
       - weft.limits.ChangeDeadline
@@ -1098,6 +1106,9 @@ actors:
       # draft's own ControlPlane line and secrets.yaml ("this command is the control plane's
       # decision") give it to ControlPlane. Taken: ControlPlane only (deny by default).
       - weft.secrets.DeliverSecret
+      # cloudspec 2dd4ca8 (story:secrets-refined): a version whose deadline has passed, by the
+      # control plane's clock.
+      - weft.secrets.DisableDueVersion
       # catalog: every Report*.
       - weft.services.ReportServiceInstanceReady
       - weft.services.ReportServiceInstanceDegraded

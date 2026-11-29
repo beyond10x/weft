@@ -48,7 +48,7 @@
 
 use std::collections::HashMap;
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     AccountStorage, BindingStorage, ClaimStorage, ClusterNodePoolStorage, ClusterStorage,
     ComponentWorkloadStorage, DeviceStorage, InstanceStorage, NodeCapacityStorage,
     NodeSessionStorage, NodeStorage, PlacementDecisionStorage, RuntimeInputsStorage,

@@ -13,7 +13,7 @@
 //!   `superseded`, and every `Open` exec session carried in it is closed now with the same reason;
 //! - `not-open` otherwise.
 
-use weft_types::behaviour::{ExecSessionStorage, NodeSessionStorage};
+use crate::behaviour::{ExecSessionStorage, NodeSessionStorage};
 use weft_types::nodes::obligations::SupersedeNodeSessionBehavior;
 use weft_types::nodes::{
     ExecSessionState, NodeIdentityRefused, NodeSessionState, NodeSessionSuperseded,

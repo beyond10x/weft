@@ -100,7 +100,7 @@ const LogTail: HostComponent = (p) => {
             </label>
           ))}
         </fieldset>
-        <span className="logtail-note"><Icon name="terminal" size={15} /> Recorded lines, fixture mode</span>
+        <span className="logtail-note"><Icon name="terminal" size={15} /> {p.data ? 'Recorded lines, fixture mode' : 'Lines are not read from the control host yet'}</span>
       </div>
       {shown.length ? (
         <div className="logtail-lines" role="log" aria-label="Log lines" tabIndex={0}>

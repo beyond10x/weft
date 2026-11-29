@@ -13,12 +13,12 @@
 //!   the specification);
 //! - `registered` otherwise.
 
+use crate::behaviour::{ArtifactStorage, Context};
 use weft_types::artifacts::obligations::RegisterArtifactBehavior;
 use weft_types::artifacts::{
     ArtifactData, ArtifactExists, ArtifactRegistered, ArtifactSnapshot, ArtifactState,
     ArtifactUnsigned, InvalidAmount, NotFound, RegisterArtifact, RegisterArtifactOutcome,
 };
-use weft_types::behaviour::{ArtifactStorage, Context};
 use weft_types::obligation::UnmetObligation;
 
 use crate::Ports;

@@ -89,6 +89,7 @@ p { margin: 0; }
   padding: 0.15rem 0.55rem; border: 1px dashed var(--color-line); border-radius: var(--radius-pill);
 }
 .env-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--color-warning); }
+.env-live .env-dot { background: var(--color-accent); }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; }
 .avatar {
   display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 50%;

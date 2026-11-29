@@ -10,9 +10,9 @@
 //! none changes no row. Retries every refusal and an unmet obligation, as declared. The held
 //! form of `InstanceExited` is the one of `job-task-succeeded-on-exit`.
 
+use crate::behaviour::LogStreamStorage;
 use serde_json::Value;
 use weft_system::SystemEvent;
-use weft_types::behaviour::LogStreamStorage;
 use weft_types::observability::{CloseInstanceLogStreams, LogStreamState};
 use weft_types::shared::InstanceId;
 

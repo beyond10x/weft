@@ -12,7 +12,7 @@
 //!    member for `each: changed`); the edge keeps one backend per instance (`known` of
 //!    `RecordBackendReady`), so the others it would name do not occur.
 
-use weft_types::behaviour::RouteBackendStorage;
+use crate::behaviour::RouteBackendStorage;
 use weft_types::edge::obligations::RemoveBackendBehavior;
 use weft_types::edge::{
     BackendNotFound, BackendSetChanged, RemoveBackend, RemoveBackendOutcome, RouteBackendState,

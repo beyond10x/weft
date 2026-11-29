@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{InstanceStorage, WorkloadStorage};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::{Ports, Row};
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
@@ -27,7 +28,6 @@ use weft_platform::Refusal;
 use weft_testkit::cloudspec;
 use weft_testkit::steps::{self, NODE_AGENT};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{InstanceStorage, WorkloadStorage};
 use weft_types::nodes::{AssignmentData, AssignmentSnapshot, AssignmentState, DesiredState};
 use weft_types::primitives::Uuid;
 use weft_types::shared::{
@@ -63,6 +63,7 @@ impl NodeFacts for Node {
                 gpu_passthrough: Some(false),
             },
             deployer: None,
+            devices: Vec::new(),
         })
     }
 }

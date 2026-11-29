@@ -8,7 +8,7 @@
 //!   replica count and workload sent (`story:release-later-steps`: the workload a rollout step
 //!   rolls out, so the ReleaseController starts the step from its row).
 
-use weft_types::behaviour::{ReleaseStepStorage, ReleaseStorage};
+use crate::behaviour::{ReleaseStepStorage, ReleaseStorage};
 use weft_types::deployments::obligations::AddReleaseStepBehavior;
 use weft_types::deployments::{
     AddReleaseStep, AddReleaseStepOutcome, InvalidReplicas, InvalidStepPosition, NotFound,

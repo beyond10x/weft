@@ -108,7 +108,7 @@ impl crate::Ports {
     }
 }
 
-impl weft_types::behaviour::Context for crate::Ports {
+impl crate::behaviour::Context for crate::Ports {
     fn caller_account_id(&self) -> Option<shared::AccountId> {
         self.context()
             .caller
@@ -231,7 +231,7 @@ impl weft_types::behaviour::Context for crate::Ports {
 
     fn external(
         &mut self,
-        command: weft_types::behaviour::ExternalCommand<'_>,
+        command: crate::behaviour::ExternalCommand<'_>,
         outcome: &'static str,
     ) -> bool {
         let placement = self.context().placement;

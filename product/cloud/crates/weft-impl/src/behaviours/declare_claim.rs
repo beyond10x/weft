@@ -16,7 +16,7 @@
 //!    `quota-exceeded` (usage against a quota is metering's, a higher layer);
 //! 5. `declared` otherwise: a `Pending` claim bound to nothing, and `ClaimDeclared`.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     BucketStorage, ClaimStorage, Context, FilesystemStorage, ResourceClassStorage, VolumeStorage,
 };
 use weft_types::claims::obligations::DeclareClaimBehavior;

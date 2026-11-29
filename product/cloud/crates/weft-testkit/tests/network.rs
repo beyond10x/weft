@@ -23,12 +23,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::{ClaimStorage, ComponentStorage, InstanceStorage, WorkloadStorage};
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
 use weft_platform::local::stub::StubWorkloads;
 use weft_testkit::cloudspec;
 use weft_testkit::steps::OPERATOR;
-use weft_types::behaviour::{ClaimStorage, ComponentStorage, InstanceStorage, WorkloadStorage};
 use weft_types::claims::ClaimHolder;
 use weft_types::primitives::Uuid;
 use weft_types::shared::{InstanceId, NodeId};

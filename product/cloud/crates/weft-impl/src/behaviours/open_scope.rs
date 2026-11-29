@@ -8,7 +8,7 @@
 //! scope named by the account's identity; `weft.accounts.RecordAccountScope` records the
 //! identity answered here on the account.
 
-use weft_types::behaviour::ScopeStorage;
+use crate::behaviour::ScopeStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::scope::obligations::OpenScopeBehavior;

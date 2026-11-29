@@ -8,10 +8,10 @@
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::{ClaimStorage, ComponentStorage, WorkloadStorage};
 use weft_impl::Ports;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{ClaimStorage, ComponentStorage, WorkloadStorage};
 use weft_types::workloads::{
     CheckKind, CheckRole, EnvironmentFile, Limits, Upgrade, UpgradeKind, WorkloadData,
 };
