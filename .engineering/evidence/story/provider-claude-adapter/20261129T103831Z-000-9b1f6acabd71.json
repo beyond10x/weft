@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T10:38:31Z",
+  "actor": "human:operator",
+  "artifact": "story:provider-claude-adapter",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#63, merged 17611f5; main Gate run 46252371108 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46252371108"
+  }
+}
