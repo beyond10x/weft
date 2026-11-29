@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T10:40:00Z",
+  "actor": "human:operator",
+  "artifact": "story:local-weft-secret-delivery",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's choice of the local secret store (D1=A, relayed by cloudspec 2026-11-29); the operator's standing order to decide implementation forks"
+  }
+}
