@@ -58,6 +58,7 @@ impl CreateGroupBehavior for Ports {
                     name: input.name.clone(),
                     summary: input.summary,
                     parent: input.parent,
+                    tier: input.tier,
                 },
             },
         );
