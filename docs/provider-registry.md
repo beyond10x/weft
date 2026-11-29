@@ -135,12 +135,15 @@ count does not show there.
 | `base_url` | `https://api.runpod.io/graphql` | Where the queries and mutations go. |
 | `image` | `vllm/vllm-openai:v0.29.0` | The image a pod serves its model with. No spaces, quotes or control characters. |
 | `cloud_type` | (none) | Only `SECURE` is accepted. Any other value is refused at start. |
+| `pods` | none | The pods the model gateway routes a model to. See [Pod routes and scale-down](#pod-routes-and-scale-down). |
+| `scale_down` | disabled | Whether the gateway stops an idle pod and resumes it on a request. See [Pod routes and scale-down](#pod-routes-and-scale-down). |
 
 ### Pods
 
 `story:runpod-secure-pods`. The adapter can start, stop and remove an on-demand pod that serves one
 model (`Runpod::start_pod`, `stop_pod`, `terminate_pod`). No gateway route and no control host
-command calls these functions yet. A start costs money, and a live start needs the owner's word.
+command starts or removes a pod. The gateway's scale-down stops and resumes a pod the operator
+named (below). A start costs money, and a live start needs the owner's word.
 
 | Call | Mutation |
 |---|---|
@@ -169,6 +172,67 @@ above. It does not show:
 - that `dockerArgs` reaches the image's entrypoint (`vllm serve`) as its arguments.
 
 Neither was checked against a live pod.
+
+### Pod routes and scale-down
+
+`story:runpod-idle-scale-down`. The operator names pods that exist already; weft creates none. The
+model gateway (`--providers <file>`) routes each pod's model to the pod:
+
+```yaml
+- name: runpod
+  adapter: runpod
+  contributes: [machines]
+  secret: runpod-api-key
+  settings:
+    pods:
+      - {id: abc123xyz, model: Qwen/Qwen2.5-7B-Instruct@1}
+    scale_down: {enabled: true, idle_seconds: 900, resume_seconds: 300}
+```
+
+| Field of a pod | Required | Means |
+|---|---|---|
+| `id` | yes | Runpod's id of the pod: letters, digits, `-` and `_`. No two pods of an entry name the same id. |
+| `model` | yes | The model the pod serves, `<name>@<version>`. The gateway calls the pod with `<name>` as the model. No two pods of an entry serve the same model. |
+| `base_url` | no | The pod's OpenAI-compatible API. Default `https://<id>-8000.proxy.runpod.net/v1`, Runpod's proxy of port 8000. |
+| `gpu_count` | no | The GPUs a resume asks for, default 1. |
+
+| Setting of `scale_down` | Default | Means |
+|---|---|---|
+| `enabled` | `false` | Whether the gateway stops and resumes the entry's pods. |
+| `idle_seconds` | (none) | A positive whole number, required when `enabled` is true: the seconds with no request after which a pod is stopped. |
+| `resume_seconds` | 300 | How long a request for a stopped pod waits for it to answer. |
+
+A key either level does not know is refused at start, and so is `enabled: true` without
+`idle_seconds`.
+
+- The gateway calls `POST <endpoint>/chat/completions` with no credential, as it calls the local
+  runtime. A local route wins over a pod route, and a pod route over a pool member of the same
+  model. `/models` lists the model as `hosted`, and `/stats` counts its requests under the route
+  `hosted`. A pod that fails answers `502` `pod_failed`.
+- With `scale_down` enabled, one thread checks each pod every 200 ms. A pod that no request called
+  for `idle_seconds` is stopped with `podStop`. It is never terminated, so its volume stays.
+- The gateway does not take a pod to be running. When it starts, it reads each pod's state once
+  with the read-only query `pod(input: {podId}) { id desiredStatus }` (one line `pod_status`). A pod
+  that reads `EXITED` counts as stopped. If the read fails, or says anything else, the pod counts as
+  running until a request finds it down.
+- A request for a stopped pod sends `podResume(input: {podId, gpuCount})` once, however many
+  requests wait. Each request then waits until `GET <endpoint>/models` answers `200`, at most
+  `resume_seconds` from its arrival. Past that it answers `503` `pod_starting`. A resume that
+  Runpod refuses answers `502` `pod_failed`, and the next request tries again.
+- A request whose call finds the pod down takes the same resume path and calls the pod once more,
+  instead of answering `pod_failed`. Down means no connection, or an answer `502`, `503` or `404`
+  (what Runpod's proxy answers for a pod that does not run), while the pod does not answer
+  `GET <endpoint>/models`. The line `pod_down` names it.
+- Each stop and each resume is one line on the gateway's standard error: `pod_stopped` or
+  `pod_resumed`, with the pod id, the model, the reason (`idle` or `request`) and the idle seconds.
+- The Runpod key is the gateway's environment variable of the entry's `secret`, the name in upper
+  snake case (`runpod-api-key` is `RUNPOD_API_KEY`). Without it a stop or resume fails, and the line
+  `pod_stop_failed` or `pod_resume_failed` names the variable.
+- Without `scale_down`, or with `enabled: false`, the gateway never calls Runpod.
+
+Not verified against Runpod (documentation only): the input of `podResume`, the status query
+`pod(input: {podId})`, the proxy URL form and the proxy's answers for a pod that does not run. No
+live pod was read, stopped or resumed.
 
 ## Claude
 

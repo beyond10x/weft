@@ -1,0 +1,685 @@
+//! `story:runpod-idle-scale-down`: the runpod provider entry names `pods` (a pod id and the model
+//! `<name>@<version>` it serves) and `scale_down` (`enabled`, `idle_seconds`, `resume_seconds`).
+//! The gateway routes a pod's model to the pod's OpenAI-compatible endpoint; with `scale_down`
+//! enabled it stops the pod (`podStop`) after `idle_seconds` without a request, and a request for a
+//! stopped pod resumes it (`podResume`) once and waits for it. Without `scale_down`, or with
+//! `enabled: false`, it never stops or resumes a pod. No pod is created.
+//!
+//! Runpod's GraphQL API is a stub of this test process on loopback ([`Runpod`]), and so is the pod
+//! ([`Pod`]): it answers only while it is up, which a `podStop` ends and a `podResume` starts again
+//! after a delay. No request leaves loopback; no model is called.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use weft_platform::providers::{parse_config, runpod};
+use weft_testkit::http_json;
+use weft_testkit::local_runtime_stub::LocalStub;
+use weft_testkit::TempDir;
+
+use crate::model_gateway_host::{get, post, Program, GATEWAY, POOL};
+
+/// The name of the Runpod key in the providers file, and the gateway's variable of it.
+const SECRET_NAME: &str = "runpod-test-key";
+const SECRET_VARIABLE: &str = "RUNPOD_TEST_KEY";
+const SECRET_VALUE: &str = "runpod-value-5c1e";
+
+/// The pod: up while it serves, a recorder of its chat calls.
+struct Pod {
+    up: Arc<AtomicBool>,
+    chat: Arc<LocalStub>,
+    /// The chat calls it got while it was not up.
+    chat_while_down: Arc<AtomicUsize>,
+    base_url: String,
+}
+
+impl Pod {
+    /// A pod on loopback, up or not: its `/v1/models` answers `200` and its
+    /// `/v1/chat/completions` a completion while it is up, and every path `502` while it is not,
+    /// as Runpod's proxy answers for a pod that is not running.
+    fn start(up: bool) -> Self {
+        let up = Arc::new(AtomicBool::new(up));
+        let chat = Arc::new(LocalStub::new());
+        let chat_while_down = Arc::new(AtomicUsize::new(0));
+        let (served_up, served_chat, served_down) = (
+            Arc::clone(&up),
+            Arc::clone(&chat),
+            Arc::clone(&chat_while_down),
+        );
+        let address = http_json::serve("127.0.0.1:0", move |request| {
+            if !served_up.load(Ordering::SeqCst) {
+                if request.method == "POST" {
+                    served_down.fetch_add(1, Ordering::SeqCst);
+                }
+                return http_json::Response::json(502, &json!({"error": "pod not running"}));
+            }
+            match (request.method.as_str(), request.path.as_str()) {
+                ("GET", "/v1/models") => http_json::Response::json(
+                    200,
+                    &json!({"object": "list", "data": [{"id": "m", "object": "model"}]}),
+                ),
+                _ => served_chat.route(request),
+            }
+        })
+        .expect("the pod stub listens");
+        Self {
+            up,
+            chat,
+            chat_while_down,
+            base_url: format!("http://{address}/v1"),
+        }
+    }
+}
+
+/// What the Runpod stub does after a `podResume`.
+#[derive(Debug, Clone, Copy)]
+enum Resume {
+    /// The pod is up after this delay.
+    After(Duration),
+    /// The pod never comes up.
+    Never,
+}
+
+/// What the Runpod stub answers to the pod's status query.
+#[derive(Debug, Clone, Copy)]
+enum Status {
+    /// The pod's state: `RUNNING` while it is up, `EXITED` while it is not.
+    FromPod,
+    /// `RUNNING`, whether the pod is up or not.
+    AlwaysRunning,
+}
+
+/// The Runpod stub: records the GraphQL text of each request with the bearer [`SECRET_VALUE`],
+/// answers the status query `pod(input: {podId})` as [`Status`] says, `podStop` (and takes the pod
+/// down) and `podResume` (and brings it up as [`Resume`] says), and refuses anything else.
+struct Runpod {
+    url: String,
+    queries: Arc<Mutex<Vec<String>>>,
+}
+
+impl Runpod {
+    fn start(pod: &Pod, resume: Resume) -> Self {
+        Self::start_with(pod, resume, Status::FromPod)
+    }
+
+    fn start_with(pod: &Pod, resume: Resume, status: Status) -> Self {
+        let queries = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&queries);
+        let up = Arc::clone(&pod.up);
+        let address = http_json::serve("127.0.0.1:0", move |request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            let query = body["query"].as_str().unwrap_or_default().to_owned();
+            let bearer = format!("Bearer {SECRET_VALUE}");
+            if request.header("authorization") != Some(bearer.as_str()) {
+                return http_json::Response::json(
+                    401,
+                    &json!({"errors": [{"message": "Unauthorized"}]}),
+                );
+            }
+            seen.lock().expect("the record locks").push(query.clone());
+            let answer = if query.contains("podStop") {
+                up.store(false, Ordering::SeqCst);
+                json!({"data": {"podStop": {"id": "pod-a", "desiredStatus": "EXITED"}}})
+            } else if query.contains("podResume") {
+                if let Resume::After(delay) = resume {
+                    let up = Arc::clone(&up);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        up.store(true, Ordering::SeqCst);
+                    });
+                }
+                json!({"data": {"podResume": {"id": "pod-a", "desiredStatus": "RUNNING"}}})
+            } else if query.contains("pod(input:") {
+                let running = match status {
+                    Status::FromPod => up.load(Ordering::SeqCst),
+                    Status::AlwaysRunning => true,
+                };
+                let desired = if running { "RUNNING" } else { "EXITED" };
+                json!({"data": {"pod": {"id": "pod-a", "desiredStatus": desired}}})
+            } else {
+                return http_json::Response::json(
+                    400,
+                    &json!({"errors": [{"message": "unknown query"}]}),
+                );
+            };
+            http_json::Response::json(200, &answer)
+        })
+        .expect("the Runpod stub listens");
+        Self {
+            url: format!("http://{address}/graphql"),
+            queries,
+        }
+    }
+
+    fn queries(&self) -> Vec<String> {
+        self.queries.lock().expect("the record locks").clone()
+    }
+
+    /// How many of the queries name `mutation`.
+    fn count(&self, mutation: &str) -> usize {
+        self.queries()
+            .iter()
+            .filter(|query| query.contains(mutation))
+            .count()
+    }
+
+    /// Waits up to `limit` until `mutation` was sent `n` times.
+    fn wait_for(&self, mutation: &str, n: usize, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while self.count(mutation) < n {
+            assert!(
+                Instant::now() < deadline,
+                "{mutation} not sent {n} times within {limit:?}: {:?}",
+                self.queries()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// No query created a pod.
+    fn assert_no_pod_created(&self) {
+        for query in self.queries() {
+            assert!(
+                !query.contains("podFindAndDeployOnDemand") && !query.contains("podTerminate"),
+                "{query}"
+            );
+        }
+    }
+}
+
+/// A runpod entry named `name` whose queries go to `runpod` and whose pod `pod-a` serves `model`
+/// at `pod`, with `scale_down` when it is not null.
+fn entry(name: &str, runpod: &Runpod, model: &str, pod: &Pod, scale_down: &Value) -> Value {
+    let mut settings = json!({
+        "base_url": runpod.url,
+        "pods": [{"id": "pod-a", "model": model, "base_url": pod.base_url}],
+    });
+    if !scale_down.is_null() {
+        settings["scale_down"] = scale_down.clone();
+    }
+    json!({
+        "name": name, "adapter": "runpod", "contributes": ["machines"],
+        "secret": SECRET_NAME, "settings": settings,
+    })
+}
+
+/// A pool with no member and a gateway over the providers file of `entries`, the Runpod key in
+/// its environment.
+struct Host {
+    dir: TempDir,
+    _pool: Program,
+    gateway: Program,
+}
+
+impl Host {
+    fn start(entries: &[Value]) -> Self {
+        let dir = TempDir::new();
+        let providers = dir.path().join("providers.json");
+        std::fs::write(&providers, Value::from(entries.to_vec()).to_string())
+            .expect("the providers file writes");
+        let members = dir.path().join("members.json");
+        std::fs::write(&members, "[]").expect("the members file writes");
+        let pool = Program::start(
+            POOL,
+            &words(&[
+                "--listen",
+                "127.0.0.1:0",
+                "--members",
+                &members.display().to_string(),
+            ]),
+            &[],
+            dir.path().join("pool.log"),
+        );
+        let gateway = Program::start(
+            GATEWAY,
+            &words(&[
+                "--listen",
+                "127.0.0.1:0",
+                "--pool",
+                &pool.url(),
+                "--provider",
+                "http://127.0.0.1:9",
+                "--providers",
+                &providers.display().to_string(),
+            ]),
+            &[(SECRET_VARIABLE, SECRET_VALUE)],
+            dir.path().join("gateway.log"),
+        );
+        Self {
+            dir,
+            _pool: pool,
+            gateway,
+        }
+    }
+
+    fn invoke(&self, model: &str, input: &str) -> (u16, Value) {
+        let (name, version) = model.rsplit_once('@').expect("<name>@<version>");
+        post(
+            &self.gateway.url(),
+            "/invoke",
+            &json!({"model": name, "version": version, "input": input}),
+        )
+    }
+
+    fn log(&self) -> String {
+        let path: PathBuf = self.dir.path().join("gateway.log");
+        std::fs::read_to_string(path).expect("the gateway log reads")
+    }
+}
+
+fn words(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| word.to_string()).collect()
+}
+
+/// The lines of `log` that start with `word`.
+fn lines<'a>(log: &'a str, word: &str) -> Vec<&'a str> {
+    log.lines().filter(|line| line.starts_with(word)).collect()
+}
+
+/// Acceptance 1: a request for the pod's model is answered through the pod (its `<name>` as the
+/// model of the chat call, no Runpod key sent to the pod), counted in `/stats` and listed in
+/// `/models`; after `idle_seconds` (1 s) without a request the Runpod stub records one `podStop`
+/// of that pod, and one log line names the pod, the model, the reason and the idle time.
+#[test]
+fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
+    let pod = Pod::start(true);
+    let runpod = Runpod::start(&pod, Resume::Never);
+    let host = Host::start(&[entry(
+        "runpod",
+        &runpod,
+        "m@1",
+        &pod,
+        &json!({"enabled": true, "idle_seconds": 1}),
+    )]);
+
+    let (status, answer) = host.invoke("m@1", "hello pod");
+    assert_eq!(status, 200, "invoke: {answer}");
+    assert_eq!(answer["output"], "local:hello pod", "{answer}");
+    let calls = pod.chat.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0].model, "m",
+        "the pod is called with the model's name"
+    );
+    assert_eq!(calls[0].authorization, None, "no key goes to the pod");
+
+    let (status, models) = get(&host.gateway.url(), "/models");
+    assert_eq!(status, 200, "{models}");
+    assert_eq!(
+        models,
+        json!({"models": [{"name": "m", "version": "1", "upstream": "hosted"}]})
+    );
+    let (status, stats) = get(&host.gateway.url(), "/stats");
+    assert_eq!(status, 200, "{stats}");
+    assert_eq!(stats["by_route"]["hosted"]["success"], 1, "{stats}");
+    assert_eq!(stats["recent"][0]["model"], "m@1", "{stats}");
+
+    runpod.wait_for("podStop", 1, Duration::from_secs(5));
+    // A second idle period passes: the stopped pod is not stopped again.
+    std::thread::sleep(Duration::from_millis(1500));
+    let queries = runpod.queries();
+    assert_eq!(runpod.count("podStop"), 1, "{queries:?}");
+    assert_eq!(runpod.count("podResume"), 0, "{queries:?}");
+    // The status read at start (if any) comes first; the one stop names the pod.
+    let stop = queries
+        .iter()
+        .find(|query| query.contains("podStop"))
+        .expect("a stop");
+    assert!(
+        stop.contains(r#"podStop(input: {podId: "pod-a"})"#),
+        "{stop}"
+    );
+    runpod.assert_no_pod_created();
+
+    let log = host.log();
+    let stopped = lines(&log, "pod_stopped");
+    assert_eq!(stopped.len(), 1, "{log}");
+    assert!(
+        stopped[0].contains("pod=pod-a model=m@1 reason=idle idle_seconds=1"),
+        "{log}"
+    );
+    for secret in [SECRET_VALUE, "hello pod"] {
+        assert!(!log.contains(secret), "the log holds {secret:?}: {log}");
+    }
+}
+
+/// Acceptance 2: a request for a stopped pod sends one `podResume` (with the pod's id and its GPU
+/// count), waits until the pod answers, and is answered; two concurrent requests share the one
+/// resume. One log line names the resume.
+#[test]
+fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
+    let pod = Pod::start(true);
+    let runpod = Runpod::start(&pod, Resume::After(Duration::from_millis(500)));
+    let host = Arc::new(Host::start(&[entry(
+        "runpod",
+        &runpod,
+        "m@1",
+        &pod,
+        &json!({"enabled": true, "idle_seconds": 1, "resume_seconds": 10}),
+    )]));
+    // No request: the pod is stopped after its idle time.
+    runpod.wait_for("podStop", 1, Duration::from_secs(5));
+    assert!(!pod.up.load(Ordering::SeqCst));
+
+    let started = Instant::now();
+    let threads: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|input| {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || host.invoke("m@1", input))
+        })
+        .collect();
+    for thread in threads {
+        let (status, answer) = thread.join().expect("the request thread ends");
+        assert_eq!(status, 200, "invoke: {answer}");
+    }
+    assert!(
+        started.elapsed() >= Duration::from_millis(500),
+        "answered before the pod was up"
+    );
+    let queries = runpod.queries();
+    assert_eq!(runpod.count("podResume"), 1, "{queries:?}");
+    let resume = queries
+        .iter()
+        .find(|query| query.contains("podResume"))
+        .expect("a resume");
+    assert!(
+        resume.contains(r#"podResume(input: {podId: "pod-a", gpuCount: 1})"#),
+        "{resume}"
+    );
+    assert_eq!(pod.chat.calls().len(), 2);
+    runpod.assert_no_pod_created();
+
+    let log = host.log();
+    let resumed = lines(&log, "pod_resumed");
+    assert_eq!(resumed.len(), 1, "{log}");
+    assert!(
+        resumed[0].contains("pod=pod-a model=m@1 reason=request idle_seconds="),
+        "{log}"
+    );
+}
+
+/// Acceptance 3: a pod that does not answer within `resume_seconds` (1 s) after its resume gives
+/// `503` with the error `pod_starting`.
+#[test]
+fn a_pod_that_does_not_answer_within_resume_seconds_gives_pod_starting() {
+    let pod = Pod::start(true);
+    let runpod = Runpod::start(&pod, Resume::Never);
+    let host = Host::start(&[entry(
+        "runpod",
+        &runpod,
+        "m@1",
+        &pod,
+        &json!({"enabled": true, "idle_seconds": 1, "resume_seconds": 1}),
+    )]);
+    runpod.wait_for("podStop", 1, Duration::from_secs(5));
+
+    let started = Instant::now();
+    let (status, answer) = host.invoke("m@1", "anyone there");
+    let waited = started.elapsed();
+    assert_eq!(status, 503, "{answer}");
+    assert_eq!(answer, json!({"error": "pod_starting"}));
+    assert!(
+        waited >= Duration::from_secs(1) && waited < Duration::from_secs(5),
+        "{waited:?}"
+    );
+    assert_eq!(runpod.count("podResume"), 1, "{:?}", runpod.queries());
+    assert!(pod.chat.calls().is_empty());
+    runpod.assert_no_pod_created();
+}
+
+/// The gateway does not take a pod to run at start: with `scale_down` enabled it reads the pod's
+/// `desiredStatus` once (`pod(input: {podId})`). A pod that reads `EXITED` is resumed by the first
+/// request (one `podResume`), which waits for it and is answered, without calling the pod while
+/// it is down.
+#[test]
+fn a_pod_that_reads_stopped_at_start_is_resumed_once_by_the_first_request() {
+    let pod = Pod::start(false);
+    let runpod = Runpod::start(&pod, Resume::After(Duration::from_millis(300)));
+    let host = Host::start(&[entry(
+        "runpod",
+        &runpod,
+        "m@1",
+        &pod,
+        &json!({"enabled": true, "idle_seconds": 60, "resume_seconds": 10}),
+    )]);
+    runpod.wait_for("pod(input:", 1, Duration::from_secs(5));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while lines(&host.log(), "pod_status").is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "no pod_status line: {}",
+            host.log()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status_query = runpod
+        .queries()
+        .into_iter()
+        .find(|query| query.contains("pod(input:"))
+        .expect("a status query");
+    assert!(
+        status_query.contains(r#"pod(input: {podId: "pod-a"}) { id desiredStatus }"#),
+        "{status_query}"
+    );
+    assert!(
+        lines(&host.log(), "pod_status")[0].contains("pod=pod-a model=m@1 desired_status=EXITED"),
+        "{}",
+        host.log()
+    );
+
+    let (status, answer) = host.invoke("m@1", "wake up");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["output"], "local:wake up", "{answer}");
+    assert_eq!(runpod.count("podResume"), 1, "{:?}", runpod.queries());
+    assert_eq!(
+        pod.chat_while_down.load(Ordering::SeqCst),
+        0,
+        "the pod was called while it was down"
+    );
+    assert_eq!(lines(&host.log(), "pod_resumed").len(), 1, "{}", host.log());
+    runpod.assert_no_pod_created();
+}
+
+/// The fallback: a pod Runpod reads as `RUNNING` that does not answer (the proxy's `502`) is
+/// resumed instead of failing `pod_failed`: two concurrent requests share one `podResume`, wait
+/// for the pod and are answered.
+#[test]
+fn a_pod_that_does_not_answer_is_resumed_once_instead_of_failing() {
+    let pod = Pod::start(false);
+    let runpod = Runpod::start_with(
+        &pod,
+        Resume::After(Duration::from_millis(300)),
+        Status::AlwaysRunning,
+    );
+    let host = Arc::new(Host::start(&[entry(
+        "runpod",
+        &runpod,
+        "m@1",
+        &pod,
+        &json!({"enabled": true, "idle_seconds": 60, "resume_seconds": 10}),
+    )]));
+    runpod.wait_for("pod(input:", 1, Duration::from_secs(5));
+
+    let threads: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|input| {
+            let host = Arc::clone(&host);
+            std::thread::spawn(move || host.invoke("m@1", input))
+        })
+        .collect();
+    for thread in threads {
+        let (status, answer) = thread.join().expect("the request thread ends");
+        assert_eq!(status, 200, "invoke: {answer}");
+    }
+    assert_eq!(runpod.count("podResume"), 1, "{:?}", runpod.queries());
+    assert_eq!(pod.chat.calls().len(), 2);
+    let log = host.log();
+    assert_eq!(lines(&log, "pod_resumed").len(), 1, "{log}");
+    assert!(lines(&log, "pod_failed").is_empty(), "{log}");
+    runpod.assert_no_pod_created();
+}
+
+/// Acceptance 4: with `scale_down` absent, and with `enabled: false`, no pod is stopped after the
+/// idle time, and a request for a pod that does not answer is not resumed: it fails `502`
+/// `pod_failed`.
+#[test]
+fn without_scale_down_or_with_it_disabled_no_pod_is_stopped_or_resumed() {
+    let absent = Pod::start(true);
+    let disabled = Pod::start(true);
+    let runpod = Runpod::start(&absent, Resume::After(Duration::ZERO));
+    let host = Host::start(&[
+        entry("runpod-absent", &runpod, "a@1", &absent, &Value::Null),
+        entry(
+            "runpod-disabled",
+            &runpod,
+            "d@1",
+            &disabled,
+            &json!({"enabled": false, "idle_seconds": 1}),
+        ),
+    ]);
+    for model in ["a@1", "d@1"] {
+        let (status, answer) = host.invoke(model, "hi");
+        assert_eq!(status, 200, "{model}: {answer}");
+    }
+    std::thread::sleep(Duration::from_millis(2500));
+    for model in ["a@1", "d@1"] {
+        let (status, answer) = host.invoke(model, "still there");
+        assert_eq!(status, 200, "{model}: {answer}");
+    }
+
+    absent.up.store(false, Ordering::SeqCst);
+    disabled.up.store(false, Ordering::SeqCst);
+    for model in ["a@1", "d@1"] {
+        let (status, answer) = host.invoke(model, "down");
+        assert_eq!(status, 502, "{model}: {answer}");
+        assert_eq!(answer, json!({"error": "pod_failed"}), "{model}");
+    }
+    assert_eq!(runpod.queries(), Vec::<String>::new(), "no call to Runpod");
+    let log = host.log();
+    assert!(lines(&log, "pod_stopped").is_empty(), "{log}");
+    assert!(lines(&log, "pod_resumed").is_empty(), "{log}");
+}
+
+/// Acceptance 5: `pods` and `scale_down` are read at load: `enabled: true` without `idle_seconds`
+/// is refused, and so are an `idle_seconds` that is not a positive whole number, a key either
+/// does not know, a pod without an id, a model that is not `<name>@<version>`, a model or pod id
+/// named twice, and a pod `base_url` that is not `http://` or `https://`. Absent, `scale_down` is
+/// disabled with `resume_seconds` 300; a pod without `base_url` is reached through Runpod's proxy.
+#[test]
+fn pods_and_scale_down_are_read_at_load_and_enabled_without_idle_seconds_is_refused() {
+    let with = |settings: Value| {
+        json!([{"name": "runpod", "adapter": "runpod", "contributes": ["machines"],
+            "secret": "s", "settings": settings}])
+        .to_string()
+    };
+    let pods = json!([{"id": "pod-a", "model": "m@1"}]);
+
+    let read = parse_config(&with(json!({"pods": pods}))).expect("pods without scale_down read");
+    let settings = runpod::Settings::read(0, &read[0].settings).expect("the settings read");
+    assert_eq!(settings.pods.len(), 1);
+    assert_eq!(settings.pods[0].id, "pod-a");
+    assert_eq!(settings.pods[0].model, "m@1");
+    assert_eq!(settings.pods[0].gpu_count, 1);
+    assert_eq!(
+        settings.pods[0].endpoint(),
+        "https://pod-a-8000.proxy.runpod.net/v1"
+    );
+    assert_eq!(
+        settings.scale_down,
+        runpod::ScaleDown {
+            enabled: false,
+            idle_seconds: None,
+            resume_seconds: 300
+        }
+    );
+    let read = parse_config(&with(json!({"pods": pods,
+        "scale_down": {"enabled": true, "idle_seconds": 600, "resume_seconds": 120}})))
+    .expect("scale_down reads");
+    let settings = runpod::Settings::read(0, &read[0].settings).expect("the settings read");
+    assert_eq!(
+        settings.scale_down,
+        runpod::ScaleDown {
+            enabled: true,
+            idle_seconds: Some(600),
+            resume_seconds: 120
+        }
+    );
+
+    for (settings, field) in [
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true}}),
+            "settings.scale_down.idle_seconds",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true, "idle_seconds": 0}}),
+            "settings.scale_down.idle_seconds",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true, "idle_seconds": "60"}}),
+            "settings.scale_down.idle_seconds",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true, "idle_seconds": 1.5}}),
+            "settings.scale_down.idle_seconds",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": "yes", "idle_seconds": 60}}),
+            "settings.scale_down.enabled",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true, "idle_seconds": 60, "resume_seconds": 0}}),
+            "settings.scale_down.resume_seconds",
+        ),
+        (
+            json!({"pods": pods, "scale_down": {"enabled": true, "idle_seconds": 60, "terminate": true}}),
+            "settings.scale_down.terminate",
+        ),
+        (
+            json!({"pods": pods, "scale_down": true}),
+            "settings.scale_down",
+        ),
+        (json!({"pods": {"id": "pod-a"}}), "settings.pods"),
+        (json!({"pods": [{"model": "m@1"}]}), "settings.pods[0].id"),
+        (
+            json!({"pods": [{"id": "pod a", "model": "m@1"}]}),
+            "settings.pods[0].id",
+        ),
+        (json!({"pods": [{"id": "pod-a"}]}), "settings.pods[0].model"),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m"}]}),
+            "settings.pods[0].model",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@"}]}),
+            "settings.pods[0].model",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@1", "base_url": "ftp://x"}]}),
+            "settings.pods[0].base_url",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@1", "gpu_count": 0}]}),
+            "settings.pods[0].gpu_count",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@1", "gpu_type_id": "x"}]}),
+            "settings.pods[0].gpu_type_id",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@1"}, {"id": "pod-b", "model": "m@1"}]}),
+            "settings.pods[1].model",
+        ),
+        (
+            json!({"pods": [{"id": "pod-a", "model": "m@1"}, {"id": "pod-a", "model": "n@1"}]}),
+            "settings.pods[1].id",
+        ),
+    ] {
+        let text = with(settings.clone());
+        let refused = parse_config(&text).expect_err(&text);
+        assert_eq!(refused.field, field, "{settings}: {refused}");
+    }
+}
