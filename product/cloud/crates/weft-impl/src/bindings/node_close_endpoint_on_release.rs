@@ -67,18 +67,25 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
     let SystemEvent::NodesAssignmentReleased(released) = event else {
         return None;
     };
+    close(system, &released.assignment_id)
+}
+
+/// `CloseAssignmentEndpointSessions` of `assignment_id`, for this entry and
+/// `node-close-endpoint-on-end`: `None`, invoking nothing, for an assignment with no `Open`
+/// session.
+pub(super) fn close(system: &mut System, assignment_id: &AssignmentId) -> Option<Invoked> {
     let ports = attempt_ports()?;
     let open = LocalEndpointSessionStorage::list(&ports)
         .into_iter()
         .any(|session| {
-            session.data.assignment_id == released.assignment_id
+            &session.data.assignment_id == assignment_id
                 && session.state == LocalEndpointSessionState::Open
         });
     if !open {
         return None;
     }
     let input = CloseAssignmentEndpointSessions {
-        assignment_id: released.assignment_id.clone(),
+        assignment_id: assignment_id.clone(),
     };
     Some(
         match invoke(system, |system| {

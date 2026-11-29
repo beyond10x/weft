@@ -566,7 +566,7 @@ fn parse(raw: &[u8]) -> Result<(u16, Value), String> {
     }
     let rest = &raw[end + 4..];
     let body = if chunked {
-        dechunk(rest)?
+        crate::chunked::decode(rest)?
     } else {
         match length {
             Some(length) if length <= rest.len() => rest[..length].to_vec(),
@@ -577,29 +577,6 @@ fn parse(raw: &[u8]) -> Result<(u16, Value), String> {
     let body =
         serde_json::from_slice(&body).map_err(|error| format!("a body not JSON: {error}"))?;
     Ok((status, body))
-}
-
-fn dechunk(mut rest: &[u8]) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
-    loop {
-        let end = rest
-            .windows(2)
-            .position(|window| window == b"\r\n")
-            .ok_or("a chunk without its size")?;
-        let size = std::str::from_utf8(&rest[..end])
-            .ok()
-            .and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok())
-            .ok_or("a chunk size that is not one")?;
-        rest = &rest[end + 2..];
-        if size == 0 {
-            return Ok(body);
-        }
-        if rest.len() < size + 2 {
-            return Err("a chunk shorter than its size".to_owned());
-        }
-        body.extend_from_slice(&rest[..size]);
-        rest = &rest[size + 2..];
-    }
 }
 
 /// A record of the answer, or an answer outside the contract.

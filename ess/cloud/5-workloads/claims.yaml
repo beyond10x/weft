@@ -192,6 +192,14 @@ entities:
         type: List<weft.shared.DeviceId>
       - name: volume_id
         type: Optional<weft.shared.VolumeId>
+      # story:groups-and-storage-gaps: the filesystem or bucket the binding holds, copied from its
+      # claim by BindClaim, so DeleteFilesystem and DeleteBucket read an Active binding directly.
+      - name: filesystem_id
+        type: Optional<weft.shared.FilesystemId>
+        summary: The filesystem the binding holds, copied from its claim when it is reserved. Absent on a binding of another class and on one reserved before the field; the claim still names the filesystem.
+      - name: bucket_id
+        type: Optional<weft.shared.BucketId>
+        summary: The bucket the binding holds, copied from its claim when it is reserved. Absent on a binding of another class and on one reserved before the field; the claim still names the bucket.
       # A public address, or the domain name a `domain` claim is served under.
       - name: address
         type: Optional<String>
@@ -221,6 +229,16 @@ entities:
         target: weft.resources.Volume
         cardinality: one
         via: volume_id
+      - name: filesystem
+        kind: references
+        target: weft.resources.Filesystem
+        cardinality: one
+        via: filesystem_id
+      - name: bucket
+        kind: references
+        target: weft.resources.Bucket
+        cardinality: one
+        via: bucket_id
     # Two steps, because a created record cannot move other records in the same outcome: the
     # scheduler reserves (BindClaim), then commits (CommitBinding), which takes every unit at once
     # or refuses and takes none.
@@ -295,6 +313,9 @@ errors:
   # weft@6798e7d:ess/3-resources/resources.yaml:258
   - name: weft.claims.BucketNotEmpty
     summary: The bucket still holds objects, so it is not deleted.
+  # story:groups-and-storage-gaps
+  - name: weft.claims.BucketCountUnknown
+    summary: No object count was reported for the bucket, so it is not deleted until its provisioner reports one.
 
 events:
   # weft@6798e7d:ess/5-runtime/claims.yaml:264
@@ -539,6 +560,8 @@ commands:
           zone: input.zone
           device_ids: input.device_ids
           volume_id: input.volume_id
+          filesystem_id: {related: {via: input.claim_id, field: filesystem_id}}
+          bucket_id: {related: {via: input.claim_id, field: bucket_id}}
           address: input.address
         emits: [weft.claims.BindingReserved]
         payload:
@@ -912,6 +935,22 @@ commands:
               - state == Active
           exists: true
         error: weft.claims.UnitInUse
+      # story:groups-and-storage-gaps: a volume still Provisioning is deleted too, which cancels
+      # it (weft.resources.Volume `cancel`): the same Deleted state and event as `deleted`.
+      - name: cancelled
+        when_related:
+          entity: weft.resources.Volume
+          where:
+            all:
+              - volume_id == input.volume_id
+              - state == Provisioning
+          exists: true
+        moves: weft.resources.Volume.cancel
+        instance: volume_id
+        emits: [weft.resources.VolumeDeleted]
+        payload:
+          weft.resources.VolumeDeleted:
+            volume_id: input.volume_id
       - name: deleted
         moves: weft.resources.Volume.delete
         instance: volume_id
@@ -960,6 +999,34 @@ commands:
               - state != Released
           exists: true
         error: weft.claims.UnitInUse
+      # story:groups-and-storage-gaps: an Active binding that holds the filesystem refuses the
+      # delete by itself, whatever the state of its claim.
+      - name: held-by-a-binding
+        when_related:
+          entity: weft.claims.Binding
+          where:
+            all:
+              - defined(filesystem_id)
+              - filesystem_id == input.filesystem_id
+              - state == Active
+          exists: true
+        error: weft.claims.UnitInUse
+      # story:groups-and-storage-gaps: a filesystem still Provisioning is deleted too, which
+      # cancels it (weft.resources.Filesystem `cancel`): the same Deleted state and event.
+      - name: cancelled
+        when_related:
+          entity: weft.resources.Filesystem
+          where:
+            all:
+              - filesystem_id == input.filesystem_id
+              - state == Provisioning
+          exists: true
+        moves: weft.resources.Filesystem.cancel
+        instance: filesystem_id
+        emits: [weft.resources.FilesystemDeleted]
+        payload:
+          weft.resources.FilesystemDeleted:
+            filesystem_id: input.filesystem_id
       - name: deleted
         moves: weft.resources.Filesystem.delete
         instance: filesystem_id
@@ -1009,10 +1076,60 @@ commands:
               - state != Released
           exists: true
         error: weft.claims.UnitInUse
+      # story:groups-and-storage-gaps: an Active binding that holds the bucket refuses the delete
+      # by itself, whatever the state of its claim.
+      - name: held-by-a-binding
+        when_related:
+          entity: weft.claims.Binding
+          where:
+            all:
+              - defined(bucket_id)
+              - bucket_id == input.bucket_id
+              - state == Active
+          exists: true
+        error: weft.claims.UnitInUse
+      # story:groups-and-storage-gaps: the objects are counted by the bucket's provisioner, which
+      # reports the count on the bucket (weft.resources.Bucket.object_count,
+      # ReportBucketObjects); the guard reads the last count, not an object store.
       - name: not-empty
-        # The objects are data in the object store, which is not modelled as rows.
-        external: the object store still holds objects in the bucket
+        when_related:
+          entity: weft.resources.Bucket
+          where:
+            all:
+              - bucket_id == input.bucket_id
+              - defined(object_count)
+              - object_count > 0
+          exists: true
         error: weft.claims.BucketNotEmpty
+      # No count on an Available bucket (one stored before the count): the runtime does not know
+      # whether it is empty, so it refuses until the provisioner reports a count. A bucket still
+      # Provisioning holds no object, and a Failed one was never made, so both are deleted.
+      - name: count-unknown
+        when_related:
+          entity: weft.resources.Bucket
+          where:
+            all:
+              - bucket_id == input.bucket_id
+              - not defined(object_count)
+              - state == Available
+          exists: true
+        error: weft.claims.BucketCountUnknown
+      # story:groups-and-storage-gaps: a bucket still Provisioning is deleted too, which cancels
+      # it (weft.resources.Bucket `cancel`): the same Deleted state and event as `deleted`.
+      - name: cancelled
+        when_related:
+          entity: weft.resources.Bucket
+          where:
+            all:
+              - bucket_id == input.bucket_id
+              - state == Provisioning
+          exists: true
+        moves: weft.resources.Bucket.cancel
+        instance: bucket_id
+        emits: [weft.resources.BucketDeleted]
+        payload:
+          weft.resources.BucketDeleted:
+            bucket_id: input.bucket_id
       - name: deleted
         moves: weft.resources.Bucket.delete
         instance: bucket_id
