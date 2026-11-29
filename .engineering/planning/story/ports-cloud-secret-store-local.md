@@ -8,6 +8,7 @@ relations:
 - decomposes: epic:platform-ports
 - serves: vision:weft
 - depends_on: story:ports-spec-port-names
+- decomposes: epic:model-gateway
 scope:
 - confidence: cited
   path: product/cloud/crates/weft-platform/src/cloud.rs

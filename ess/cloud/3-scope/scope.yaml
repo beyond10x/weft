@@ -21,8 +21,10 @@ types:
         type: Integer
   # story:scope-placement: where a scope may run, declared at design time; the placement decision
   # within it is a run-time record of the runtime (D7 A). Exactly one of `host` (a named host, a
-  # node of layer 2 or a machine the runtime knows by name) and `pool` (a node pool of layer 2 by
-  # name, whose machines are leased); `lease` only with `pool`.
+  # node of layer 2 or a machine the runtime knows by name), `pool` (a node pool of layer 2 by
+  # name, whose machines are leased) and `pools` (story:scope-node-pools: several node pools by
+  # name, distinct, the first the default a workload without a pool of its own runs on); `lease`
+  # only with `pool` or `pools`.
   - name: weft.scope.Placement
     kind: struct
     fields:
@@ -30,6 +32,8 @@ types:
         type: Optional<String>
       - name: pool
         type: Optional<String>
+      - name: pools
+        type: Optional<List<String>>
       - name: lease
         type: Optional<weft.scope.Lease>
 
@@ -62,7 +66,7 @@ errors:
   - name: weft.scope.ScopeNameTaken
     summary: An open scope already has this name, and nothing was created.
   - name: weft.scope.PlacementForm
-    summary: The placement names both a host and a pool, neither, a lease without a pool, or a lease of less than one hour, and nothing was created.
+    summary: The placement names more than one of a host, a pool and pools, none of them, a lease without a pool, or a lease of less than one hour, and nothing was created.
 
 events:
   - name: weft.scope.ScopeOpened
@@ -89,7 +93,9 @@ commands:
             - defined(placement)
             - any:
                 - all: [defined(placement.host), defined(placement.pool)]
-                - all: [not defined(placement.host), not defined(placement.pool)]
+                - all: [defined(placement.host), defined(placement.pools)]
+                - all: [defined(placement.pool), defined(placement.pools)]
+                - all: [not defined(placement.host), not defined(placement.pool), not defined(placement.pools)]
                 - all: [defined(placement.host), defined(placement.lease)]
                 - all: [defined(placement.lease), placement.lease.max_hours < 1]
         error: weft.scope.PlacementForm

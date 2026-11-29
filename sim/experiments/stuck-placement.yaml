@@ -109,14 +109,14 @@ setup:
   - label: create-shared-pool
     command: weft.infrastructure.CreateNodePool
     actor: weft.actors.ClusterOperator
-    input: {name: shared, zone: "${zone_a}", machine_type: m1, image: weft-node, min_size: 0, max_size: 8}
+    input: {cloud_id: "${cloud_id}", name: shared, zones: ["${zone_a}"], autoscaled: false, instance_families: [], arch: Amd64, taints: [], machine_type: m1, image: weft-node, min_size: 0, max_size: 8}
     expect: created
     bind: {shared_pool: node_pool_id}
   - label: provision-shared
     repeat: "${per_pool}"
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${shared_pool}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${shared_pool}", name: "provision-shared-${i}", zone: "${zone_a}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_s_${i}": node_id, "token_s_${i}": join_token}
   - label: join-shared
@@ -222,21 +222,21 @@ setup:
     repeat: "${per_pool}"
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${pool_0}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${pool_0}", name: "provision-g0-${i}", zone: "${zone_a}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_g0_${i}": node_id, "token_g0_${i}": join_token}
   - label: provision-g1
     repeat: "${per_pool}"
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${pool_1}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${pool_1}", name: "provision-g1-${i}", zone: "${zone_a}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_g1_${i}": node_id, "token_g1_${i}": join_token}
   - label: provision-g2
     repeat: "${per_pool}"
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${pool_2}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${pool_2}", name: "provision-g2-${i}", zone: "${zone_a}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_g2_${i}": node_id, "token_g2_${i}": join_token}
   - {label: join-g0, repeat: "${per_pool}", command: weft.infrastructure.JoinNode, actor: weft.actors.NodeAgent, input: {node_id: "${node_g0_${i}}", join_token: "${token_g0_${i}}"}, expect: joined}
@@ -296,21 +296,21 @@ setup:
     command: weft.architecture.CreateFormation
     actor: weft.actors.AccountAdmin
     caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}
-    input: {scope_id: "${scope_a}", name: shop, zones: ["${zone_a}", "${zone_b}"], parity: []}
+    input: {scope_id: "${scope_a}", name: shop, zones: ["${zone_a}", "${zone_b}"], parity: [], journeys: []}
     expect: created
     bind: {formation_shop: formation_id}
   - label: create-formation-etl
     command: weft.architecture.CreateFormation
     actor: weft.actors.AccountAdmin
     caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}
-    input: {scope_id: "${scope_a}", name: etl, zones: ["${zone_a}", "${zone_b}"], parity: []}
+    input: {scope_id: "${scope_a}", name: etl, zones: ["${zone_a}", "${zone_b}"], parity: [], journeys: []}
     expect: created
     bind: {formation_etl: formation_id}
   - label: create-formation-site
     command: weft.architecture.CreateFormation
     actor: weft.actors.AccountAdmin
     caller: {tenant_id: "${tenant_b}", account_id: "${account_b}", scope_id: "${scope_b}"}
-    input: {scope_id: "${scope_b}", name: site, zones: ["${zone_a}", "${zone_b}"], parity: []}
+    input: {scope_id: "${scope_b}", name: site, zones: ["${zone_a}", "${zone_b}"], parity: [], journeys: []}
     expect: created
     bind: {formation_site: formation_id}
   # a formation runs in the cluster that lists it (weft.cluster.PinFormation); PlaceInstance

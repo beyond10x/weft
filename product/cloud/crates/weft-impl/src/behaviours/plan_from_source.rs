@@ -6,7 +6,12 @@
 //! 2. the existence checks in declaration order: `no-such-source`, `no-such-environment`;
 //! 3. the predicates on the source, in declaration order: `source-of-other-scope`,
 //!    `source-not-cloudspec`, `source-withdrawn`; then `environment-foreign` (the environment is
-//!    not one of the source's formation);
+//!    not one of the source's formation); then the placements of the source's scopes
+//!    (`DeploymentSource.scopes`): `unplaced-per-scope` (a scope a part runs per instance of has
+//!    no placement), then the two external branches, answered from the rows:
+//!    `unknown-placement-pool` (a pool, or one of the pools, names no node pool that is not
+//!    `Deleted`) and `unknown-placement-host` (a host names no node that is not `Gone`), a pool
+//!    or a node of any cloud (the OPEN beside the command);
 //! 4. `planned`: one command records a `Recorded` `FormationRevision` of the source's formation
 //!    and a `Simulating` `Plan` of it that names the source and no translation.
 //!
@@ -23,13 +28,16 @@ use weft_types::architecture::{
     FormationRevisionData, FormationRevisionSnapshot, FormationRevisionState,
 };
 use weft_types::behaviour::{
-    Context, DeploymentSourceStorage, EnvironmentStorage, FormationRevisionStorage, PlanStorage,
+    Context, DeploymentSourceStorage, EnvironmentStorage, FormationRevisionStorage,
+    NodePoolStorage, NodeStorage, PlanStorage,
 };
 use weft_types::deployments::obligations::PlanFromSourceBehavior;
 use weft_types::deployments::{
     DeploymentSourceState, NotFound, PlanCreated, PlanData, PlanFromSource, PlanFromSourceOutcome,
-    PlanSnapshot, PlanState, SourceIsWithdrawn, SourceKind, SourceNotCloudspec,
+    PlanSnapshot, PlanState, SourceIsWithdrawn, SourceKind, SourceNotCloudspec, SourceScope,
+    UnknownPlacementHost, UnknownPlacementPool, UnplacedPerScope,
 };
+use weft_types::infrastructure::{NodePoolState, NodeState};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::{ArtifactDigest, FormationRevisionId, PlanId};
@@ -72,6 +80,36 @@ impl PlanFromSourceBehavior for Ports {
         }
         if environment.data.formation_id != source.data.formation_id {
             return Ok(Outcome::EnvironmentForeign { error: NotFound });
+        }
+        if source
+            .data
+            .scopes
+            .iter()
+            .any(|scope| scope.per_instance && scope.placement.is_none())
+        {
+            return Ok(Outcome::UnplacedPerScope {
+                error: UnplacedPerScope,
+            });
+        }
+        if source
+            .data
+            .scopes
+            .iter()
+            .any(|scope| unknown_pool(self, scope))
+        {
+            return Ok(Outcome::UnknownPlacementPool {
+                error: UnknownPlacementPool,
+            });
+        }
+        if source
+            .data
+            .scopes
+            .iter()
+            .any(|scope| unknown_host(self, scope))
+        {
+            return Ok(Outcome::UnknownPlacementHost {
+                error: UnknownPlacementHost,
+            });
         }
 
         let architecture_digest = source.data.architecture_digest.as_ref().ok_or(UNMET)?;
@@ -132,4 +170,41 @@ impl PlanFromSourceBehavior for Ports {
             },
         })
     }
+}
+
+/// Whether `scope` is placed on a pool, or allows pools, of which one names no node pool that is
+/// not `Deleted` (`unknown-placement-pool`).
+fn unknown_pool(ports: &Ports, scope: &SourceScope) -> bool {
+    let Some(placement) = &scope.placement else {
+        return false;
+    };
+    let named: Vec<&String> = placement
+        .pool
+        .iter()
+        .chain(placement.pools.iter().flatten())
+        .collect();
+    if named.is_empty() {
+        return false;
+    }
+    let pools = NodePoolStorage::list(ports);
+    named.into_iter().any(|name| {
+        !pools
+            .iter()
+            .any(|pool| pool.state != NodePoolState::Deleted && &pool.data.name == name)
+    })
+}
+
+/// Whether `scope` is placed on a host that names no node that is not `Gone`
+/// (`unknown-placement-host`).
+fn unknown_host(ports: &Ports, scope: &SourceScope) -> bool {
+    let Some(host) = scope
+        .placement
+        .as_ref()
+        .and_then(|placement| placement.host.as_ref())
+    else {
+        return false;
+    };
+    !NodeStorage::list(ports)
+        .iter()
+        .any(|node| node.state != NodeState::Gone && &node.data.name == host)
 }

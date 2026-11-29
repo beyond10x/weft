@@ -35,8 +35,12 @@ impl InProcess {
             crate::seed(&state, rows);
         }
         let host = Arc::new(
-            weft_bin::Host::open(&state, &dir.path().join("control-host.log"))
-                .unwrap_or_else(|error| panic!("the control host opens: {error}")),
+            weft_bin::Host::open(
+                &state,
+                &dir.path().join("control-host.log"),
+                weft_bin::placement(crate::PLACEMENT).expect("a placement"),
+            )
+            .unwrap_or_else(|error| panic!("the control host opens: {error}")),
         );
         let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port binds");
         let client = Client::new(listener.local_addr().expect("the listener's address"));

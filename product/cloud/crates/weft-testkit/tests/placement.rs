@@ -57,7 +57,7 @@ impl World {
             let body = operator(
                 &client,
                 "weft.infrastructure.CreateNodePool",
-                json!({"name": name, "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8}),
+                steps::input::node_pool(&cloud_id, name),
                 "created",
             );
             published(&body, "node_pool_id")

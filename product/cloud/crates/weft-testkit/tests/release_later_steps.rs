@@ -238,7 +238,10 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
     let created = operator(
         &w.client,
         "weft.infrastructure.CreateNodePool",
-        json!({"name": POOL, "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8}),
+        weft_testkit::steps::input::node_pool(
+            &weft_testkit::steps::cloud_of_zone(&w.client, "z1"),
+            POOL,
+        ),
         "created",
     );
     let pool_id = created["published"][0]["payload"]["node_pool_id"]

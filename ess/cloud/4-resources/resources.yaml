@@ -3,13 +3,14 @@
 # where a comment says account or tenant, the block reads scope (docs/boundary.md, D1 A).
 # Resources: the tenant-owned storage units a claim is bound to. Source: docs/domain-sketch.md
 # section 6 "Resources" (lines 382-405).
-# ResourceClass and Device are operator-owned and live in weft.inventory (layer 1,
+# ResourceClass and Device are operator-owned and live in weft.inventory (layer 2,
 # docs/layers.md "Splits the graph shows"). Claim and Binding name an instance or a component and
 # live in weft.claims (layer 5, runtime): they moved there on 2026-11-26 because Claim.holder
-# pointed up to layer 4. weft.claims names the units of this file through weft.shared.VolumeId,
-# FilesystemId and BucketId and moves Volume rows (attach, detach) itself; this file names
-# nothing of weft.claims. A volume with a writer is Attached (a stored state DeleteVolume reads);
-# every other check that a unit is still claimed is an external refusal.
+# pointed up to the workloads. weft.claims names the units of this file through
+# weft.shared.VolumeId, FilesystemId and BucketId and moves Volume rows (attach, detach) itself;
+# this file names nothing of weft.claims. A unit is deleted by a command of the claims domain
+# (DeleteVolume, DeleteFilesystem, DeleteBucket), which reads the claims and bindings that name it
+# and moves the unit's `delete` transition; this file holds the unit, its states and the event.
 #
 # Decisions this file takes:
 # - Storage classes with concrete units get entities: Volume, Filesystem, Bucket,
@@ -266,15 +267,9 @@ errors:
   # weft@6798e7d:ess/3-resources/resources.yaml:252
   - name: weft.resources.VolumeTooSmall
     summary: The volume would be smaller than the snapshot it is restored from.
-  # weft@6798e7d:ess/3-resources/resources.yaml:254
-  - name: weft.resources.UnitInUse
-    summary: Claims or bindings still use the unit, so it is not deleted.
   # weft@6798e7d:ess/3-resources/resources.yaml:256
   - name: weft.resources.BucketNameTaken
     summary: A bucket of this name exists in the cluster.
-  # weft@6798e7d:ess/3-resources/resources.yaml:258
-  - name: weft.resources.BucketNotEmpty
-    summary: The bucket still holds objects, so it is not deleted.
 
 events:
   # weft@6798e7d:ess/3-resources/resources.yaml:262
@@ -410,7 +405,7 @@ commands:
       - name: invalid-size
         when: size_bytes <= 0
         error: weft.resources.InvalidAmount
-      # Usage against the quota is weft.metering's check (layer 8, above this one; see the OPEN on
+      # Usage against the quota is weft.metering's check (no block of this system; see the OPEN on
       # weft.accounts.Quota): weft.accounts stores limits only, so this stays an external refusal.
       - name: quota-exceeded
         external: the size would exceed the storage quota of the scope
@@ -472,7 +467,7 @@ commands:
       - name: too-small
         when_related: {via: input.source_snapshot_id, predicate: size_bytes > input.size_bytes}
         error: weft.resources.VolumeTooSmall
-      # Usage against the quota is weft.metering's check (layer 8, above this one; see the OPEN on
+      # Usage against the quota is weft.metering's check (no block of this system; see the OPEN on
       # weft.accounts.Quota): weft.accounts stores limits only, so this stays an external refusal.
       - name: quota-exceeded
         external: the size would exceed the storage quota of the scope
@@ -529,44 +524,6 @@ commands:
         wrong_state: true
         error: weft.resources.StateConflict
 
-  # Brief (Volume lifecycle). A volume a claim still names is not deleted.
-  # weft@6798e7d:ess/3-resources/resources.yaml:495
-  - name: weft.resources.DeleteVolume
-    naming:
-      display: Delete a volume
-    input:
-      - {name: volume_id, type: weft.shared.VolumeId}
-    outcomes:
-      - name: no-such-volume
-        unknown_instance: true
-        error: weft.resources.NotFound
-      # hardening pass 1 D3: another account's volume answers like a missing one, before its state.
-      - name: not-callers-scope
-        when_subject: {predicate: scope_id != caller.scope_id}
-        error: weft.resources.NotFound
-      # A volume with a writer is Attached: weft.claims.CommitVolumeWriter moves it there and
-      # weft.claims.ReleaseBinding back, so this part of "in use" is the stored state.
-      - name: has-writer
-        when_subject:
-          predicate: state == Attached
-        error: weft.resources.UnitInUse
-      # The rest of "in use" is not on the volume: a read-only binding leaves it Available, and a
-      # Pending claim naming it moves nothing here. Both are rows of weft.claims (layer 5, above
-      # this one), which this domain cannot read, so that part is an external refusal.
-      - name: in-use
-        external: a claim of weft.claims that is not Released, or an Active read-only binding, names the volume
-        error: weft.resources.UnitInUse
-      - name: deleted
-        moves: weft.resources.Volume.delete
-        instance: volume_id
-        emits: [weft.resources.VolumeDeleted]
-        payload:
-          weft.resources.VolumeDeleted:
-            volume_id: input.volume_id
-      - name: wrong-state
-        wrong_state: true
-        error: weft.resources.StateConflict
-
   # Brief (VolumeSnapshot) and section 6 line 401 `snapshot`.
   # OPEN: may a volume with a writer be snapshotted (crash-consistent), or only one without a
   # writer? Taken: only an Available volume (no writer); an Attached one is refused.
@@ -593,7 +550,7 @@ commands:
       - name: volume-unavailable
         when_related: {via: input.volume_id, predicate: state != Available}
         error: weft.resources.UnitNotAvailable
-      # Usage against the quota is weft.metering's check (layer 8, above this one; see the OPEN on
+      # Usage against the quota is weft.metering's check (no block of this system; see the OPEN on
       # weft.accounts.Quota): weft.accounts stores limits only, so this stays an external refusal.
       - name: quota-exceeded
         external: the snapshot would exceed the storage quota of the scope
@@ -689,7 +646,7 @@ commands:
       - name: invalid-size
         when: size_bytes <= 0
         error: weft.resources.InvalidAmount
-      # Usage against the quota is weft.metering's check (layer 8, above this one; see the OPEN on
+      # Usage against the quota is weft.metering's check (no block of this system; see the OPEN on
       # weft.accounts.Quota): weft.accounts stores limits only, so this stays an external refusal.
       - name: quota-exceeded
         external: the size would exceed the storage quota of the scope
@@ -742,38 +699,6 @@ commands:
         wrong_state: true
         error: weft.resources.StateConflict
 
-  # Brief (Filesystem). A filesystem a claim still names is not deleted.
-  # weft@6798e7d:ess/3-resources/resources.yaml:702
-  - name: weft.resources.DeleteFilesystem
-    naming:
-      display: Delete a filesystem
-    input:
-      - {name: filesystem_id, type: weft.shared.FilesystemId}
-    outcomes:
-      - name: no-such-filesystem
-        unknown_instance: true
-        error: weft.resources.NotFound
-      # hardening pass 1 D3: another account's filesystem answers like a missing one, before its
-      # use or state.
-      - name: not-callers-scope
-        when_subject: {predicate: scope_id != caller.scope_id}
-        error: weft.resources.NotFound
-      # Claims are weft.claims (layer 5), and no state of this unit records them (weft.claims moves
-      # only Volume rows), so the check is an external refusal.
-      - name: in-use
-        external: a claim of weft.claims that is not Released names the filesystem
-        error: weft.resources.UnitInUse
-      - name: deleted
-        moves: weft.resources.Filesystem.delete
-        instance: filesystem_id
-        emits: [weft.resources.FilesystemDeleted]
-        payload:
-          weft.resources.FilesystemDeleted:
-            filesystem_id: input.filesystem_id
-      - name: wrong-state
-        wrong_state: true
-        error: weft.resources.StateConflict
-
   # Brief (Bucket) and section 6 line 401 `bucket`.
   # weft@6798e7d:ess/3-resources/resources.yaml:733
   - name: weft.resources.CreateBucket
@@ -799,7 +724,7 @@ commands:
               - state != Deleted
           exists: true
         error: weft.resources.BucketNameTaken
-      # Usage against the quota is weft.metering's check (layer 8, above this one; see the OPEN on
+      # Usage against the quota is weft.metering's check (no block of this system; see the OPEN on
       # weft.accounts.Quota): weft.accounts stores limits only, so this stays an external refusal.
       - name: quota-exceeded
         external: another bucket would exceed the storage quota of the scope
@@ -845,43 +770,6 @@ commands:
         emits: [weft.resources.BucketProvisioned]
         payload:
           weft.resources.BucketProvisioned:
-            bucket_id: input.bucket_id
-      - name: wrong-state
-        wrong_state: true
-        error: weft.resources.StateConflict
-
-  # Brief (Bucket). A bucket a claim still names, or one that holds objects, is not deleted.
-  # OPEN: should deleting a bucket remove its objects? Taken: no; a bucket with objects is refused.
-  # weft@6798e7d:ess/3-resources/resources.yaml:808
-  - name: weft.resources.DeleteBucket
-    naming:
-      display: Delete a bucket
-    input:
-      - {name: bucket_id, type: weft.shared.BucketId}
-    outcomes:
-      - name: no-such-bucket
-        unknown_instance: true
-        error: weft.resources.NotFound
-      # hardening pass 1 D3: another account's bucket answers like a missing one, before its use,
-      # contents or state.
-      - name: not-callers-scope
-        when_subject: {predicate: scope_id != caller.scope_id}
-        error: weft.resources.NotFound
-      # Claims are weft.claims (layer 5), and no state of this unit records them (weft.claims moves
-      # only Volume rows), so the check is an external refusal.
-      - name: in-use
-        external: a claim of weft.claims that is not Released names the bucket
-        error: weft.resources.UnitInUse
-      - name: not-empty
-        # The objects are data in the object store, which weft does not model as rows.
-        external: the object store still holds objects in the bucket
-        error: weft.resources.BucketNotEmpty
-      - name: deleted
-        moves: weft.resources.Bucket.delete
-        instance: bucket_id
-        emits: [weft.resources.BucketDeleted]
-        payload:
-          weft.resources.BucketDeleted:
             bucket_id: input.bucket_id
       - name: wrong-state
         wrong_state: true

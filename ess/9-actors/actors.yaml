@@ -296,13 +296,13 @@ actors:
       # resources
       - weft.resources.CreateVolume
       - weft.resources.RestoreVolume
-      - weft.resources.DeleteVolume
+      - weft.claims.DeleteVolume # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.SnapshotVolume
       - weft.resources.DeleteVolumeSnapshot
       - weft.resources.CreateFilesystem
-      - weft.resources.DeleteFilesystem
+      - weft.claims.DeleteFilesystem # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.CreateBucket
-      - weft.resources.DeleteBucket
+      - weft.claims.DeleteBucket # cloudspec 00cddb2: moved from weft.resources
       # artifacts (integrator default)
       - weft.artifacts.RevokeArtifact
       # formations
@@ -383,13 +383,13 @@ actors:
       # resources
       - weft.resources.CreateVolume
       - weft.resources.RestoreVolume
-      - weft.resources.DeleteVolume
+      - weft.claims.DeleteVolume # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.SnapshotVolume
       - weft.resources.DeleteVolumeSnapshot
       - weft.resources.CreateFilesystem
-      - weft.resources.DeleteFilesystem
+      - weft.claims.DeleteFilesystem # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.CreateBucket
-      - weft.resources.DeleteBucket
+      - weft.claims.DeleteBucket # cloudspec 00cddb2: moved from weft.resources
       # artifacts
       - weft.artifacts.RegisterArtifact
       # formations: CommitRevision and every add, remove and change of a revision's parts.
@@ -398,6 +398,9 @@ actors:
       - weft.architecture.RemoveComponent
       - weft.architecture.AddLink
       - weft.architecture.RemoveLink
+      # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
+      - weft.architecture.CreateGroup
+      - weft.architecture.RemoveGroup
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -566,13 +569,13 @@ actors:
       # resources
       - weft.resources.CreateVolume
       - weft.resources.RestoreVolume
-      - weft.resources.DeleteVolume
+      - weft.claims.DeleteVolume # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.SnapshotVolume
       - weft.resources.DeleteVolumeSnapshot
       - weft.resources.CreateFilesystem
-      - weft.resources.DeleteFilesystem
+      - weft.claims.DeleteFilesystem # cloudspec 00cddb2: moved from weft.resources
       - weft.resources.CreateBucket
-      - weft.resources.DeleteBucket
+      - weft.claims.DeleteBucket # cloudspec 00cddb2: moved from weft.resources
       # artifacts
       - weft.artifacts.RegisterArtifact
       # formations: as Deployer.
@@ -581,6 +584,9 @@ actors:
       - weft.architecture.RemoveComponent
       - weft.architecture.AddLink
       - weft.architecture.RemoveLink
+      # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
+      - weft.architecture.CreateGroup
+      - weft.architecture.RemoveGroup
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -1061,6 +1067,10 @@ actors:
       - weft.infrastructure.DrainNode
       - weft.infrastructure.RemoveNode
       - weft.infrastructure.DeleteNodePool
+      # cloudspec 00cddb2 (story:infra-machine-failed-placement): the control plane records a
+      # machine the provider could not make, and refuses the node's open scale request itself
+      # (ess/components.yaml, weft-control).
+      - weft.infrastructure.RecordNodeMachineFailed
       # claims
       - weft.claims.ReleaseBinding
       # scheduling

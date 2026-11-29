@@ -1,7 +1,9 @@
 //! `weft.infrastructure.ProvisionPoolNode` (`PLAN.md` § Obligations,
-//! `ess/1-infrastructure/infrastructure.yaml`), in declaration order: `expiry-not-future`,
+//! `ess/cloud/2-infrastructure/infrastructure.yaml`), in declaration order: `expiry-not-future`,
 //! `expiry-too-far` (more than 24 h from now), `unknown-pool`, `pool-deleted`, `pool-draining`,
-//! `provisioned` otherwise: a `Provisioning` worker node in the pool's cloud and zone.
+//! `zone-outside-pool` (the zone is none of the pool's zones), `name-taken` (a node of the
+//! pool's cloud that is not `Gone` has the name), `provisioned` otherwise: a `Provisioning`
+//! worker node of the name, in the pool's cloud and the named zone.
 //!
 //! E1, restored by hand: ESS
 //! `story:the-rust-target-writes-a-one-time-response-outcome-as-an-obligation-that-carries-its-contract-instead-of-refusing-the-workspace`.
@@ -16,9 +18,9 @@ use time::Duration;
 use weft_types::behaviour::{NodePoolStorage, NodeStorage};
 use weft_types::infrastructure::obligations::ProvisionPoolNodeBehavior;
 use weft_types::infrastructure::{
-    InvalidTokenExpiry, NodeData, NodePoolState, NodeRole, NodeSnapshot, NodeState,
+    InvalidTokenExpiry, NodeData, NodeNameTaken, NodePoolState, NodeRole, NodeSnapshot, NodeState,
     PoolNodeProvisioned, ProvisionPoolNode, ProvisionPoolNodeOutcome, ProvisionPoolNodeResponse,
-    StateConflict, UnknownNodePool,
+    StateConflict, UnknownNodePool, ZoneOutsidePool,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
@@ -67,6 +69,20 @@ impl ProvisionPoolNodeBehavior for Ports {
             }
             NodePoolState::Active => {}
         }
+        if !pool.data.zones.contains(&input.zone) {
+            return Ok(ProvisionPoolNodeOutcome::ZoneOutsidePool {
+                error: ZoneOutsidePool,
+            });
+        }
+        if NodeStorage::list(self).iter().any(|node| {
+            node.data.name == input.name
+                && node.state != NodeState::Gone
+                && node.data.cloud_id == pool.data.cloud_id
+        }) {
+            return Ok(ProvisionPoolNodeOutcome::NameTaken {
+                error: NodeNameTaken,
+            });
+        }
         let node_id = NodeId(Uuid(mint()));
         let join_token = format!("{}{}", mint().replace('-', ""), mint().replace('-', ""));
         self.store()
@@ -78,7 +94,8 @@ impl ProvisionPoolNodeBehavior for Ports {
                 data: NodeData {
                     node_id: node_id.clone(),
                     cloud_id: pool.data.cloud_id.clone(),
-                    zone: pool.data.zone.clone(),
+                    name: input.name.clone(),
+                    zone: input.zone.clone(),
                     node_pool_id: Some(input.node_pool_id.clone()),
                     role: NodeRole::Worker,
                     join_token_expires_at: input.join_token_expires_at.clone(),
@@ -96,7 +113,8 @@ impl ProvisionPoolNodeBehavior for Ports {
             pool_node_provisioned: PoolNodeProvisioned {
                 node_id,
                 cloud_id: pool.data.cloud_id,
-                zone: pool.data.zone,
+                name: input.name,
+                zone: input.zone,
                 node_pool_id: input.node_pool_id,
                 join_token_expires_at: input.join_token_expires_at,
             },

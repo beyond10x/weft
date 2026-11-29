@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/84663ec12f642b29b14cf932752016593d793736/docs/layers.md#11-weft-submission),
+[`docs/layers.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/00cddb20fe2a0b4b5ee7d4a69b56f81ebe2170c8/docs/layers.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -94,7 +94,7 @@ weft kills the whole group. A check other than a `ready` check of kind `exec` is
 the rule `port_not_served`, which names the port, such as `images` or `secret-store`.
 
 The full table of rules is in cloudspec's
-[`docs/layers.md` § 11](https://github.com/beyond10x/cloudspec/blob/84663ec12f642b29b14cf932752016593d793736/docs/layers.md#11-weft-submission),
+[`docs/layers.md` § 11](https://github.com/beyond10x/cloudspec/blob/00cddb20fe2a0b4b5ee7d4a69b56f81ebe2170c8/docs/layers.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -103,10 +103,8 @@ exits 1 and still writes the file.
 [`tests/fixtures/cloudspec/`](https://github.com/beyond10x/weft/tree/main/tests/fixtures/cloudspec)
 holds five submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
-the lock records another commit than `CLOUDSPEC_REV`. One exception holds today: the goldens are
-at cloudspec `84663ec`, which writes `cloudspec-architecture/2` and maps process workloads, while
-`CLOUDSPEC_REV` and the vendored blocks stay at `59129eb`. The test allows that pair only. Moving
-the pin ends the exception.
+the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
+`CLOUDSPEC_REV` are at cloudspec `00cddb2`, which writes `cloudspec-architecture/2`.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|

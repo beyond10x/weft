@@ -34,6 +34,7 @@ use weft_server::http::{self, Request, Response};
 use weft_server::{weft_api, weft_control};
 use weft_system::SystemEvent;
 use weft_types::actor::{Actor, Caller};
+use weft_types::infrastructure::Placement;
 
 /// The request header that names the caller: `{"actor": "<qualified actor>", "caller": {...}}`.
 /// Test-only: read only where [`authenticate`] is told to trust it.
@@ -64,13 +65,15 @@ pub struct Host {
 }
 
 impl Host {
-    /// A control host over the state file `state` with the log `log`, on the system clock.
+    /// A control host over the state file `state` with the log `log`, on the system clock, serving
+    /// `placement` (the setting `placement` of component `weft-control`: `CreateCloud` answers
+    /// `placement-not-served` for a cloud of another).
     ///
     /// # Errors
     ///
     /// What opening the state file or the log refuses.
-    pub fn open(state: &Path, log: &Path) -> Result<Self, Error> {
-        Self::open_with_clock(state, log, Clock::system())
+    pub fn open(state: &Path, log: &Path, placement: Placement) -> Result<Self, Error> {
+        Self::open_with_clock(state, log, Clock::system(), placement)
     }
 
     /// As [`Host::open`], with the clock `clock`.
@@ -78,9 +81,15 @@ impl Host {
     /// # Errors
     ///
     /// As [`Host::open`].
-    pub fn open_with_clock(state: &Path, log: &Path, clock: Clock) -> Result<Self, Error> {
+    pub fn open_with_clock(
+        state: &Path,
+        log: &Path,
+        clock: Clock,
+        placement: Placement,
+    ) -> Result<Self, Error> {
         let ports =
             Ports::open_with_clock(state, clock).map_err(|error| Error(error.to_string()))?;
+        ports.set_placement(placement);
         let (log, notes) = Log::open(log, &ports)
             .map_err(|error| Error(format!("control host log {}: {error}", log.display())))?;
         Ok(Self {
@@ -445,6 +454,23 @@ fn uncommitted(answer: &Response) -> bool {
     answer.body.contains("\"committed\"")
         && serde_json::from_str::<Value>(&answer.body)
             .is_ok_and(|body| body["committed"] == Value::Bool(false))
+}
+
+/// The placements a control host may serve, by the names `--placement` takes: the variants of
+/// `weft.infrastructure.Placement`.
+pub const PLACEMENTS: [(&str, Placement); 4] = [
+    ("Local", Placement::Local),
+    ("Hosts", Placement::Hosts),
+    ("Aws", Placement::Aws),
+    ("Kubernetes", Placement::Kubernetes),
+];
+
+/// The placement `--placement <word>` names, by its variant name; `None` for any other word.
+pub fn placement(word: &str) -> Option<Placement> {
+    PLACEMENTS
+        .iter()
+        .find(|(name, _)| *name == word)
+        .map(|(_, placement)| *placement)
 }
 
 /// The addresses `--listen <listen> --port <port>` names. Where the build trusts the caller

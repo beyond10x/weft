@@ -102,6 +102,10 @@ pub fn control_host_binary() -> PathBuf {
 /// How long a start may take before the control host counts as failed.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
+/// The placement every control host of the tests serves (`--placement`, the setting `placement`
+/// of component `weft-control`): the one [`steps::input::create_cloud`] names.
+pub const PLACEMENT: &str = "Hosts";
+
 /// The test build of `weft-bin` on loopback: a temporary state file, `--port 0`, the log in its
 /// temporary directory. Stopped on drop.
 #[derive(Debug)]
@@ -130,6 +134,8 @@ impl ControlHost {
         let mut child = Command::new(&binary)
             .arg("--state")
             .arg(state_path(&dir))
+            .arg("--placement")
+            .arg(PLACEMENT)
             .arg("--log")
             .arg(log_path(&dir))
             .arg("--port")

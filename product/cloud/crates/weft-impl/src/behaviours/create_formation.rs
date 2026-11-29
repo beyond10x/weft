@@ -65,6 +65,7 @@ impl CreateFormationBehavior for Ports {
                     quota_slice: Vec::new(),
                     zones: input.zones,
                     parity: input.parity,
+                    journeys: input.journeys,
                 },
             },
         );

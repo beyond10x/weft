@@ -256,6 +256,8 @@ events:
     fields:
       - {name: cluster_node_pool_id, type: weft.shared.ClusterNodePoolId}
       - {name: cluster_id, type: weft.shared.ClusterId}
+      # cloudspec 00cddb2: the vendored CreateNodePool names its cloud (story:node-pools-in-architecture).
+      - {name: cloud_id, type: weft.shared.CloudId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
@@ -648,6 +650,7 @@ commands:
           weft.cluster.ClusterNodePoolRequested:
             cluster_node_pool_id: {generated: true}
             cluster_id: input.cluster_id
+            cloud_id: {related: {via: input.cluster_id, field: cloud_id}}
             scope_id: input.scope_id
             name: input.name
             zone: input.zone

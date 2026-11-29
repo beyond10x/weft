@@ -1,8 +1,8 @@
 //! `weft`: the control host binary.
 //!
 //! ```text
-//! weft --state <path> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>]
-//!      [--docs-dir <dir>]
+//! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
+//!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -13,6 +13,10 @@
 //! which case every request is answered as no caller. The `test-header` build refuses a
 //! `--listen` that is not loopback (exit 2). A state file another control host holds is refused
 //! (exit 1); what opening repaired in the log is written to stderr.
+//!
+//! `--placement` is the placement this control host serves, the setting `placement` of component
+//! `weft-control` (cloudspec 00cddb2): `weft.infrastructure.CreateCloud` answers
+//! `placement-not-served` for a cloud of another. It is required; another word is refused (exit 2).
 //!
 //! The same listener serves the node channel under `/node/` ([`node_channel`]): the node agent
 //! dials it. Cloudspec submissions are taken, and the plans of their sources applied
@@ -44,6 +48,7 @@ const TRUST_CALLERS: bool = cfg!(feature = "test-callers");
 
 struct Options {
     state: PathBuf,
+    placement: weft_types::infrastructure::Placement,
     log: PathBuf,
     listen: String,
     port: u16,
@@ -53,6 +58,7 @@ struct Options {
 
 fn options() -> Result<Options, String> {
     let mut state = None;
+    let mut placement = None;
     let mut log = None;
     let mut listen = "127.0.0.1".to_owned();
     let mut port = 0;
@@ -63,6 +69,14 @@ fn options() -> Result<Options, String> {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
         match arg.as_str() {
             "--state" => state = Some(PathBuf::from(value("--state")?)),
+            "--placement" => {
+                let word = value("--placement")?;
+                placement = Some(weft_bin::placement(&word).ok_or_else(|| {
+                    let names: Vec<&str> =
+                        weft_bin::PLACEMENTS.iter().map(|(name, _)| *name).collect();
+                    format!("--placement {word} is none of {}", names.join(", "))
+                })?);
+            }
             "--log" => log = Some(PathBuf::from(value("--log")?)),
             "--listen" => listen = value("--listen")?,
             "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
@@ -84,6 +98,7 @@ fn options() -> Result<Options, String> {
         }
     }
     let state = state.ok_or("--state <path> is required")?;
+    let placement = placement.ok_or("--placement <Local|Hosts|Aws|Kubernetes> is required")?;
     let log = log.unwrap_or_else(|| {
         let mut path = state.clone().into_os_string();
         path.push(".log");
@@ -91,6 +106,7 @@ fn options() -> Result<Options, String> {
     });
     Ok(Options {
         state,
+        placement,
         log,
         listen,
         port,
@@ -103,7 +119,7 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]");
+            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]");
             return ExitCode::from(2);
         }
     };
@@ -121,7 +137,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let host = match weft_bin::Host::open(&options.state, &options.log) {
+    let host = match weft_bin::Host::open(&options.state, &options.log, options.placement) {
         Ok(host) => host,
         Err(error) => {
             eprintln!("weft: {error}");

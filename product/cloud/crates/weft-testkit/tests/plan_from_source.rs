@@ -217,6 +217,7 @@ fn source(
             embedded_in: None,
             architecture_digest: cloudspec.then(|| SourceDigest(SNIPPET_ARCHITECTURE.to_owned())),
             binding_digest: cloudspec.then(|| SourceDigest(SNIPPET_BINDING.to_owned())),
+            scopes: Vec::new(),
             submitted_by: PrincipalId(Uuid(mint())),
             submitted_at: Timestamp("2026-11-28T00:00:00Z".to_owned()),
         },
@@ -241,7 +242,7 @@ fn plan_from_source_answers_each_refusal_of_its_contract_and_writes_nothing() {
             "weft.architecture.CreateFormation",
             ACCOUNT_ADMIN,
             acme.caller.clone(),
-            json!({"scope_id": acme.scope_id, "name": "depot", "zones": ["z1"], "parity": []}),
+            json!({"scope_id": acme.scope_id, "name": "depot", "zones": ["z1"], "parity": [], "journeys": []}),
         )
         .ok_body(202);
     let depot = created["published"][0]["payload"]["formation_id"]

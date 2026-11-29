@@ -27,12 +27,12 @@ naming:
 
 types:
   # Entity identifiers of this domain (SchedulingRequestId, PlacementDecisionId, GangId,
-  # ScaleRequestId) are in shared.yaml (weft/AGENTS.md). Priority classes are weft.cluster's
-  # (PriorityClassName, layer 1; moved there in integration 2026-11-26): this domain reads them.
+  # ScaleRequestId) are in shared.yaml (weft/AGENTS.md). Priority classes are weft.infrastructure's
+  # (PriorityClassName, layer 2; moved there in integration 2026-11-26): this domain reads them.
 
   # §10: "Input: instance, claims, ...". Wave 4 (§14 line 596, edge form R1/R3): a request's
   # claims are the instance's claims as its workload declares them, weft.workloads.ClaimRequest
-  # (class, amount, sharing, selector; layer 4), so the event that creates or evicts an instance
+  # (class, amount, sharing, selector; layer 5), so the event that creates or evicts an instance
   # fills the request without a translation. The former weft.scheduling.ClaimDemand named a
   # weft.claims.Claim id that does not exist when an instance is created; the claim records are
   # reached through the bindings PlaceInstance names.
@@ -744,8 +744,9 @@ commands:
       - name: no-such-request
         when_related: {via: input.for_request, exists: false}
         error: weft.scheduling.NotFound
-      # §9 (cluster, layer 1): the pool's bounds and asked size are stored on weft.infrastructure.NodePool;
-      # the same test as weft.infrastructure.RequestNodePoolScaleUp `at-max-size`.
+      # §9 (cluster, layer 2 here): the pool's bounds and asked size are stored on
+      # weft.infrastructure.NodePool; the same test as
+      # weft.infrastructure.RequestNodePoolScaleUp `at-max-size`.
       - name: no-such-pool
         when_related: {via: input.node_pool_id, exists: false}
         error: weft.scheduling.NotFound
@@ -795,9 +796,10 @@ commands:
           exists: true
         error: weft.scheduling.ScaleAlreadyRequested
       # The node's existence and pool (weft.infrastructure.Node node_pool_id) and the pool's bounds
-      # (weft.infrastructure.NodePool desired_size, min_size) are stored in weft.cluster (layer 1), and
-      # weft.cluster refuses both again when it acts on the request (RequestNodePoolScaleDown
-      # `at-min-size`; the drain of a node of another pool). Kept external here.
+      # (weft.infrastructure.NodePool desired_size, min_size) are stored in
+      # weft.infrastructure (layer 2), and it refuses both again when it acts on the request
+      # (RequestNodePoolScaleDown `at-min-size`; the drain of a node of another pool). Kept
+      # external here.
       # UNMAPPED (ESS 0.99.2 synthesis, runs 2026-11-26), each tried as a guard:
       # - `via: input.node_id` with `node_pool_id != input.node_pool_id`: synthesis sent a pool other
       #   than the node's and expected `requested`; the interpreted target refused it (failed).
