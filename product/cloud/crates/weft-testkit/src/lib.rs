@@ -12,8 +12,12 @@ use serde_json::Value;
 use weft_client::Client;
 
 pub mod cloudspec;
+pub mod credential_pool;
+pub mod http_json;
 pub mod in_process;
+pub mod model_gateway;
 pub mod node_agent;
+pub mod provider_stub;
 pub mod steps;
 
 pub use in_process::InProcess;
