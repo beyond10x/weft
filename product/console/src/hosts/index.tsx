@@ -12,6 +12,7 @@ import { Icon } from '../ui/Icon.tsx';
 import * as fmt from '../renderer/format.ts';
 import type { Json } from '../renderer/types.ts';
 import { gatewayHosts } from './gateway.tsx';
+import { presetHosts } from './presets.tsx';
 import { secretHosts } from './secrets.tsx';
 
 const n = (v: Json) => (typeof v === 'number' ? v : Number(v ?? 0));
@@ -129,6 +130,7 @@ export const operatorHosts: Record<string, HostComponent> = {
   TenantQuotaMeter: QuotaMeter,
   QuotaMeter,
   ...gatewayHosts,
+  ...presetHosts,
 };
 
 export const accountHosts: Record<string, HostComponent> = {

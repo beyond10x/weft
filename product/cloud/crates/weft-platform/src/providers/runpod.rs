@@ -28,6 +28,12 @@
 //! the key is not in `dockerArgs`. A pod of `settings.pods` may name the secret of that key
 //! (`key_secret`), which the gateway sends to the pod as its bearer.
 //!
+//! A preset ([`presets`], `story:runpod-model-presets`) is an approved model with its GPU types,
+//! image, vLLM settings, disks and price ceiling, from the committed catalogue
+//! `runpod/presets.json`. An entry's `settings.presets` lists those it offers: each is an offering
+//! with the live secure price of the GPU type it would start on, and starts with
+//! [`Runpod::start_preset`] on the first GPU type in stock at or under its ceiling.
+//!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
 //! idle pod with [`Runpod::stop_pod`] and resumes it on a request with [`Runpod::resume_pod`]
@@ -60,6 +66,8 @@ use super::{
     Adapter, ConfigError, Contribution, Failure, HttpClient, HttpRequest, Listing, MachineType,
     Offering, Secret, TransportError, MODEL_ENDPOINT,
 };
+
+pub mod presets;
 
 /// The adapter's name in a config entry.
 pub const ADAPTER: &str = "runpod";
@@ -116,6 +124,12 @@ pub struct Settings {
     pub pods: Vec<PodRoute>,
     /// Whether and when the gateway stops an idle pod and resumes it on a request.
     pub scale_down: ScaleDown,
+    /// The presets of the catalogue the entry offers ([`presets`], `story:runpod-model-presets`),
+    /// by id: each is listed as an offering with its price, and only these start from the console.
+    pub presets: Vec<String>,
+    /// The name of the secret whose value is the API key of a pod started from a preset; never a
+    /// value.
+    pub pod_key_secret: Option<String>,
 }
 
 impl Default for Settings {
@@ -125,6 +139,8 @@ impl Default for Settings {
             image: DEFAULT_IMAGE.to_owned(),
             pods: Vec::new(),
             scale_down: ScaleDown::default(),
+            presets: Vec::new(),
+            pod_key_secret: None,
         }
     }
 }
@@ -421,14 +437,31 @@ impl Settings {
     /// A key other than `base_url`, `image`, `cloud_type`, `pods` and `scale_down`, a `base_url`
     /// that is not an `http://` or `https://` URL, an `image` that is empty or holds a space, a
     /// quote or a control character, a `cloud_type` other than `SECURE`, a pod [`read_pods`]
-    /// refuses, or a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
-    /// `idle_seconds` among them).
+    /// refuses, a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
+    /// `idle_seconds` among them), `presets` [`presets::read_ids`] refuses, or a
+    /// `pod_key_secret` that is not a secret name.
     pub fn read(entry: usize, settings: &Map<String, Value>) -> Result<Self, ConfigError> {
         let mut read = Self::default();
         for (key, value) in settings {
             match key.as_str() {
                 "pods" => read.pods = read_pods(entry, value)?,
                 "scale_down" => read.scale_down = ScaleDown::read(entry, value)?,
+                "presets" => read.presets = presets::read_ids(entry, value)?,
+                "pod_key_secret" => {
+                    read.pod_key_secret = Some(
+                        value
+                            .as_str()
+                            .filter(|name| dns_label(name))
+                            .ok_or_else(|| {
+                                ConfigError::field(
+                                    entry,
+                                    "settings.pod_key_secret",
+                                    "a secret name: lower-case letters, digits and - inside",
+                                )
+                            })?
+                            .to_owned(),
+                    );
+                }
                 "image" => {
                     read.image = value
                         .as_str()
@@ -467,7 +500,8 @@ impl Settings {
                     return Err(ConfigError::field(
                         entry,
                         format!("settings.{other}"),
-                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down)",
+                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down, \
+                         presets, pod_key_secret)",
                     ));
                 }
             }
@@ -565,6 +599,9 @@ pub struct PodSpec {
     /// vLLM's `--gpu-memory-utilization`, the share of GPU memory it takes, when given; above 0
     /// and at most 1.
     pub gpu_memory_utilization: Option<f64>,
+    /// More arguments of `vllm serve`, after the others: those of a preset
+    /// ([`presets::Preset::pod_spec`]); none for a start request.
+    pub extra_args: Vec<String>,
 }
 
 impl PodSpec {
@@ -637,6 +674,7 @@ impl PodSpec {
                         StartError::invalid("gpu_memory_utilization", "a number")
                     })?),
                 },
+                extra_args: Vec::new(),
             };
         spec.check()?;
         Ok(spec)
@@ -688,6 +726,16 @@ impl PodSpec {
                 "a share above 0 and at most 1",
             ));
         }
+        if self
+            .extra_args
+            .iter()
+            .any(|arg| arg.is_empty() || !arg.chars().all(plain))
+        {
+            return Err(StartError::invalid(
+                "extra_args",
+                "non-empty arguments without spaces, quotes or control characters",
+            ));
+        }
         Ok(())
     }
 
@@ -702,6 +750,10 @@ impl PodSpec {
         }
         if let Some(share) = self.gpu_memory_utilization {
             args.push_str(&format!(" --gpu-memory-utilization {share}"));
+        }
+        for arg in &self.extra_args {
+            args.push(' ');
+            args.push_str(arg);
         }
         args
     }
@@ -895,7 +947,7 @@ impl Runpod {
         let endpoints = data["myself"]["endpoints"]
             .as_array()
             .ok_or(Failure::UnexpectedAnswer)?;
-        endpoints
+        let mut offerings = endpoints
             .iter()
             .map(|endpoint| {
                 let id = endpoint["id"].as_str().ok_or(Failure::UnexpectedAnswer)?;
@@ -903,9 +955,12 @@ impl Runpod {
                     contract: MODEL_ENDPOINT,
                     id: id.to_owned(),
                     name: endpoint["name"].as_str().unwrap_or(id).to_owned(),
+                    price: None,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, Failure>>()?;
+        offerings.extend(self.preset_offerings(secret)?);
+        Ok(offerings)
     }
 
     /// The `podFindAndDeployOnDemand` mutation that starts `spec` with the entry's image: on

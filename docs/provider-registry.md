@@ -215,6 +215,30 @@ above. It does not show:
 None of these was checked against a live pod, and neither was that the image's vLLM reads
 `VLLM_API_KEY` (vLLM's documentation and source say it does).
 
+### Presets
+
+`story:runpod-model-presets`. A preset is an approved model with its GPU types in order of
+preference, the least memory per GPU, the image, the vLLM settings (`--max-model-len`,
+`--gpu-memory-utilization`, more arguments), the disks and a price ceiling per hour in US dollars.
+The catalogue is committed data, `product/cloud/crates/weft-platform/src/providers/runpod/presets.json`
+(format `weft-runpod-presets/1`), read by `runpod::presets`. It is not in the ESS model: the
+registry is not either, and an offering's price is a field of the route's row only. The first
+preset is `Qwen/Qwen3.8-27B-FP8` (max model length 65536, image `vllm/vllm-openai:v0.27.1`, L40S
+then A40, 48 GB), with a ceiling of 2.00 USD per hour for an owner's bound of under 2 EUR.
+
+- `settings.presets` lists the ids an entry offers, and an unknown id is refused at parse.
+  `settings.pod_key_secret` names the secret of the started pods' API key.
+- The listing sends one price query per GPU type:
+  `gpuTypes(input: {id}) { id memoryInGb securePrice lowestPrice(input: {gpuCount, secureCloud: true}) { uninterruptablePrice stockStatus } }`.
+  Each preset is an offering with `price {model, machine, per_hr_usd, ceiling_per_hr_usd}`. The
+  machine is the first type that is in stock (`stockStatus` not `null`), priced at or under the
+  ceiling, and not stated below the memory.
+- `POST /weft/providers/<name>/start {"preset"}` (cluster operator only) and
+  `weft runpod start --preset` read the prices again and deploy through `start_pod_with_key`, so
+  `secure_only` holds. When no type fits, they refuse with the prices and send no deploy. The
+  route adds the pod to the entry's `settings.pods` in the providers file. The gateway reads that
+  file at its start only.
+
 ### Pod routes and scale-down
 
 `story:runpod-idle-scale-down`. The operator names pods that exist already; weft creates none. The

@@ -158,6 +158,66 @@ Then name the pod in the providers file, with the secret that holds its vLLM key
 ([Runpod pods and scale_down](#runpod-pods-and-scale_down)), so the gateway routes its model to it
 with that key.
 
+## Runpod presets
+
+A preset is a model that was run before and approved, with what it needs: its GPU types in order
+of preference and the least memory per GPU, the image, the vLLM settings, the disk sizes, and the
+most it may cost per hour, in US dollars as Runpod prices it. The presets are a file committed with
+weft,
+[`runpod/presets.json`](https://github.com/beyond10x/weft/blob/main/product/cloud/crates/weft-platform/src/providers/runpod/presets.json).
+The first one, `qwen3.8-27b-fp8`, was approved on 2026-11-29:
+
+- model `Qwen/Qwen3.8-27B-FP8`, served to the gateway as `qwen3.8-27b@fp8`;
+- GPU types NVIDIA L40S, then NVIDIA A40, with at least 48 GB each;
+- image `vllm/vllm-openai:v0.27.1`, max model length 65536;
+- a ceiling of 2.00 USD per hour, for a bound of under 2 EUR per hour. On 2026-11-29 the secure
+  price was 1.09 USD for the L40S and 0.59 USD for the A40.
+
+An entry offers the presets its `settings.presets` names, by id; an id that is not in the file is
+refused at start. `pod_key_secret` names the secret that holds the API key of each pod started from
+a preset:
+
+```yaml
+- name: runpod
+  adapter: runpod
+  contributes: [machines, offerings]
+  secret: runpod-api-key
+  settings:
+    presets: [qwen3.8-27b-fp8]
+    pod_key_secret: runpod-pod-key
+```
+
+- Each preset is an offering of `model_endpoint` in `GET /weft/providers`, with a `price`: the
+  GPU type a start would take now and its secure price per hour, and the ceiling. That GPU type is
+  the first of the preset's types that is in stock, at or under the ceiling, and with the memory the
+  preset needs. When none is, `machine` and `per_hr_usd` are `null`. The GPU types are still
+  listed as machines.
+- The console's page Model gateway, section Start a model on Runpod: pick the provider, then the
+  model with its cost, then OK. A model with no GPU type at or under its ceiling cannot be picked.
+  OK sends `POST /weft/providers/<name>/start` with `{"preset": "<id>"}`, as
+  `weft.actors.ClusterOperator`. A preset the entry does not offer answers `404`.
+- A start reads the prices again and deploys one pod on Runpod's secure cloud, on the first GPU type
+  that fits, with the pod's key as its `VLLM_API_KEY`. When no type fits, it answers `409`
+  `no-gpu-under-ceiling` with the prices it read, and sends no deploy. The pod is added to the
+  entry's `pods` with `key_secret` set to `pod_key_secret`, and the control host reads the file
+  again. The model gateway reads the file when it starts, so it routes the pod's model after its
+  next start. A YAML file is written back as YAML, without its comments.
+- The same from the shell:
+
+  ```sh
+  weft runpod presets --key-file runpod.key
+  weft runpod start --preset qwen3.8-27b-fp8 --key-file runpod.key --vllm-key-file vllm.key \
+    --key-secret runpod-pod-key
+  ```
+
+  `presets` prints one line per preset: the GPU type a start would take, its price and the ceiling.
+  `start --preset` takes none of the flags the preset sets. Besides the four lines of `start` it
+  prints `preset`, `model`, `chosen <GPU type> <price> USD/hr` and `pods_entry <JSON>`, the entry to
+  add to `pods`. When no type fits, it exits 1 with the prices it read.
+
+The price query follows the shape Runpod answered on 2026-11-29. For more than one GPU, the price
+is taken as per GPU and multiplied by the count; that was not checked.
+
 ## Claude members and the Claude Code CLI
 
 Pool and gateway read the control host's providers file (`--providers`, the same format and

@@ -7,6 +7,9 @@
 //! weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
 //!      [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
 //!      [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
+//! weft runpod start --preset <id> --vllm-key-file <file> [--key-secret <name>] [--name <name>]
+//!      [--key-file <file>] [--base-url <url>]
+//! weft runpod presets [--key-file <file>] [--base-url <url>]
 //! weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
 //! weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 //! ```
@@ -24,6 +27,19 @@
 //!   with `--max-model-len` and `--gpu-memory-utilization` when given, and takes the key of the
 //!   file `--vllm-key-file` (required) as its `VLLM_API_KEY` environment variable. It prints
 //!   four lines: `pod <id>`, `gpu <name>`, `cost_per_hr <dollars>` and `url <proxy URL>`.
+//! - `start --preset <id>` (`story:runpod-model-presets`) starts a preset of the committed
+//!   catalogue ([`presets`]) through [`runpod::Runpod::start_preset`]: it reads the secure price of
+//!   each of the preset's GPU types and deploys on the first in stock at or under the preset's
+//!   ceiling, with the preset's image, model and vLLM settings; it takes none of the flags the
+//!   preset sets (`--gpu`, `--model`, `--max-model-len`, `--gpu-memory-utilization`,
+//!   `--volume-gb`, `--container-disk-gb`, `--image`). Besides the four lines it prints `preset
+//!   <id>`, `model <served model>`, `chosen <GPU type> <price> USD/hr` and `pods_entry <JSON>`, the
+//!   entry of `settings.pods` that routes the model to the pod (with `key_secret` when
+//!   `--key-secret` names the secret that holds the vLLM key). No GPU type in stock at or under the
+//!   ceiling exits 1 naming the prices read, and no deploy is sent.
+//! - `presets` prints a header line and one line per preset of the catalogue, tab-separated: id,
+//!   served model, model, the GPU type a start would take and its price per hour (`-` for none),
+//!   and the ceiling.
 //! - `stop` sends `podStop` and prints `pod <id> <desired status>`; `terminate` sends
 //!   `podTerminate`, which removes the pod and its volume, and prints `pod <id> terminated`.
 //!
@@ -34,6 +50,7 @@
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
+use weft_platform::providers::runpod::presets::{self, PresetError};
 use weft_platform::providers::runpod::{self, PodSpec, Runpod, Settings, StartError};
 use weft_platform::providers::{PlainHttp, Secret};
 
@@ -42,6 +59,9 @@ pub const USAGE: &str = "usage: weft runpod pods [--key-file <file>] [--base-url
        weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
             [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
             [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
+       weft runpod start --preset <id> --vllm-key-file <file> [--key-secret <name>] [--name <name>]
+            [--key-file <file>] [--base-url <url>]
+       weft runpod presets [--key-file <file>] [--base-url <url>]
        weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
        weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 The Runpod key is read from --key-file, else from standard input.";
@@ -53,7 +73,7 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const COMMON: [&str; 2] = ["--base-url", "--key-file"];
 
 /// The options `start` takes besides [`COMMON`].
-const START: [&str; 9] = [
+const START: [&str; 11] = [
     "--gpu",
     "--model",
     "--name",
@@ -63,6 +83,19 @@ const START: [&str; 9] = [
     "--container-disk-gb",
     "--image",
     "--vllm-key-file",
+    "--preset",
+    "--key-secret",
+];
+
+/// The options of `start` a preset sets, which `start --preset` refuses.
+const PRESET_SETS: [&str; 7] = [
+    "--gpu",
+    "--model",
+    "--max-model-len",
+    "--gpu-memory-utilization",
+    "--volume-gb",
+    "--container-disk-gb",
+    "--image",
 ];
 
 /// Why [`cli`] did not answer.
@@ -168,7 +201,7 @@ impl Arguments {
 /// that failed, with the adapter's reason word. No message holds a key or an argument's value.
 pub fn cli(args: &[String]) -> Result<String, CliError> {
     let Some((command, rest)) = args.split_first() else {
-        return Err(usage("expected pods, start, stop or terminate"));
+        return Err(usage("expected pods, presets, start, stop or terminate"));
     };
     match command.as_str() {
         "pods" => {
@@ -179,11 +212,24 @@ pub fn cli(args: &[String]) -> Result<String, CliError> {
             let pods = adapter.list_pods(&key).map_err(failed)?;
             Ok(pods_table(&pods))
         }
+        "presets" => {
+            let arguments = Arguments::read(rest, &COMMON)?;
+            no_positional(&arguments)?;
+            let adapter = adapter(&arguments, None)?;
+            let key = runpod_key(&arguments)?;
+            presets_table(&adapter, &key)
+        }
         "start" => {
             let allowed: Vec<&str> = COMMON.iter().chain(START.iter()).copied().collect();
             let arguments = Arguments::read(rest, &allowed)?;
             no_positional(&arguments)?;
-            start(&arguments)
+            if arguments.get("--preset").is_some() {
+                start_preset(&arguments)
+            } else if arguments.get("--key-secret").is_some() {
+                Err(usage("--key-secret goes with --preset"))
+            } else {
+                start(&arguments)
+            }
         }
         "stop" | "terminate" => {
             let arguments = Arguments::read(rest, &COMMON)?;
@@ -209,8 +255,118 @@ pub fn cli(args: &[String]) -> Result<String, CliError> {
                 Ok(format!("pod {} terminated", shown(&id)))
             }
         }
-        _ => Err(usage("expected pods, start, stop or terminate")),
+        _ => Err(usage("expected pods, presets, start, stop or terminate")),
     }
+}
+
+/// `start --preset`: the preset of the catalogue, its vLLM key, the Runpod key, the prices, one
+/// deploy.
+fn start_preset(arguments: &Arguments) -> Result<String, CliError> {
+    if let Some(flag) = PRESET_SETS
+        .iter()
+        .find(|flag| arguments.get(flag).is_some())
+    {
+        return Err(usage(format!(
+            "--preset takes no {flag}: the preset sets it"
+        )));
+    }
+    let known: Vec<&str> = presets::catalogue()
+        .iter()
+        .map(|preset| preset.id.as_str())
+        .collect();
+    let preset = arguments
+        .get("--preset")
+        .and_then(presets::find)
+        .ok_or_else(|| {
+            usage(format!(
+                "--preset: not a preset of the catalogue ({})",
+                known.join(", ")
+            ))
+        })?;
+    let key_secret = match arguments.get("--key-secret") {
+        Some(name) if presets::key_secret_name(name) => Some(name),
+        Some(_) => {
+            return Err(usage(
+                "--key-secret: a secret name, lower-case letters, digits and - inside",
+            ))
+        }
+        None => None,
+    };
+    let name = arguments.get("--name");
+    preset
+        .pod_spec(&preset.gpu_types[0], name)
+        .check()
+        .map_err(refused)?;
+    let mut settings = Map::new();
+    if let Some(url) = arguments.get("--base-url") {
+        settings.insert("base_url".to_owned(), json!(url));
+    }
+    if let Some(key_secret) = key_secret {
+        settings.insert("pod_key_secret".to_owned(), json!(key_secret));
+    }
+    let settings = Settings::read(0, &settings)
+        .map_err(|error| usage(format!("--base-url: {}", error.reason)))?;
+    let adapter = Runpod::new(settings, std::sync::Arc::new(PlainHttp::new(TIMEOUT)));
+    let vllm_key = key_file(
+        "--vllm-key-file",
+        arguments
+            .get("--vllm-key-file")
+            .ok_or_else(|| usage("--vllm-key-file <file> is required: the pod's vLLM API key"))?,
+    )?;
+    let key = runpod_key(arguments)?;
+    let started = adapter
+        .start_preset(preset, Some(&vllm_key), name, &key)
+        .map_err(|error| match error {
+            PresetError::Start(StartError::Failed(_)) | PresetError::Prices(_) => {
+                CliError::Failed(format!("Runpod answered {}", error.reason()))
+            }
+            PresetError::NoGpuUnderCeiling { .. } => CliError::Failed(error.to_string()),
+            PresetError::Start(before_sending) => refused(before_sending),
+        })?;
+    let cost = started.pod.cost_per_hr.map_or_else(
+        || started.per_hr.dollars().to_string(),
+        |cost| cost.to_string(),
+    );
+    Ok(format!(
+        "pod {id}\ngpu {gpu}\ncost_per_hr {cost}\nurl https://{id}-{port}.proxy.runpod.net\n\
+         preset {preset}\nmodel {model}\nchosen {chosen} {price} USD/hr\npods_entry {entry}",
+        id = shown(&started.pod.id),
+        gpu = shown(started.pod.gpu.as_deref().unwrap_or(&started.gpu)),
+        port = runpod::MODEL_PORT,
+        preset = preset.id,
+        model = preset.served_model,
+        chosen = shown(&started.gpu),
+        price = started.per_hr,
+        entry = presets::pod_entry(&started.route),
+    ))
+}
+
+/// The lines of `presets`: each preset of the catalogue with the GPU type a start would take now
+/// and its price.
+fn presets_table(adapter: &Runpod, key: &Secret) -> Result<String, CliError> {
+    let mut lines = vec!["id\tserved_model\tmodel\tgpu\tper_hr_usd\tceiling_usd".to_owned()];
+    for preset in presets::catalogue() {
+        let offering = adapter
+            .preset_offering(preset, key)
+            .map_err(|failure| CliError::Failed(format!("Runpod answered {}", failure.reason())))?;
+        let price = offering.price.as_ref();
+        lines.push(
+            [
+                preset.id.clone(),
+                preset.served_model.clone(),
+                preset.model.clone(),
+                price
+                    .and_then(|price| price.machine.as_deref())
+                    .map_or_else(|| "-".to_owned(), shown),
+                price
+                    .and_then(|price| price.per_hr)
+                    .map_or_else(|| "-".to_owned(), |price| price.to_string()),
+                preset.max_price_per_hr.to_string(),
+            ]
+            .join("\t"),
+        );
+    }
+    Ok(lines.join("\n"))
 }
 
 /// `start`: the pod of the arguments, its vLLM key, the Runpod key, one deploy.
