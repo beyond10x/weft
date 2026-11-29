@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ports-cloud-secret-store-local
 kind: story
-status: active
+status: implemented
 title: 'The `secret-store` port: `ClusterStore` and signing keys'
 relations:
 - decomposes: epic:platform-ports
@@ -29,10 +29,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:37:08Z", actor: "human:operator", revision: 12}
 - {from: "proposed", to: "active", at: "2026-11-29T09:37:08Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:45:43Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
