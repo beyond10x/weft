@@ -8,12 +8,12 @@
 
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{DeploymentSourceStorage, FormationRevisionStorage, PlanStorage};
 use weft_impl::context::mint;
 use weft_impl::documents;
 use weft_testkit::steps::{self, ACCOUNT_ADMIN, DEPLOYER};
 use weft_testkit::{ControlHost, InProcess};
 use weft_types::architecture::FormationRevisionState;
-use weft_types::behaviour::{DeploymentSourceStorage, FormationRevisionStorage, PlanStorage};
 use weft_types::deployments::{
     DeploymentSourceData, DeploymentSourceSnapshot, DeploymentSourceState, PlanState, SourceDigest,
     SourceFormatVersion, SourceKind,

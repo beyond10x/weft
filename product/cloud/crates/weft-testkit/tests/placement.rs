@@ -15,14 +15,14 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use weft_client::{Answer, Client, Expect};
+use weft_impl::behaviour::{
+    ComponentStorage, ComponentWorkloadStorage, ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
+};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Ports;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::{self, CONTROL_PLANE, NODE_AGENT, OPERATOR};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{
-    ComponentStorage, ComponentWorkloadStorage, ReleaseStepStorage, ReleaseStorage, WorkloadStorage,
-};
 
 /// How long the controllers may take to place every instance a step of the test asks for.
 const PLACE_LIMIT: Duration = Duration::from_secs(20);

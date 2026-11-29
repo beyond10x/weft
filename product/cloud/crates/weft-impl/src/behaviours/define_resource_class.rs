@@ -6,7 +6,7 @@
 //! 2. the row-set guard `exists` (a class of that name, in any state);
 //! 3. `defined` otherwise: an `Active` class, and `ResourceClassDefined`.
 
-use weft_types::behaviour::ResourceClassStorage;
+use crate::behaviour::ResourceClassStorage;
 use weft_types::inventory::obligations::DefineResourceClassBehavior;
 use weft_types::inventory::{
     ClassExists, DefineResourceClass, DefineResourceClassOutcome, NoSharingMode, ResourceClassData,

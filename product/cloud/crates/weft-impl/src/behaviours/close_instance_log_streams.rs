@@ -11,8 +11,8 @@
 //! The command answers that case as an unmet obligation, and the binding invokes it only for an
 //! instance with an open stream (`bindings/telemetry_close_log_streams_on_exit.rs`).
 
+use crate::behaviour::LogStreamStorage;
 use time::Duration;
-use weft_types::behaviour::LogStreamStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::observability::obligations::CloseInstanceLogStreamsBehavior;
 use weft_types::observability::{

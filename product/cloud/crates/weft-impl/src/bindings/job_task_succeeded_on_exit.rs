@@ -24,9 +24,9 @@
 //! parallelism 1 the first delivery completes the Job (`job-complete-on-task`) and a repeat is
 //! refused `not-running`.
 
+use crate::behaviour::InstanceStorage;
 use serde_json::{json, Value};
 use weft_system::SystemEvent;
-use weft_types::behaviour::InstanceStorage;
 use weft_types::shared::{InstanceId, ServiceId, WorkloadId};
 use weft_types::workloads::{InstanceExited, RecordTaskSucceeded, RecordTaskSucceededOutcome};
 

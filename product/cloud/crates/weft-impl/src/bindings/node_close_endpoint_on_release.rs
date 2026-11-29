@@ -17,9 +17,9 @@
 //! `node-stop-processes-on-release`; it names no scope, so the invocation acts as no caller (the
 //! command reads none).
 
+use crate::behaviour::LocalEndpointSessionStorage;
 use serde_json::{json, Value};
 use weft_system::SystemEvent;
-use weft_types::behaviour::LocalEndpointSessionStorage;
 use weft_types::node::{
     CloseAssignmentEndpointSessions, CloseAssignmentEndpointSessionsOutcome,
     LocalEndpointSessionState,

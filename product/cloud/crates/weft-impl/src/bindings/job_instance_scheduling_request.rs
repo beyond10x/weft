@@ -15,9 +15,9 @@
 //! one). The held form of `InstanceCreated` is its codec's, as for
 //! `r1-submit-scheduling-request`.
 
+use crate::behaviour::JobStorage;
 use serde_json::Value;
 use weft_system::SystemEvent;
-use weft_types::behaviour::JobStorage;
 use weft_types::scheduling::{SubmitSchedulingRequest, SubmitSchedulingRequestOutcome};
 use weft_types::workloads::InstanceCreated;
 

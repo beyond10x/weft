@@ -73,16 +73,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 use weft_bin::{Host, Unit};
 use weft_cloudspec::{Placement, Submission};
+use weft_impl::behaviour::{
+    ComponentStorage, DeploymentSourceStorage, NodePoolStorage, NodeStorage, PlanStorage,
+    RuntimeStorage,
+};
 use weft_impl::context::{mint, CallerAttributes};
 use weft_impl::placement::{self, Nodes};
 use weft_impl::Ports;
 use weft_server::http::{self, Request, Response};
 use weft_server::{weft_api, weft_control};
 use weft_types::actor::{Actor, Caller};
-use weft_types::behaviour::{
-    ComponentStorage, DeploymentSourceStorage, NodePoolStorage, NodeStorage, PlanStorage,
-    RuntimeStorage,
-};
 use weft_types::deployments::PlanSnapshot;
 use weft_types::infrastructure::{NodePoolState, NodeState};
 use weft_types::primitives::Uuid;

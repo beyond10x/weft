@@ -211,6 +211,14 @@ types:
   - name: weft.shared.GroupId
     kind: newtype
     of: Uuid
+  # cloudspec (story:model-gateway-slice): the identifiers of a member and of a session of the
+  # credential pool (blocks/8-services/credentials.yaml).
+  - name: weft.shared.CredentialMemberId
+    kind: newtype
+    of: Uuid
+  - name: weft.shared.CredentialSessionId
+    kind: newtype
+    of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:218
   - name: weft.shared.ConfigMountId
     kind: newtype

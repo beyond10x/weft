@@ -2,7 +2,7 @@
 //! `ess/1-infrastructure/infrastructure.yaml`): `negative-grace`, `exists` (a class of that
 //! name), `defined` otherwise.
 
-use weft_types::behaviour::PriorityClassStorage;
+use crate::behaviour::PriorityClassStorage;
 use weft_types::infrastructure::obligations::DefinePriorityClassBehavior;
 use weft_types::infrastructure::{
     DefinePriorityClass, DefinePriorityClassOutcome, InvalidGracePeriod, PriorityClassData,

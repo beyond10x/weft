@@ -14,7 +14,7 @@
 //!    is answered before `defined`, the branch the contract takes "otherwise" (its default);
 //! 5. `defined`: an `Awake` service in the workload's scope, none of its replicas running yet.
 
-use weft_types::behaviour::{Context, ServiceStorage, WorkloadStorage};
+use crate::behaviour::{Context, ServiceStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::ServiceId;

@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use weft_agent::follow::Follower;
 use weft_agent::report::Report;
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{ComponentStorage, NodeSessionStorage, WorkloadStorage};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Ports;
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
@@ -31,7 +32,6 @@ use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::steps::{self, CONTROL_PLANE, NODE_AGENT, OPERATOR};
 use weft_testkit::{ControlHost, TempDir};
-use weft_types::behaviour::{ComponentStorage, NodeSessionStorage, WorkloadStorage};
 use weft_types::nodes::Deployer;
 
 /// How long a step of a test may take: the controllers place an instance and the follower starts

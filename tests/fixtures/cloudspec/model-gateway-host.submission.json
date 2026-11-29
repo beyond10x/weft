@@ -1,0 +1,269 @@
+{
+  "architecture": {
+    "architecture": "model-gateway-host",
+    "contracts": [
+      {
+        "from": "credential_pool.contract.yaml",
+        "name": "credential_pool",
+        "version": 1
+      }
+    ],
+    "format": "cloudspec-architecture/2",
+    "links": [
+      {
+        "carries": "model_endpoint/1",
+        "from": "session",
+        "to": "gateway",
+        "to_port": "models"
+      },
+      {
+        "carries": "credential_pool/1",
+        "from": "gateway",
+        "to": "pool",
+        "to_port": "sessions"
+      }
+    ],
+    "parts": {
+      "gateway": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8400"
+        ],
+        "egress": [
+          {
+            "name": "models.provider.example:443"
+          }
+        ],
+        "environment_files": [
+          {
+            "path": "${home}/.config/model-gateway/credentials.env"
+          }
+        ],
+        "in": "workstation",
+        "isolation": "none",
+        "kind": "process",
+        "package": {
+          "kind": "process"
+        },
+        "ports": [
+          {
+            "bind": "loopback",
+            "name": "models",
+            "protocol": "http",
+            "tcp": 8400
+          }
+        ],
+        "provides": [
+          {
+            "contract": "model_endpoint/1",
+            "port": "models"
+          }
+        ],
+        "run_as": {
+          "user": "deployer"
+        },
+        "shape": "daemon"
+      },
+      "pool": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8401"
+        ],
+        "environment_files": [
+          {
+            "path": "/etc/example/pool.env"
+          }
+        ],
+        "in": "workstation",
+        "isolation": "none",
+        "kind": "process",
+        "package": {
+          "kind": "process"
+        },
+        "ports": [
+          {
+            "bind": "loopback",
+            "name": "sessions",
+            "protocol": "http",
+            "tcp": 8401
+          }
+        ],
+        "provides": [
+          {
+            "contract": "credential_pool/1",
+            "port": "sessions"
+          }
+        ],
+        "run_as": {
+          "user": "deployer"
+        },
+        "shape": "daemon"
+      },
+      "session": {
+        "external": true,
+        "in": "workstation",
+        "kind": "remote_agent"
+      },
+      "workstation": {
+        "kind": "scope",
+        "placement": {
+          "host": "workstation"
+        }
+      }
+    },
+    "summary": "The model gateway of model-gateway.yaml on one host, as a runtime that runs host processes can take it today. The group llm provides model_endpoint through the gateway's port models, so a local agent session reaches one model endpoint and nothing of its inside. Gateway and pool are host processes of shape daemon in one scope placed on the host, run as the deploying user, each serving a TCP port on loopback; a link names the port it reaches. The pool still runs the specification of the domain credentials in blocks/; it provides the hosted contract credential_pool on its port sessions. The gateway reads the provider's credentials from an environment file on the host, the one way a value reaches a process there, and reaches the hosted provider through an egress to its address, the way a host process reaches outside the host; the target model names the provider as an external part and its upstream as a need. No program is named; a deployment binding outside this repository gives each process its command, so a generator refuses each process for its missing command until one does."
+  },
+  "binding": {
+    "architecture": "model-gateway-host",
+    "binding": "model-gateway-host-a",
+    "programs": {
+      "gateway": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8400"
+        ]
+      },
+      "pool": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8401"
+        ],
+        "environment_files": [
+          "/etc/example/pool.env"
+        ]
+      }
+    }
+  },
+  "coverage": {
+    "format": "cloudspec-coverage/1",
+    "steps": [
+      {
+        "counts": {
+          "mapped": 17,
+          "mapped_with_loss": 0,
+          "refused": 0
+        },
+        "entries": [
+          {
+            "note": "a scope: the containment of its parts, nothing runs of it (workstation)",
+            "object": "parts.workstation",
+            "status": "mapped"
+          },
+          {
+            "note": "a scope placed on a named host or on the nodes of a pool (workstation on host workstation)",
+            "object": "parts.workstation.placement",
+            "status": "mapped",
+            "to": "cloud.workloads.DaemonSettings.node_selector weft.placement/host or weft.placement/pool"
+          },
+          {
+            "note": "a program run on its scope's host (gateway, workload kind process, shape daemon)",
+            "object": "parts.gateway",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+          },
+          {
+            "note": "a TCP port a host process serves, with its bind (loopback or all) and protocol (models, tcp 8400, bind loopback, protocol http)",
+            "object": "parts.gateway.ports[0]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
+          },
+          {
+            "note": "an egress destination <host>:<port> of a host process, declared as an egress claim (nothing enforces it under isolation none) (models.provider.example:443)",
+            "object": "parts.gateway.egress[0]",
+            "status": "mapped",
+            "to": "cloud.claims.Claim class egress"
+          },
+          {
+            "note": "a word or path of a host process naming ${home} or ${runtime_dir}, written per node at instance creation (${home}/.config/model-gateway/credentials.env)",
+            "object": "parts.gateway.environment_files[0].path",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as deployer: the home or runtime directory of the node's deploying user"
+          },
+          {
+            "note": "the argv of a host process (3 words)",
+            "object": "parts.gateway.command",
+            "source": "binding",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "the host user a host process runs as: the deployer (gateway as deployer)",
+            "object": "parts.gateway.run_as",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as"
+          },
+          {
+            "note": "a file of the host read into a process's environment: the node reads it before each start, in order, a missing required file failing the start (${home}/.config/model-gateway/credentials.env, required)",
+            "object": "parts.gateway.environment_files[0]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.environment_files"
+          },
+          {
+            "note": "a program run on its scope's host (pool, workload kind process, shape daemon)",
+            "object": "parts.pool",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+          },
+          {
+            "note": "a TCP port a host process serves, with its bind (loopback or all) and protocol (sessions, tcp 8401, bind loopback, protocol http)",
+            "object": "parts.pool.ports[0]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
+          },
+          {
+            "note": "the argv of a host process (3 words)",
+            "object": "parts.pool.command",
+            "source": "binding",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "the host user a host process runs as: the deployer (pool as deployer)",
+            "object": "parts.pool.run_as",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as"
+          },
+          {
+            "note": "a file of the host read into a process's environment: the node reads it before each start, in order, a missing required file failing the start (/etc/example/pool.env, required)",
+            "object": "parts.pool.environment_files[0]",
+            "source": "binding",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.environment_files"
+          },
+          {
+            "note": "an external part: never deployed (session)",
+            "object": "parts.session",
+            "status": "mapped"
+          },
+          {
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (session->gateway:model_endpoint/1, carried by models, tcp 8400)",
+            "object": "links[0]",
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
+          },
+          {
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (gateway->pool:credential_pool/1, carried by sessions, tcp 8401)",
+            "object": "links[1]",
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
+          }
+        ],
+        "source": {
+          "digest": "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85",
+          "format": "cloudspec-architecture/2"
+        },
+        "status": "mapped",
+        "step": "generate weft"
+      }
+    ]
+  },
+  "digests": {
+    "architecture": "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85",
+    "binding": "sha256:758e77c83937620ee3979f3fd97957edbb687bb17a69576cbbcf5790e10673ef"
+  },
+  "format": "cloudspec-weft-submission/1"
+}

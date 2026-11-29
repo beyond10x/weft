@@ -30,7 +30,7 @@
 
 use std::collections::BTreeMap;
 
-use weft_types::behaviour::NodeSessionStorage;
+use crate::behaviour::NodeSessionStorage;
 use weft_types::nodes::{Deployer, NodeSessionSnapshot, NodeSessionState};
 use weft_types::shared::{InstanceId, NodeId, NodePoolId};
 use weft_types::workloads::{

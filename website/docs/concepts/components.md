@@ -33,14 +33,14 @@ table no longer matches it.
 | Component | What it does | Domains it owns | Commands it accepts |
 |---|---|---|---|
 | `weft-api` | The user API: logins, API tokens and the authorization of every management call; tenants, accounts and principals, and the scope each account opens; formations; the artifacts an account registers. | `weft.access`, `weft.accounts`, `weft.architecture`, `weft.artifacts`, `weft.formations`, `weft.scope` | 76 |
-| `weft-control` | The control plane: the cluster and its inventory, tenant storage, workloads and their instances, claims, scheduling, the record of each node session and of the processes each node runs, workload identity, secret custody and delivery, telemetry, deployments and releases, the catalog and metering. | `weft.catalog`, `weft.claims`, `weft.cluster`, `weft.deployments`, `weft.identity`, `weft.infrastructure`, `weft.inventory`, `weft.limits`, `weft.metering`, `weft.node`, `weft.nodes`, `weft.observability`, `weft.pipelines`, `weft.resources`, `weft.scheduling`, `weft.secrets`, `weft.services`, `weft.topology`, `weft.workloads` | 361 |
+| `weft-control` | The control plane: the cluster and its inventory, tenant storage, workloads and their instances, claims, scheduling, the record of each node session and of the processes each node runs, workload identity, secret custody and delivery, telemetry, deployments and releases, the catalog and metering. | `weft.catalog`, `weft.claims`, `weft.cluster`, `weft.deployments`, `weft.identity`, `weft.infrastructure`, `weft.inventory`, `weft.limits`, `weft.metering`, `weft.node`, `weft.nodes`, `weft.observability`, `weft.pipelines`, `weft.resources`, `weft.scheduling`, `weft.secrets`, `weft.services`, `weft.topology`, `weft.workloads` | 367 |
 | `weft-edge` | The edge gateway: the ready instances behind each route of a formation, the requests held while a sleeping service wakes, and the certificate of each public endpoint. | `weft.edge` | 15 |
 <!-- /generated: components -->
 
 Where a domain sits, from the same specification:
 
 <!-- generated: placement -->
-- Each domain with commands sits with exactly one component, which accepts every command of the domain.
+- Domains with commands that do not sit with exactly one component accepting all of them: `weft.credentials`.
 - Domains without commands sit with no component: `weft.actors`, `weft.shared`.
 - A component accepts no command of a domain it does not own.
 <!-- /generated: placement -->

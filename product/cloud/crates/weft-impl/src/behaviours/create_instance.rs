@@ -32,9 +32,10 @@
 //! without a quota check, and `weft.scheduling.PlaceInstance` (`quota-exceeded`, weft's run-time
 //! admission) refuses to place one past its scope's quota.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     BoxStorage, ComponentWorkloadStorage, FormationStorage, InstanceStorage, InvocationStorage,
-    JobStorage, NodeStorage, ServiceStorage, SessionStorage, WarmPoolStorage, WorkloadStorage,
+    JobStorage, NodeStorage, ServiceStorage, WarmPoolStorage, WeftWorkloadsSessionStorage,
+    WorkloadStorage,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
@@ -82,7 +83,7 @@ impl CreateInstanceBehavior for Ports {
             None => None,
         };
         let session = match &input.session_id {
-            Some(id) => match SessionStorage::get(self, id) {
+            Some(id) => match WeftWorkloadsSessionStorage::get(self, id) {
                 Some(row) => Some(row.data.workload_id),
                 None => return Ok(CreateInstanceOutcome::NoSession { error: NotFound }),
             },

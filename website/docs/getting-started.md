@@ -29,10 +29,10 @@ $ cd weft
 
 ```shell-session
 $ ess specify validate --path ess --strict-requires
-weft v1 — 39 file(s), valid
+weft v1 — 40 file(s), valid
 ```
 
-39 files: `system.yaml`, `components.yaml` and the 37 domain files listed in
+40 files: `system.yaml`, `components.yaml` and the 38 domain files listed in
 `ess/ess-inputs.yaml`. The domain files under `ess/cloud/` are cloudspec's blocks, vendored. [Validate the specification](specification/validate.md) covers the other
 checks of the gate.
 

@@ -11,7 +11,7 @@
 //! - `opened` otherwise: a new `Open` session, opened now, last seen at the receipt instant, with
 //!   the deployer the node reported (`story:slot-node-host-paths`).
 
-use weft_types::behaviour::{NodeSessionStorage, NodeStorage};
+use crate::behaviour::{NodeSessionStorage, NodeStorage};
 use weft_types::infrastructure::NodeState;
 use weft_types::nodes::obligations::OpenNodeSessionBehavior;
 use weft_types::nodes::{

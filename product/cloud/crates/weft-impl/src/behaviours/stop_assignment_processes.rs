@@ -14,7 +14,7 @@
 //! OPEN (ESS): the outcome carries one `LocalProcessStopped` (ESS 0.99.2 generates one member for
 //! `each: changed`), so an assignment with several processes stops them all and names the first.
 
-use weft_types::behaviour::LocalProcessStorage;
+use crate::behaviour::LocalProcessStorage;
 use weft_types::node::obligations::StopAssignmentProcessesBehavior;
 use weft_types::node::{
     LocalProcessState, LocalProcessStopped, ProcessNotRunning, StopAssignmentProcesses,

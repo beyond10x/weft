@@ -6,7 +6,7 @@
 //! directories and the environment files are the instance's own, with its node's deployer written in at create
 //! (`story:slot-node-host-paths`).
 
-use weft_types::behaviour::{InstanceStorage, WorkloadStorage};
+use crate::behaviour::{InstanceStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::shared::NodeId;
 use weft_types::workloads::obligations::NodeInstanceRunsQuery;

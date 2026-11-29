@@ -1,12 +1,12 @@
 //! `weft.accounts.CreateTenant` (`PLAN.md` § Obligations, `ess/2-tenancy/accounts.yaml`):
 //! `name-taken` when a tenant of that name exists; `created` otherwise.
 
+use crate::behaviour::TenantStorage;
 use weft_types::accounts::obligations::CreateTenantBehavior;
 use weft_types::accounts::{
     CreateTenant, CreateTenantOutcome, TenantCreated, TenantData, TenantNameTaken, TenantSnapshot,
     TenantState,
 };
-use weft_types::behaviour::TenantStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::TenantId;

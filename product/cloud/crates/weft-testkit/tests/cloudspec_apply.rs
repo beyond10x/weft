@@ -12,14 +12,14 @@ use std::process::{Command, Stdio};
 
 use serde_json::{json, Value};
 use weft_client::Client;
+use weft_impl::behaviour::{
+    ComponentStorage, ComponentWorkloadStorage, PlanStorage, ReleaseStepStorage, ReleaseStorage,
+    WorkloadStorage,
+};
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
 use weft_testkit::steps::{self, DEPLOYER};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{
-    ComponentStorage, ComponentWorkloadStorage, PlanStorage, ReleaseStepStorage, ReleaseStorage,
-    WorkloadStorage,
-};
 use weft_types::deployments::{
     PlanData, PlanSnapshot, PlanState, ReleaseState, ReleaseStepState, StepKind,
 };

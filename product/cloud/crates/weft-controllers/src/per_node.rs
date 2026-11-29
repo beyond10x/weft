@@ -23,11 +23,11 @@
 //!   instance and one refused request about every 32 ticks, not one per tick.
 
 use serde_json::json;
+use weft_impl::behaviour::{InstanceStorage, NodeStorage, WorkloadStorage};
 use weft_impl::placement::Placed;
 use weft_impl::quota::live;
 use weft_impl::System;
 use weft_types::actor::Actor;
-use weft_types::behaviour::{InstanceStorage, NodeStorage, WorkloadStorage};
 use weft_types::infrastructure::NodeState;
 use weft_types::workloads::WorkloadState;
 

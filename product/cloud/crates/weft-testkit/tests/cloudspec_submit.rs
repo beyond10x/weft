@@ -7,11 +7,11 @@
 
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{DeploymentSourceStorage, TranslatorStorage};
 use weft_impl::context::mint;
 use weft_impl::documents;
 use weft_testkit::steps::{self, DEPLOYER};
 use weft_testkit::{ControlHost, InProcess};
-use weft_types::behaviour::{DeploymentSourceStorage, TranslatorStorage};
 use weft_types::deployments::{
     SourceDigest, SourceFormatVersion, SourceKind, TranslatorData, TranslatorSnapshot,
     TranslatorState, TranslatorVersion,

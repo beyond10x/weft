@@ -12,12 +12,12 @@
 //!    and direction, an absent protocol or direction equal only to an absent one);
 //! 4. `added` otherwise: a `Declared` link kept in [`crate::links`], and `LinkAdded`.
 
+use crate::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::architecture::obligations::AddLinkBehavior;
 use weft_types::architecture::{
     AddLink, AddLinkOutcome, FormationState, FormationStateConflict, LinkAdded, LinkData,
     LinkExists, LinkPortForm, LinkSnapshot, LinkState, NoSuchComponent, NoSuchFormation,
 };
-use weft_types::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::LinkId;

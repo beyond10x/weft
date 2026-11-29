@@ -18,6 +18,7 @@ use weft_agent::follow::Follower;
 use weft_agent::records::{ControlRecords, NodeRecords};
 use weft_agent::report::Report;
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{LocalEndpointSessionStorage, WorkloadStorage};
 use weft_impl::{Ports, Row};
 use weft_platform::local::stub::{StubEvent, StubWorkloads};
 use weft_platform::node::{
@@ -28,7 +29,6 @@ use weft_platform::node::{
 use weft_platform::Refusal;
 use weft_testkit::cloudspec::{self, ProcessWorld};
 use weft_testkit::ControlHost;
-use weft_types::behaviour::{LocalEndpointSessionStorage, WorkloadStorage};
 use weft_types::node::{
     LocalEndpointSessionData, LocalEndpointSessionSnapshot, LocalEndpointSessionState,
 };

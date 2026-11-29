@@ -10,12 +10,12 @@
 //!   formation is in no cluster until `weft.cluster.PinFormation` records it in one; its parity
 //!   constraints as sent.
 
+use crate::behaviour::{Context, FormationStorage, ScopeStorage};
 use weft_types::architecture::obligations::CreateFormationBehavior;
 use weft_types::architecture::{
     CreateFormation, CreateFormationOutcome, FormationCreated, FormationData, FormationNameTaken,
     FormationSnapshot, FormationState, NoSuchScope, ParityForm,
 };
-use weft_types::behaviour::{Context, FormationStorage, ScopeStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::scope::ScopeState;

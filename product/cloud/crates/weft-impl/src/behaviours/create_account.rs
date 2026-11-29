@@ -3,12 +3,12 @@
 //! deny by default), `no-such-tenant`, `tenant-closed`, `name-taken` (an open top-level account
 //! of the tenant with the name), `created` otherwise.
 
+use crate::behaviour::{AccountStorage, Context, TenantStorage};
 use weft_types::accounts::obligations::CreateAccountBehavior;
 use weft_types::accounts::{
     AccountCreated, AccountData, AccountNameTaken, AccountSnapshot, AccountState, CreateAccount,
     CreateAccountOutcome, TenantNotActive, TenantNotFound, TenantState,
 };
-use weft_types::behaviour::{AccountStorage, Context, TenantStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::AccountId;

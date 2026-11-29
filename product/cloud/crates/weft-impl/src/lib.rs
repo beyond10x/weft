@@ -43,10 +43,19 @@ mod generated {
 
 pub use generated::{Row, ENTITIES};
 
+/// `weft_types::behaviour`, with each storage trait also under the name of its entity where no
+/// other entity has that name (`InstanceStorage` for `WeftWorkloadsInstanceStorage`): ESS 0.99.2
+/// qualifies every storage trait's name once two entities share a name (cloudspec 2dd4ca8:
+/// `weft.credentials.Session` beside `weft.workloads.Session`). weft's code names the traits
+/// through this module (`build.rs`, `write_names`).
+pub mod behaviour {
+    include!(concat!(env!("OUT_DIR"), "/weft_impl_names.rs"));
+}
+
 include!(concat!(env!("OUT_DIR"), "/weft_impl_behaviours.rs"));
 
 /// The generated behaviours over weft's ports: the behaviour bundle of every component.
-pub type Behaviours = weft_types::behaviour::Generated<Ports>;
+pub type Behaviours = crate::behaviour::Generated<Ports>;
 
 /// The `weft` system with weft's ports behind every component.
 pub type System =
@@ -118,7 +127,7 @@ impl Ports {
 /// The system over `ports`: every component's behaviours are the generated ones over a clone of
 /// `ports`, and the binding transformations the system owes are [`transformations::Transformations`].
 pub fn system(ports: &Ports) -> System {
-    let behaviours = || weft_types::behaviour::Generated::new(ports.clone());
+    let behaviours = || crate::behaviour::Generated::new(ports.clone());
     weft_system::System::new(
         weft_api::WeftApi::new(behaviours()),
         weft_control::WeftControl::new(behaviours()),

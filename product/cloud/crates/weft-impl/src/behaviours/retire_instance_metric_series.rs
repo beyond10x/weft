@@ -10,7 +10,7 @@
 //! The command answers that case as an unmet obligation, and the binding invokes it only for an
 //! instance with an active series (`bindings/telemetry_retire_series_on_exit.rs`).
 
-use weft_types::behaviour::MetricSeriesStorage;
+use crate::behaviour::MetricSeriesStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::observability::obligations::RetireInstanceMetricSeriesBehavior;
 use weft_types::observability::{

@@ -14,8 +14,8 @@
 //! `JoinNode/token-invalid` compares against that digest. This piece is removed together with
 //! the E1 transformation of `tools/synth-input.sh` when ESS ships the story.
 
+use crate::behaviour::{NodePoolStorage, NodeStorage};
 use time::Duration;
-use weft_types::behaviour::{NodePoolStorage, NodeStorage};
 use weft_types::infrastructure::obligations::ProvisionPoolNodeBehavior;
 use weft_types::infrastructure::{
     InvalidTokenExpiry, NodeData, NodeNameTaken, NodePoolState, NodeRole, NodeSnapshot, NodeState,

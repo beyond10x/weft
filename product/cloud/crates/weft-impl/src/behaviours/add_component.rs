@@ -4,13 +4,13 @@
 //! component of the formation with the name), `added` otherwise: not on the border, its internal
 //! name `<name>.<formation's internal domain>` (`orders.shop.internal`).
 
+use crate::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::architecture::obligations::AddComponentBehavior;
 use weft_types::architecture::{
     AddComponent, AddComponentOutcome, ComponentAdded, ComponentData, ComponentNameTaken,
     ComponentSnapshot, ComponentState, FormationState, FormationStateConflict, InternalName,
     NoSuchFormation,
 };
-use weft_types::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::ComponentId;

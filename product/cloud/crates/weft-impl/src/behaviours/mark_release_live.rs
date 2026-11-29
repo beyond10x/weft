@@ -11,7 +11,7 @@
 //! `story:slot-node-single-rules` needs it: a second release of an environment starts only once
 //! the first left `Applying` (`StartRelease`'s `release-in-progress`).
 
-use weft_types::behaviour::{Context, ReleaseStepStorage, ReleaseStorage};
+use crate::behaviour::{Context, ReleaseStepStorage, ReleaseStorage};
 use weft_types::deployments::obligations::MarkReleaseLiveBehavior;
 use weft_types::deployments::{
     IsARollback, MarkReleaseLive, MarkReleaseLiveOutcome, NotFound, ReleaseLive, ReleaseState,

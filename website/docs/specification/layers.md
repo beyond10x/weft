@@ -1,6 +1,6 @@
 ---
 title: Layers
-description: weft's 28 domains sit in 10 layers of weft's own files over the vendored layer ess/cloud/; a file refers only to its own or a lower layer, a vendored file to no file of weft's own, and the gate holds that rule.
+description: weft's 29 domains sit in 10 layers of weft's own files over the vendored layer ess/cloud/; a file refers only to its own or a lower layer, a vendored file to no file of weft's own, and the gate holds that rule.
 ---
 
 weft's own domain files sit in 10 layers, one directory each under `ess/`. Below them sits the
@@ -93,6 +93,7 @@ flowchart TB
     cloud.architecture["architecture"]
     cloud.artifacts["artifacts"]
     cloud.claims["claims"]
+    cloud.credentials["credentials"]
     cloud.deployments["deployments"]
     cloud.edge["edge"]
     cloud.identity["identity"]
@@ -205,6 +206,7 @@ flowchart TB
 | cloud | `cloud.architecture` | `cloud.artifacts`, `cloud.edge`, `cloud.infrastructure`, `cloud.inventory`, `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.artifacts` | `cloud.scope` |
 | cloud | `cloud.claims` | `cloud.infrastructure`, `cloud.inventory`, `cloud.resources`, `cloud.scope` |
+| cloud | `cloud.credentials` | none |
 | cloud | `cloud.deployments` | `cloud.architecture`, `cloud.artifacts`, `cloud.scope` |
 | cloud | `cloud.edge` | `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.identity` | `cloud.infrastructure`, `cloud.scope`, `cloud.workloads` |

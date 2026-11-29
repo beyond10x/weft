@@ -13,7 +13,7 @@
 //!    ones recorded before, its health as it was, and `InstancePortsObserved`;
 //! 5. `wrong-state` from any other state.
 
-use weft_types::behaviour::InstanceStorage;
+use crate::behaviour::InstanceStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::RecordPortObservationsBehavior;
 use weft_types::workloads::{

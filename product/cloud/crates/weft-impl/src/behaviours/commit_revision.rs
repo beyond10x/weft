@@ -14,6 +14,9 @@
 //!   config join the document with the stories that implement their commands; no row of them
 //!   is written on the skeleton path.
 
+use crate::behaviour::{
+    ComponentStorage, Context, EnvironmentStorage, FormationRevisionStorage, FormationStorage,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use weft_types::architecture::obligations::CommitRevisionBehavior;
@@ -21,9 +24,6 @@ use weft_types::architecture::{
     CommitRevision, CommitRevisionOutcome, EmptyFormation, FormationRevisionData,
     FormationRevisionSnapshot, FormationRevisionState, FormationSnapshot, FormationState,
     FormationStateConflict, NoSuchFormation, RevisionCommitted,
-};
-use weft_types::behaviour::{
-    ComponentStorage, Context, EnvironmentStorage, FormationRevisionStorage, FormationStorage,
 };
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;

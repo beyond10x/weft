@@ -5,11 +5,11 @@
 //! port; who computes a plan's diff and simulation is not this story, so the test sends them.
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::{PlanStorage, ReleaseStorage};
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
 use weft_testkit::steps::DEPLOYER;
 use weft_testkit::InProcess;
-use weft_types::behaviour::{PlanStorage, ReleaseStorage};
 use weft_types::deployments::{
     PlanData, PlanDiff, PlanSnapshot, PlanState, ReleaseState, RolloutStrategy, Simulation,
     SimulationCheck, Violation, ViolationName,
