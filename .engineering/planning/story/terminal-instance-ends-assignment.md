@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:terminal-instance-ends-assignment
 kind: story
-status: active
+status: implemented
 title: An instance that fails or exits ends its assignment without the node, so its placement is released
 relations:
 - decomposes: epic:walking-skeleton
@@ -27,10 +27,11 @@ scope:
   path: tools/synth-input.sh
 - confidence: cited
   path: tools/test-generated.sh
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T16:59:08Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-29T16:59:08Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T18:17:41Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
