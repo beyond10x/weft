@@ -7,7 +7,10 @@ title: weft's test kit supplies minimal gateway and credential-pool programs for
 relations:
 - decomposes: epic:model-gateway
 - serves: vision:weft
-revision: 3
+scope:
+- confidence: cited
+  path: product/cloud/crates/weft-testkit/
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T03:30:54Z", actor: "human:operator", revision: 2}
 - {from: "proposed", to: "active", at: "2026-11-29T03:30:54Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
