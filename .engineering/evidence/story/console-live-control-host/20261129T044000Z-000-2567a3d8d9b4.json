@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:40:00Z",
+  "actor": "human:operator",
+  "artifact": "story:console-live-control-host",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, in the cloudspec session on 2026-11-29, relayed by cloudspec: see the weft that is running in the console, not fixture data"
+  }
+}
