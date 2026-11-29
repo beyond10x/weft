@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T00:34:48Z",
+  "actor": "human:operator",
+  "artifact": "architecture-decision-record:cloudspec-main-format",
+  "kind": "architecture-decision-record",
+  "revision": 1,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, typed in the weft session 2026-11-29: the main format or the main runtime should remain cloudspec; a Docker Compose would be translated to cloudspec before that"
+  }
+}
