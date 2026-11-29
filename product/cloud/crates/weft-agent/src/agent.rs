@@ -24,6 +24,11 @@
 //!    (`weft.workloads.RecordInstanceFailed`, [`Follower::resume`],
 //!    `story:state-upgrade-and-restart`), so they no longer read `Running`.
 //!
+//! In each pass over its work list, every instance of its `Active` assignments that reads
+//! `Exited` or `Failed` is reported observed `Stopped` on the session it opened
+//! (`weft.nodes.InstanceObserved`, `story:failed-instance-releases-placement`): the assignment
+//! ends and its placement is released.
+//!
 //! Then it follows its work list until it is stopped ([`crate::follow`]): it starts the instances
 //! assigned to its node through its `Exec` port and records them running. Heartbeats and lease
 //! renewal come with later stories.
@@ -212,14 +217,14 @@ pub fn run_with(
         "deployer": facts.deployer.as_ref().map(deployer),
         "facts": named_facts(options.facts.as_deref()),
     });
-    loop {
+    let session_id = loop {
         match client.post("/node/hello", &hello) {
             Ok(answer) if answer.status == 200 => {
                 write(
                     &mut report,
                     &json!({"hello": "opened", "session_id": answer.body["session_id"]}),
                 )?;
-                break;
+                break answer.body["session_id"].as_str().map(str::to_owned);
             }
             Ok(answer) => {
                 write(
@@ -233,12 +238,16 @@ pub fn run_with(
                 std::thread::sleep(REDIAL);
             }
         }
-    }
+    };
     let report = Mutex::new(report);
     let records = ControlRecords::new(&client);
     let follower = Follower::new(&client, &options.node_id, exec, &report).records(&records);
     let follower = match workloads {
         Some(workloads) => follower.workloads(workloads),
+        None => follower,
+    };
+    let follower = match session_id.as_deref() {
+        Some(session_id) => follower.session(session_id),
         None => follower,
     };
     follower.resume()?;
@@ -267,7 +276,8 @@ fn expect(answer: &Answer, command: &str, outcomes: &[&str]) -> Result<(), Strin
     }
 }
 
-fn now() -> String {
+/// Now on the node's clock, in RFC 3339.
+pub(crate) fn now() -> String {
     OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .expect("an instant formats in RFC 3339")

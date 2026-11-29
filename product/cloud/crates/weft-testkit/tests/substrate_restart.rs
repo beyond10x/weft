@@ -26,12 +26,53 @@ use weft_testkit::{cloudspec, steps, TempDir};
 use crate::host_paths::{deployer, lines, workload_of, World};
 
 /// How long a step may take: a placement by the controller loop, a start by the agent.
-const LIMIT: Duration = Duration::from_secs(20);
+pub(crate) const LIMIT: Duration = Duration::from_secs(20);
 
-/// A node with 8 cpu, isolation `None` and `Container`, the deployer of the test, and an `exec`
-/// port that runs nothing: a process instance never reaches it.
-struct Node {
+/// A node with `cpu` cpu, isolation `None` and `Container`, the deployer of the test, and an
+/// `exec` port that runs nothing: a process instance never reaches it.
+pub(crate) struct Node {
     deployer: Deployer,
+    cpu: u64,
+}
+
+/// A [`Node`] of `cpu` cpu whose deployer's directories are made under `dir`, for the life of the
+/// test process.
+pub(crate) fn node(dir: &Path, cpu: u64) -> &'static Node {
+    let (reported, home) = deployer(dir);
+    Box::leak(Box::new(Node {
+        deployer: Deployer {
+            user: reported["user"].as_str().expect("the user").to_owned(),
+            home,
+            runtime_dir: reported["runtime_dir"]
+                .as_str()
+                .expect("the runtime directory")
+                .into(),
+        },
+        cpu,
+    }))
+}
+
+/// The parts of the acceptance: a scope placed on the host `node_name` and a process part of
+/// shape `daemon` in it, which claims 1 cpu (`weft-bin` `cloudspec_apply`, every profile).
+pub(crate) fn daemon_parts(node_name: &str) -> Vec<(&'static str, Value)> {
+    vec![
+        (
+            "workstation",
+            json!({"kind": "scope", "placement": {"host": node_name}}),
+        ),
+        (
+            "daemon",
+            json!({
+                "kind": "process",
+                "in": "workstation",
+                "isolation": "none",
+                "package": {"kind": "process"},
+                "shape": "daemon",
+                "run_as": {"user": "deployer"},
+                "command": ["/usr/bin/sleep", "600"],
+            }),
+        ),
+    ]
 }
 
 impl NodeFacts for Node {
@@ -39,7 +80,7 @@ impl NodeFacts for Node {
         Ok(Facts {
             capacity: vec![Capacity {
                 resource_class: "cpu".to_owned(),
-                amount: 8,
+                amount: self.cpu,
             }],
             isolation: Isolation {
                 levels: vec![PortIsolation::None, PortIsolation::Container],
@@ -65,7 +106,7 @@ impl Exec for Node {
 
 /// Starts a run of the node agent for `node` on the control host of `world` in a thread of this
 /// process, with `place` as its `workloads` port, writing its report to `report`.
-fn agent(
+pub(crate) fn agent(
     world: &World,
     node: &steps::Provisioned,
     node_facts: &'static Node,
@@ -92,7 +133,11 @@ fn agent(
 }
 
 /// Waits until `done` answers, at most [`LIMIT`]; `state` says what there was.
-fn wait<T>(what: &str, state: impl Fn() -> String, mut done: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn wait<T>(
+    what: &str,
+    state: impl Fn() -> String,
+    mut done: impl FnMut() -> Option<T>,
+) -> T {
     let start = Instant::now();
     loop {
         if let Some(value) = done() {
@@ -108,7 +153,7 @@ fn wait<T>(what: &str, state: impl Fn() -> String, mut done: impl FnMut() -> Opt
 }
 
 /// The identity of the instance of `workload_id` that reads `Running` on `node_id`, if any.
-fn running(world: &World, workload_id: &str, node_id: &str) -> Option<String> {
+pub(crate) fn running(world: &World, workload_id: &str, node_id: &str) -> Option<String> {
     world
         .instances_of(workload_id)
         .iter()
@@ -117,7 +162,7 @@ fn running(world: &World, workload_id: &str, node_id: &str) -> Option<String> {
 }
 
 /// The state of the instance `instance_id` of `workload_id`.
-fn state_of(world: &World, workload_id: &str, instance_id: &str) -> Value {
+pub(crate) fn state_of(world: &World, workload_id: &str, instance_id: &str) -> Value {
     world
         .instances_of(workload_id)
         .iter()
@@ -126,7 +171,7 @@ fn state_of(world: &World, workload_id: &str, instance_id: &str) -> Value {
 }
 
 /// The rows of `weft.deployments.Releases` of the world's environment.
-fn releases(world: &World) -> Vec<Value> {
+pub(crate) fn releases(world: &World) -> Vec<Value> {
     world
         .client
         .view(
@@ -140,12 +185,80 @@ fn releases(world: &World) -> Vec<Value> {
 }
 
 /// How many workloads the stub started.
-fn started(place: &StubWorkloads) -> usize {
+pub(crate) fn started(place: &StubWorkloads) -> usize {
     place
         .events()
         .iter()
         .filter(|event| matches!(event, StubEvent::Started { .. }))
         .count()
+}
+
+/// A control host with one node of `cpu` cpu whose agent runs in this process with an in-memory
+/// place, and the parts of [`daemon_parts`] applied and running on it.
+pub(crate) struct FirstRun {
+    pub(crate) dir: TempDir,
+    pub(crate) world: World,
+    pub(crate) node: steps::Provisioned,
+    pub(crate) node_facts: &'static Node,
+    /// The submission of the parts, applied once.
+    pub(crate) bytes: Vec<u8>,
+    /// The workload of the part `daemon`.
+    pub(crate) workload: String,
+    /// Its instance, `Running` on the node.
+    pub(crate) instance: String,
+}
+
+impl FirstRun {
+    /// The first run, up to the part's instance `Running` and its release `Live` (as on the local
+    /// weft, the release runs when its place restarts).
+    pub(crate) fn start(cpu: u64) -> Self {
+        let dir = TempDir::new();
+        let node_facts = node(dir.path(), cpu);
+        let w = World::new();
+        let node = steps::provision_pool_node(&w.client, &w.hosts);
+        let first_place: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
+        let first_report = dir.path().join("first.jsonl");
+        agent(&w, &node, node_facts, first_place, &first_report);
+        wait(
+            "the first run opened no session",
+            || format!("{:?}", lines(&first_report)),
+            || {
+                lines(&first_report)
+                    .iter()
+                    .any(|line| line["hello"] == "opened")
+                    .then_some(())
+            },
+        );
+        let bytes = cloudspec::submission_with(&daemon_parts(&node.name), &[]);
+        let applied = w.process.apply(&w.client, &bytes);
+        assert_eq!(applied.status, 202, "{}", applied.body);
+        let workload = workload_of(&applied.body, "daemon");
+        let instance = wait(
+            "the part's instance does not read Running",
+            || format!("{:?} {:?}", w.instances_of(&workload), lines(&first_report)),
+            || running(&w, &workload, &node.node_id),
+        );
+        let release = applied.body["release_id"].clone();
+        wait(
+            "the release does not go Live",
+            || format!("{:?}", releases(&w)),
+            || {
+                releases(&w)
+                    .iter()
+                    .any(|row| row["release_id"] == release && row["state"] == "Live")
+                    .then_some(())
+            },
+        );
+        Self {
+            dir,
+            world: w,
+            node,
+            node_facts,
+            bytes,
+            workload,
+            instance,
+        }
+    }
 }
 
 /// Acceptance 2: a process part runs on the node; the node's place restarts under it (a new,
@@ -154,73 +267,15 @@ fn started(place: &StubWorkloads) -> usize {
 /// an instance of the part on the node again, through the new place.
 #[test]
 fn an_instance_leaves_running_after_its_place_restarted_and_the_same_apply_starts_it_again() {
-    let dir = TempDir::new();
-    let (reported, home) = deployer(dir.path());
-    let node_facts: &'static Node = Box::leak(Box::new(Node {
-        deployer: Deployer {
-            user: reported["user"].as_str().expect("the user").to_owned(),
-            home,
-            runtime_dir: reported["runtime_dir"]
-                .as_str()
-                .expect("the runtime directory")
-                .into(),
-        },
-    }));
-    let w = World::new();
-    let node = steps::provision_pool_node(&w.client, &w.hosts);
-    let first_place: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
-    let first_report = dir.path().join("first.jsonl");
-    agent(&w, &node, node_facts, first_place, &first_report);
-    wait(
-        "the first run opened no session",
-        || format!("{:?}", lines(&first_report)),
-        || {
-            lines(&first_report)
-                .iter()
-                .any(|line| line["hello"] == "opened")
-                .then_some(())
-        },
-    );
-
-    let parts = vec![
-        (
-            "workstation",
-            json!({"kind": "scope", "placement": {"host": node.name}}),
-        ),
-        (
-            "daemon",
-            json!({
-                "kind": "process",
-                "in": "workstation",
-                "isolation": "none",
-                "package": {"kind": "process"},
-                "shape": "daemon",
-                "run_as": {"user": "deployer"},
-                "command": ["/usr/bin/sleep", "600"],
-            }),
-        ),
-    ];
-    let bytes = cloudspec::submission_with(&parts, &[]);
-    let applied = w.process.apply(&w.client, &bytes);
-    assert_eq!(applied.status, 202, "{}", applied.body);
-    let first = workload_of(&applied.body, "daemon");
-    let instance = wait(
-        "the part's instance does not read Running",
-        || format!("{:?} {:?}", w.instances_of(&first), lines(&first_report)),
-        || running(&w, &first, &node.node_id),
-    );
-    // As on the local weft: the release runs (`Live`) when its place restarts.
-    let release = applied.body["release_id"].clone();
-    wait(
-        "the release does not go Live",
-        || format!("{:?}", releases(&w)),
-        || {
-            releases(&w)
-                .iter()
-                .any(|row| row["release_id"] == release && row["state"] == "Live")
-                .then_some(())
-        },
-    );
+    let FirstRun {
+        dir,
+        world: w,
+        node,
+        node_facts,
+        bytes,
+        workload: first,
+        instance,
+    } = FirstRun::start(8);
 
     // The place restarts: what it ran is gone, and so is the control address of the first run.
     let w = w.restart_with(&[]);

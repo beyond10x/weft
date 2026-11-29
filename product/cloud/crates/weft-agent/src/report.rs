@@ -10,6 +10,10 @@
 //!   `{"instance_id": "...", "ended": "<why>", "outcome": "<outcome>"}`, what its place answered
 //!   for it and what `RecordInstanceFailed` answered (`story:state-upgrade-and-restart`,
 //!   [`Report::ended`]);
+//! - an instance of an `Active` assignment that reads `Exited` or `Failed`, reported observed
+//!   stopped: `{"instance_id": "...", "observed": "Stopped", "outcome": "<outcome>"}`, what
+//!   `weft.nodes.InstanceObserved` answered (`story:failed-instance-releases-placement`,
+//!   [`Report::observed`]);
 //! - a start: `{"started": "<instance_id>", "pass": <n>}`, `n` the work-list pass that started
 //!   it ([`Report::started`]);
 //! - the end of a pass over the work list: `{"pass": <n>}`, `n` counting from 1
@@ -118,6 +122,17 @@ impl Report {
     /// What the file system refuses.
     pub fn ended(&mut self, instance_id: &str, why: &str, outcome: &str) -> io::Result<()> {
         self.line(&json!({"instance_id": instance_id, "ended": why, "outcome": outcome}))
+    }
+
+    /// `instance_id`, which reads `Exited` or `Failed` on an `Active` assignment of this node, was
+    /// reported observed `Stopped`, and `outcome` is what `weft.nodes.InstanceObserved` answered
+    /// (`story:failed-instance-releases-placement`, `crate::follow`).
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn observed(&mut self, instance_id: &str, outcome: &str) -> io::Result<()> {
+        self.line(&json!({"instance_id": instance_id, "observed": "Stopped", "outcome": outcome}))
     }
 
     /// The exec port refused a start of a process of `instance_id` with `code`, and the agent

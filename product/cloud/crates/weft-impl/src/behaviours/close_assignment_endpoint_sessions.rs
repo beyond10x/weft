@@ -1,7 +1,7 @@
 //! `weft.node.CloseAssignmentEndpointSessions` (`ess/5-runtime/node.yaml`), invoked by the
 //! hand-run binding `node-close-endpoint-on-release` on `weft.nodes.AssignmentReleased`
-//! (`story:release-assignment-closes-sessions`) and by the generated `node-close-endpoint-on-end`
-//! on `weft.nodes.AssignmentEnded`. Its outcomes, in their order:
+//! (`story:release-assignment-closes-sessions`) and by the hand-run `node-close-endpoint-on-end`
+//! on `weft.nodes.AssignmentEnded` (`story:failed-instance-releases-placement`). Its outcomes, in their order:
 //!
 //! - `none-open`: no `Open` `weft.node.LocalEndpointSession` of the assignment; refused with
 //!   `weft.node.EndpointSessionClosed`, nothing changes;
