@@ -178,6 +178,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -284,6 +286,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -380,6 +384,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -409,6 +415,9 @@ actors:
       # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
       - weft.architecture.CreateGroup
       - weft.architecture.RemoveGroup
+      # cloudspec 6be94bc (story:tiers): the tiers of a formation, as its groups.
+      - weft.architecture.CreateTier
+      - weft.architecture.RemoveTier
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -571,6 +580,8 @@ actors:
       - weft.observability.AddNotificationTarget # integrator, 2026-11-26
       - weft.observability.RemoveNotificationTarget # integrator, 2026-11-26
       - weft.observability.CreateAlertRule # integrator, 2026-11-26
+      - weft.observability.OpenTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
+      - weft.observability.RetireTraceStream # cloudspec 7cc0c24, as cloud.actors.Client
       - weft.observability.DeleteAlertRule # integrator, 2026-11-26
       - weft.observability.SetTelemetryPolicy # integrator, 2026-11-26
       - weft.observability.RemoveTelemetryPolicy # integrator, 2026-11-26
@@ -595,6 +606,9 @@ actors:
       # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
       - weft.architecture.CreateGroup
       - weft.architecture.RemoveGroup
+      # cloudspec 6be94bc (story:tiers): the tiers of a formation, as its groups.
+      - weft.architecture.CreateTier
+      - weft.architecture.RemoveTier
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -1114,6 +1128,10 @@ actors:
       # cloudspec 2dd4ca8 (story:secrets-refined): a version whose deadline has passed, by the
       # control plane's clock.
       - weft.secrets.DisableDueVersion
+      # cloudspec 6be94bc (story:member-secret-grants): the platform grants one of its own secrets
+      # to a part of the platform and revokes that grant, acting on its own.
+      - weft.secrets.GrantPlatformSecret
+      - weft.secrets.RevokePlatformGrant
       # catalog: every Report*.
       - weft.services.ReportServiceInstanceReady
       - weft.services.ReportServiceInstanceDegraded

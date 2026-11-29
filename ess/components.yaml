@@ -220,6 +220,8 @@ components:
         # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation.
         - weft.architecture.CreateGroup
         - weft.architecture.RemoveGroup
+        - weft.architecture.CreateTier
+        - weft.architecture.RemoveTier
         - weft.architecture.CommitRevision
         - weft.architecture.CreateConfig
         - weft.architecture.CreateEnvironment
@@ -657,10 +659,12 @@ components:
         - weft.secrets.DisableDueVersion
         - weft.secrets.DisableSecretVersion
         - weft.secrets.GrantSecret
+        - weft.secrets.GrantPlatformSecret
         - weft.secrets.MoveSecret
         - weft.secrets.RegisterSecretBackend
         - weft.secrets.RetireSecretBackend
         - weft.secrets.RevokeSecretGrant
+        - weft.secrets.RevokePlatformGrant
         - weft.secrets.SetVersionDeadline
         # commands of weft.workloads
         - weft.workloads.AcquireBoxLease
@@ -1292,7 +1296,12 @@ bindings:
   # credentials.BindSession -> Instance, `every: PT1S`) is not weft-control's: no component of
   # weft owns weft.credentials, and the part `pool` of model-gateway-host runs no level step. weft
   # writes its record at start (cloudspec-step-refusal/1, reason step_loop_deferred, cloudspec
-  # a910c53; weft-testkit credential_pool, REFUSED_STEPS).
+  # a910c53; weft-testkit credential_pool, REFUSED_STEPS). cloudspec 6be94bc adds two level steps
+  # of that component as ControlPlane every PT5S (credentials.UngrantedDeliveries ->
+  # secrets.GrantPlatformSecret, credentials.RetiredGrants -> secrets.RevokePlatformGrant).
+  # weft-control accepts both commands, but the views read credentials.MemberDelivery, which no
+  # component of weft holds: the pool writes their records too, reason
+  # member_deliveries_not_served.
   #
   # Stamped time (hardening pass 5, tools/check-stamped-time.sh): an input of type
   # weft.shared.StampedAt is weft-control's clock. A step above stamps it from the actor's clock;
@@ -1915,6 +1924,8 @@ bindings:
       command: weft.scope.OpenScope
     mapping:
       name: event.account_id
+      # cloudspec 7cc0c24 (story:platform-scope-marker): an account's scope is never the platform's.
+      platform: false
     delivery: at_least_once
     on_failure:
       # name-taken: harmless; a repeated delivery of this AccountCreated, whose first delivery
@@ -1932,6 +1943,8 @@ bindings:
       command: weft.scope.OpenScope
     mapping:
       name: event.account_id
+      # cloudspec 7cc0c24 (story:platform-scope-marker): an account's scope is never the platform's.
+      platform: false
     delivery: at_least_once
     on_failure:
       # name-taken: harmless; a repeated delivery of this SubAccountCreated.

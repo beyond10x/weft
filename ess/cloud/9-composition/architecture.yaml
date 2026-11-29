@@ -41,6 +41,10 @@ types:
   - name: weft.architecture.GroupName
     kind: newtype
     of: String
+  # story:tiers: the name of a tier of parts, unique in its formation.
+  - name: weft.architecture.TierName
+    kind: newtype
+    of: String
   # OPEN: the sketch names a link's protocol but no list. Taken: the four below, and Ssh
   # (story:data-links, new in cloudspec): a closed list.
   # weft@6798e7d:ess/4-applications/formations.yaml:58
@@ -184,6 +188,7 @@ entities:
       - {name: config_overrides, kind: owns, target: weft.architecture.ConfigOverride, cardinality: many, via: formation_id}
       - {name: scale_settings, kind: owns, target: weft.architecture.ScaleSetting, cardinality: many, via: formation_id}
       - {name: groups, kind: owns, target: weft.architecture.Group, cardinality: many, via: formation_id}
+      - {name: tiers, kind: owns, target: weft.architecture.Tier, cardinality: many, via: formation_id}
 
   # Section 3: "`FormationRevision`: immutable snapshot of the formation's document."
   # Section 5 "Translation" has a Translation produce one; the Translation (`weft.deployments`)
@@ -553,6 +558,34 @@ entities:
         type: String
       - name: parent
         type: Optional<String>
+      # story:tiers: the tier of the group, the default of the parts in it.
+      - name: tier
+        type: Optional<weft.architecture.TierName>
+    lifecycle:
+      initial: Declared
+      states: [Declared]
+      terminal: [Declared]
+
+  # New in cloudspec (story:tiers): a tier of parts of the formation's document, a logical layer
+  # (edge, application, domain, data) that links flow down through: from a tier to the same tier
+  # or a lower one. `rank` is its place in the order, 0 at the top. It has no runtime meaning: no
+  # generator reads it. A part names its tier with `tier:`, a group's tier is the default of the
+  # parts in it, and a part's own wins (docs/layers/composition.md section Tiers).
+  - name: weft.architecture.Tier
+    naming:
+      summary: A named tier of parts of a formation, with a summary and its place in the order, top first; links flow from a tier to the same tier or a lower one, and it has no runtime meaning.
+    identity:
+      name: tier_id
+      type: weft.shared.TierId
+    fields:
+      - name: formation_id
+        type: weft.shared.FormationId
+      - name: name
+        type: weft.architecture.TierName
+      - name: summary
+        type: String
+      - name: rank
+        type: Integer
     lifecycle:
       initial: Declared
       states: [Declared]
@@ -672,6 +705,14 @@ errors:
     summary: No group of this formation has this id, and nothing changed.
   - name: weft.architecture.GroupNameTaken
     summary: The formation already has a group of this name, and nothing was created.
+
+  # story:tiers
+  - name: weft.architecture.NoSuchTier
+    summary: No tier of this formation has this id, and nothing changed.
+  - name: weft.architecture.TierNameTaken
+    summary: The formation already has a tier of this name, and nothing was created.
+  - name: weft.architecture.TierRankTaken
+    summary: The formation already has a tier at this place in the order, and nothing was created.
 
 events:
   # weft@6798e7d:ess/4-applications/formations.yaml:582
@@ -852,6 +893,18 @@ events:
   - name: weft.architecture.GroupRemoved
     fields:
       - {name: group_id, type: weft.shared.GroupId}
+      - {name: formation_id, type: weft.shared.FormationId}
+
+  # story:tiers
+  - name: weft.architecture.TierCreated
+    fields:
+      - {name: tier_id, type: weft.shared.TierId}
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: name, type: weft.architecture.TierName}
+      - {name: rank, type: Integer}
+  - name: weft.architecture.TierRemoved
+    fields:
+      - {name: tier_id, type: weft.shared.TierId}
       - {name: formation_id, type: weft.shared.FormationId}
 
 commands:
@@ -2548,6 +2601,7 @@ commands:
       - {name: name, type: weft.architecture.GroupName}
       - {name: summary, type: String}
       - {name: parent, type: Optional<String>}
+      - {name: tier, type: Optional<weft.architecture.TierName>}
     outcomes:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
@@ -2578,6 +2632,7 @@ commands:
           name: input.name
           summary: input.summary
           parent: input.parent
+          tier: input.tier
         emits: [weft.architecture.GroupCreated]
         payload:
           weft.architecture.GroupCreated:
@@ -2623,6 +2678,104 @@ commands:
         payload:
           weft.architecture.GroupRemoved:
             group_id: input.group_id
+            formation_id: input.formation_id
+
+  # story:tiers: a tier of parts, with a summary and its place in the order (rank, 0 at the top).
+  - name: weft.architecture.CreateTier
+    naming:
+      display: Create a tier
+    input:
+      - {name: formation_id, type: weft.shared.FormationId}
+      # The scope the request acts in, so the formation can be tied to the caller.
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: name, type: weft.architecture.TierName}
+      - {name: summary, type: String}
+      - {name: rank, type: Integer}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.architecture.NoSuchFormation
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
+      - name: formation-of-other-scope
+        when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
+        error: weft.architecture.NoSuchFormation
+      - name: retired
+        when_related: {via: input.formation_id, predicate: state == Retired}
+        error: weft.architecture.FormationStateConflict
+      - name: name-taken
+        when_related:
+          entity: weft.architecture.Tier
+          where:
+            all:
+              - formation_id == input.formation_id
+              - name == input.name
+          exists: true
+        error: weft.architecture.TierNameTaken
+      - name: rank-taken
+        when_related:
+          entity: weft.architecture.Tier
+          where:
+            all:
+              - formation_id == input.formation_id
+              - rank == input.rank
+          exists: true
+        error: weft.architecture.TierRankTaken
+      - name: created
+        creates: weft.architecture.Tier
+        instance: tier_id
+        sets:
+          formation_id: input.formation_id
+          name: input.name
+          summary: input.summary
+          rank: input.rank
+        emits: [weft.architecture.TierCreated]
+        payload:
+          weft.architecture.TierCreated:
+            tier_id: {generated: true}
+            formation_id: input.formation_id
+            name: input.name
+            rank: input.rank
+
+  # story:tiers: removing a tier changes nothing that runs; the parts that named it are the
+  # document's to move.
+  - name: weft.architecture.RemoveTier
+    naming:
+      display: Remove a tier
+    input:
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: tier_id, type: weft.shared.TierId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.architecture.NoSuchFormation
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
+      - name: unknown-tier
+        unknown_instance: true
+        error: weft.architecture.NoSuchTier
+      - name: no-such-tier
+        when_related: {via: input.tier_id, exists: false}
+        error: weft.architecture.NoSuchTier
+      - name: formation-of-other-scope
+        when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
+        error: weft.architecture.NoSuchFormation
+      - name: retired
+        when_related: {via: input.formation_id, predicate: state == Retired}
+        error: weft.architecture.FormationStateConflict
+      - name: foreign-tier
+        when_related: {via: input.tier_id, predicate: formation_id != input.formation_id}
+        error: weft.architecture.NoSuchTier
+      - name: removed
+        deletes: weft.architecture.Tier
+        instance: tier_id
+        emits: [weft.architecture.TierRemoved]
+        payload:
+          weft.architecture.TierRemoved:
+            tier_id: input.tier_id
             formation_id: input.formation_id
 
 views:
@@ -2866,3 +3019,18 @@ views:
       - {name: name, type: weft.architecture.GroupName}
       - {name: summary, type: String}
       - {name: parent, type: Optional<String>}
+      - {name: tier, type: Optional<weft.architecture.TierName>}
+
+  # story:tiers: the tiers of a formation, by their place in the order.
+  - name: weft.architecture.FormationTiers
+    source: weft.architecture.Tier
+    consistency: read_your_writes
+    params:
+      - {name: formation_id, type: weft.shared.FormationId}
+    filter: formation_id == param.formation_id
+    fields:
+      - {name: tier_id, type: weft.shared.TierId}
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: name, type: weft.architecture.TierName}
+      - {name: summary, type: String}
+      - {name: rank, type: Integer}

@@ -25,7 +25,7 @@
 //! The held form of `JobStarted` is written here ([`encode`], [`decode`]) from the codecs of its
 //! fields; it names no scope, so the invocations act as no caller (`CreateInstance` reads none).
 
-use crate::behaviour::{InstanceStorage, JobStorage};
+use crate::behaviour::{InstanceStorage, WeftWorkloadsJobStorage};
 use serde_json::{json, Value};
 use weft_system::SystemEvent;
 use weft_types::shared::JobId;
@@ -68,7 +68,7 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
     };
     let ports = attempt_ports()?;
     // StartJob moved the Job the event names, so its row is there; none: nothing to make.
-    let job = JobStorage::get(&ports, &started.job_id)?;
+    let job = WeftWorkloadsJobStorage::get(&ports, &started.job_id)?;
     let taken: Vec<i64> = InstanceStorage::list(&ports)
         .into_iter()
         .filter(|row| live(row.state) && row.data.job_id.as_ref() == Some(&started.job_id))

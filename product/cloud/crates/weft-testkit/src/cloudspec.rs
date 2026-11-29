@@ -280,7 +280,17 @@ pub struct ProcessWorld {
 impl ProcessWorld {
     /// The world on the control host of `client`.
     pub fn new(client: &Client) -> Self {
-        let path = steps::run_path(client);
+        Self::with_path(client, steps::run_path(client))
+    }
+
+    /// As [`ProcessWorld::new`], the account acting in the platform's own scope
+    /// ([`steps::record_platform_scope`], cloudspec 7cc0c24): its parts are parts of the platform,
+    /// which a `Platform` secret may be granted to.
+    pub fn new_platform(client: &Client) -> Self {
+        Self::with_path(client, steps::run_platform_path(client))
+    }
+
+    fn with_path(client: &Client, path: steps::Path) -> Self {
         let mut caller = steps::path_caller(&path);
         caller["principal_id"] = json!(weft_impl::context::mint());
         let scope_id = path.scope_id.clone();

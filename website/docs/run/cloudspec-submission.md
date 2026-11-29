@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/a910c53a616c022815abfec2ca0075406b4c43b7/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/6be94bcf5ad7fdd903188fbfb5e052f13a867a9f/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -98,26 +98,29 @@ binding names its player in `needs.<contract>.<name>.engine`, a built-in service
 refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/a910c53a616c022815abfec2ca0075406b4c43b7/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/6be94bcf5ad7fdd903188fbfb5e052f13a867a9f/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
 ## The goldens
 
 [`tests/fixtures/cloudspec/`](https://github.com/beyond10x/weft/tree/main/tests/fixtures/cloudspec)
-holds six submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
+holds seven submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `a910c53`, which writes `cloudspec-architecture/2`.
+`CLOUDSPEC_REV` are at cloudspec `6be94bc`, which writes `cloudspec-architecture/2`. That commit
+also writes `managed.submission.json`, a gateway part that needs the credential pool as the managed
+offering `weft.credential-pool`; weft does not copy it yet.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
 | `snippet.submission.json` | `hello`: one scope and one snippet part, no binding | 4 mapped, 0 mapped with loss, 0 refused | accepts it; runs the snippet `hello` to a `Succeeded` Job |
 | `process.submission.json` | `process`: three process parts on a host and a pool, no binding | 46 mapped, 2 mapped with loss, 0 refused | accepts it; applies three `Daemon` workloads with their ports, links, border and egress |
-| `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 0 mapped with loss, 15 refused (the service, the agent, a port, secrets, and their image, package, environment and secret files as `port_not_served`) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
-| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 34 refused (services, agents, network paths, secrets, a volume, fields as `port_not_served`, and the gateway's model endpoint need as `contract_unbound`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
+| `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 0 mapped with loss, 11 refused (the service, the agent, a port, the variables and files from secrets of both, and their image and package as `port_not_served`) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
+| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 29 refused (services, agents, network paths, secrets of keys, a volume, fields as `port_not_served`, and the gateway's model endpoint need as `contract_unbound`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
 | `host-daemon.submission.json` | `host-daemon`: three process parts on a host and a pool, no binding | 32 mapped, 2 mapped with loss, 7 refused (an `http` ready check, a process of shape job, a process run as another user, the links to it) | accepts it; applies `pool-daemon` as a `Daemon` workload with its volumes, ports and links, without its `http` check |
 | `model-gateway-host.submission.json` | `model-gateway-host`: three process parts on a host (gateway, local model runtime, pool), with a binding that names their commands | 25 mapped, 0 mapped with loss, 0 refused (the three commands, the pool's environment file and the variable `MODELS_DIR` of `local-models` from the binding) | accepts it; applies `gateway`, `local-models` and `pool` as `Daemon` workloads, each with the command of the binding, its environment, its environment files and its port, and the gateway's egress; the optional GPU of `local-models` becomes no claim |
+| `model-gateway-host-secrets.submission.json` | `model-gateway-host` of cloudspec's `fixtures/weft/model-gateway-host-secrets.yaml`: the same, with the gateway's `MODEL_CREDENTIAL_A` and `MODEL_CREDENTIAL_B` from the secrets `model-credential-a` and `model-credential-b` | 27 mapped, 0 mapped with loss, 0 refused (the two variables written as grants on the part `gateway`) | accepts it; applies the three parts as `model-gateway-host` and grants both secrets to `gateway`, each an `EnvVar` of its target at the latest version; the secrets must exist first as `Platform` secrets of the platform's scope |
 
 ## How a submission runs
 
@@ -164,7 +167,13 @@ scope.
    `border` parts on the border, and declares each egress destination `<host>:<port>` as an
    `egress` claim of its part. Then it starts the release and its first step. It answers `202`
    `{"outcome": "applied", "release_id", "parts": [...], "links": [...], "border": [...],
-   "claims": [...], "retired": [{"workload_id", "component"}], "stopped": [...]}`. While a
+   "claims": [...], "grants": [...], "retired": [{"workload_id", "component"}], "stopped": [...]}`.
+   Each grant a part of the submission carries (`grants: [{secret, mode, target, pin}]`, cloudspec
+   7cc0c24) is sent as `weft.secrets.GrantSecret` of that secret to the part's workload identity,
+   after the workload is assigned, and answered as `{"part", "secret", "target", "grant_id"}`. The
+   secret is the `Active` secret of that name in the plan's scope, of kind `Platform` when the
+   scope is the one marked as the platform's, else of kind `Scope`. An `Active` grant of the same
+   secret, identity and target is kept, so a second apply of the same file grants nothing new. While a
    release of the environment still applies, `StartRelease` refuses (`ReleaseInProgress`) and
    nothing is retired.
 5. **Run.** For a snippet part, the first step submits its Job. The scheduler places the Job's
@@ -203,6 +212,7 @@ The routes' own answers:
 | `422` | apply | a link no served port carries: `LinkPortNotServed` |
 | `422` | apply | an egress whose `link` names no link, or that names a part without a link: `EgressLinkMissing`; an entry that is neither a link nor `<host>:<port>`: `EgressUnreadable` |
 | `422` | apply | an `upgrade` by `reload` with `new_pid: true`: `ReloadNewPidUnsupported` |
+| `422` | apply | a grant whose secret the scope does not hold: `{"refusal": "GrantSecretMissing", "part", "secret"}` |
 
 Each `422` of the apply comes before any command runs. A command that refuses inside the apply
 makes the transaction commit nothing, and the route answers that refusal. Examples are

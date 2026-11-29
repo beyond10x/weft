@@ -12,7 +12,7 @@
 //! checked: it names no outcome. Invoked by the hand-run binding `job-complete-on-task` with no
 //! output (a snippet writes none, `story:cloudspec-submission-job-exit`).
 
-use crate::behaviour::{ArtifactStorage, JobStorage};
+use crate::behaviour::{ArtifactStorage, WeftWorkloadsJobStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::CompleteJobBehavior;
 use weft_types::workloads::{
@@ -25,7 +25,7 @@ use crate::Ports;
 impl CompleteJobBehavior for Ports {
     fn complete_job(&mut self, input: CompleteJob) -> Result<CompleteJobOutcome, UnmetObligation> {
         use CompleteJobOutcome as Outcome;
-        let Some(mut job) = JobStorage::get(self, &input.job_id) else {
+        let Some(mut job) = WeftWorkloadsJobStorage::get(self, &input.job_id) else {
             return Ok(Outcome::NoSuchJob { error: NotFound });
         };
         if job.data.succeeded_tasks < job.data.parallelism {
@@ -55,7 +55,7 @@ impl CompleteJobBehavior for Ports {
                 source: broken,
             });
         }
-        JobStorage::put(self, job);
+        WeftWorkloadsJobStorage::put(self, job);
         Ok(Outcome::Succeeded {
             job_succeeded: JobSucceeded {
                 job_id: input.job_id,

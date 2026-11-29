@@ -27,7 +27,8 @@ started; the story column names the story once one exists.
 
 The runtime ports weft serves itself, not as a built-in service: `exec`, `node-facts`,
 `workloads`, `endpoints`, `devices`, `edge` and `network`. cloudspec's `targets.weft.serves` at
-a910c53 lists these, `machines`, and `managed-services`, which the built-ins above play.
+7cc0c24 lists these, `machines`, `managed-services`, which the built-ins above play, and
+`secret-store`, the control host's backend `ClusterStore` (`--secret-store`).
 
 ## Notes
 

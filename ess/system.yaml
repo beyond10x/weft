@@ -22,6 +22,7 @@ domains:
   - weft.limits
   - weft.services
   - weft.credentials
+  - weft.builds
   - weft.architecture
   - weft.workloads
   - weft.claims

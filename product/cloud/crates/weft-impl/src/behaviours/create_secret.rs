@@ -1,7 +1,9 @@
 //! `weft.secrets.CreateSecret` (`ess/cloud/6-platform/secrets.yaml`,
-//! `story:ports-cloud-secret-store-local`), in declaration order: the three scope/path guards,
+//! `story:ports-cloud-secret-store-local`), in declaration order: the four scope/path guards
+//! (`platform-scope-with-path`: a `Platform` secret has no path, cloudspec 7cc0c24),
 //! `name-not-admitted` (1 to 63 characters, no `-` at either end; the alphabet is the type's),
-//! `not-callers-scope`, `no-such-backend`, `no-such-scope`, `backend-retired`, `name-taken` (an
+//! `not-callers-scope`, `no-such-backend`, `no-such-scope`, `not-platform-scope` (a `Platform` secret
+//! only in the scope marked as the platform's, `story:platform-secret`), `backend-retired`, `name-taken` (an
 //! `Active` secret of the scope, scope kind and name, with the same path for a formation or
 //! environment scope); `path-outside-scope` decided here from the composition's rows: a path is
 //! `<scope_id>/<formation_id>` for `Formation` and `<scope_id>/<formation_id>/<environment_id>`
@@ -15,9 +17,9 @@ use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::secrets::obligations::CreateSecretBehavior;
 use weft_types::secrets::{
-    BackendRetired, CreateSecret, CreateSecretOutcome, NoSuchBackend, ScopeMismatch, ScopeNotFound,
-    SecretBackendState, SecretCreated, SecretData, SecretNameNotAdmitted, SecretNameTaken,
-    SecretScope, SecretSnapshot, SecretState,
+    BackendRetired, CreateSecret, CreateSecretOutcome, NoSuchBackend, NotPlatformScope,
+    ScopeMismatch, ScopeNotFound, SecretBackendState, SecretCreated, SecretData,
+    SecretNameNotAdmitted, SecretNameTaken, SecretScope, SecretSnapshot, SecretState,
 };
 use weft_types::shared::{EnvironmentId, FormationId, SecretId};
 
@@ -46,6 +48,11 @@ impl CreateSecretBehavior for Ports {
                     error: ScopeMismatch,
                 })
             }
+            (SecretScope::Platform, true) => {
+                return Ok(CreateSecretOutcome::PlatformScopeWithPath {
+                    error: ScopeMismatch,
+                })
+            }
             _ => {}
         }
         let name = &input.name.0;
@@ -65,9 +72,14 @@ impl CreateSecretBehavior for Ports {
                 error: NoSuchBackend,
             });
         };
-        if ScopeStorage::get(self, &input.scope_id).is_none() {
+        let Some(scope) = ScopeStorage::get(self, &input.scope_id) else {
             return Ok(CreateSecretOutcome::NoSuchScope {
                 error: ScopeNotFound,
+            });
+        };
+        if input.scope == SecretScope::Platform && scope.data.platform != Some(true) {
+            return Ok(CreateSecretOutcome::NotPlatformScope {
+                error: NotPlatformScope,
             });
         }
         if backend.state == SecretBackendState::Retired {
@@ -81,6 +93,7 @@ impl CreateSecretBehavior for Ports {
                 && row.data.name == input.name
                 && row.state == SecretState::Active
                 && (row.data.scope == SecretScope::Scope
+                    || row.data.scope == SecretScope::Platform
                     || (row.data.path.is_some() && row.data.path == input.path))
         }) {
             return Ok(CreateSecretOutcome::NameTaken {

@@ -3,7 +3,7 @@
 //! ```text
 //! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
-//!      [--secret-store <dir> [--secret-scope <scope_id>]]
+//!      [--secret-store <dir>]
 //! weft secret set <name> --control <url> --scope <scope_id>
 //! ```
 //!
@@ -14,7 +14,9 @@
 //! build trusts the `X-Weft-Caller` header (cargo feature `test-callers`), `none` otherwise, in
 //! which case every request is answered as no caller. The `test-header` build refuses a
 //! `--listen` that is not loopback (exit 2). A state file another control host holds is refused
-//! (exit 1); what opening repaired in the log is written to stderr.
+//! (exit 1); what opening repaired in the log is written to stderr. Before it listens it writes on
+//! stderr what it does not run of the vendored blocks, one JSON line each
+//! ([`weft_bin::not_run`]).
 //!
 //! `--placement` is the placement this control host serves, the setting `placement` of component
 //! `weft-control` (cloudspec 00cddb2): `weft.infrastructure.CreateCloud` answers
@@ -35,10 +37,12 @@
 //!
 //! With `--providers <file>` the providers of the YAML or JSON list in `<file>` are registered
 //! ([`weft_bin::providers`], `docs/provider-registry.md`); a file it refuses stops the start (exit
-//! 2). A provider's secrets resolve only with `--secret-store <dir>` and `--secret-scope <scope_id>`
-//! ([`StoreSecrets`]); otherwise every provider stays Registered with `secret-missing` and none
-//! is called. `GET /weft/providers` lists them for the cluster operator. The file is read again
-//! every second.
+//! 2). A provider's secrets resolve only with `--secret-store <dir>`, as the `Platform` secrets of
+//! the open scope marked as the platform's (`weft.scope.Scope.platform`, opened by the cluster
+//! operator with `OpenScope {platform: true}`, cloudspec 7cc0c24; [`StoreSecrets`]); otherwise,
+//! and while no open scope is marked, every provider stays Registered with `secret-missing` and
+//! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
+//! again every second.
 //!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
@@ -69,7 +73,7 @@ use weft_bin::Reply;
 use weft_platform::providers::{HttpClient, PlainHttp, Secret, SecretSource};
 
 /// The providers' secret source, set once the store is open: until then, and without
-/// `--secret-store` and `--secret-scope`, every name is missing.
+/// `--secret-store`, every name is missing.
 #[derive(Default)]
 struct LateSecrets(OnceLock<Arc<dyn SecretSource>>);
 
@@ -102,7 +106,6 @@ struct Options {
     docs: Option<PathBuf>,
     providers: Option<PathBuf>,
     secret_store: Option<PathBuf>,
-    secret_scope: Option<String>,
 }
 
 fn options() -> Result<Options, String> {
@@ -115,7 +118,6 @@ fn options() -> Result<Options, String> {
     let mut docs = None;
     let mut providers = None;
     let mut secret_store = None;
-    let mut secret_scope = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -134,7 +136,6 @@ fn options() -> Result<Options, String> {
             "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
             "--providers" => providers = Some(PathBuf::from(value("--providers")?)),
             "--secret-store" => secret_store = Some(PathBuf::from(value("--secret-store")?)),
-            "--secret-scope" => secret_scope = Some(value("--secret-scope")?),
             "--port" => {
                 let text = value("--port")?;
                 port = text
@@ -169,7 +170,6 @@ fn options() -> Result<Options, String> {
         docs,
         providers,
         secret_store,
-        secret_scope,
     })
 }
 
@@ -190,7 +190,7 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir> [--secret-scope <scope_id>]]\n       weft secret set <name> --control <url> --scope <scope_id>");
+            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>");
             return ExitCode::from(2);
         }
     };
@@ -231,6 +231,9 @@ fn main() -> ExitCode {
     for note in host.notes() {
         eprintln!("weft: {note}");
     }
+    for record in weft_bin::not_run::records() {
+        eprintln!("{record}");
+    }
     if let Some(dir) = options.secret_store.as_deref() {
         let store = match host.open_secret_store(dir) {
             Ok(store) => store,
@@ -239,10 +242,8 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        if let Some(scope) = options.secret_scope.clone() {
-            let source = StoreSecrets::new(host.ports().clone(), store, scope);
-            let _ = late.0.set(Arc::new(source));
-        }
+        let source = StoreSecrets::new(host.ports().clone(), store);
+        let _ = late.0.set(Arc::new(source));
     }
     let listener = match TcpListener::bind(&addresses[..]) {
         Ok(listener) => listener,

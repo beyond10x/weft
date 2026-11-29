@@ -5,10 +5,12 @@
 // element put into each page, and the GET-only proxy of /gateway/ and /pool/. Every service is a
 // recorded stub of e2e/gateway-stub.ts on loopback; nothing here leaves the machine.
 
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE } from '../build/bundle.ts';
@@ -69,6 +71,7 @@ describe('what the page computes', () => {
     expect(memberStatus(member({ state: 'Rejected', rejected_reason: 'expired', rejected_at: NOW }), NOW)).toEqual({ label: 'Rejected: expired', tone: 'danger' });
     expect(memberStatus(member({ state: 'Rejected' }), NOW)).toEqual({ label: 'Rejected', tone: 'danger' });
     expect(memberStatus(member({ state: 'Retired', rejected_reason: 'revoked' }), NOW)).toEqual({ label: 'Retired', tone: 'neutral' });
+    expect(memberStatus(member({ state: 'LoginRequired', login_retry_at: NOW + 120 }), NOW)).toEqual({ label: 'Login required, retry 2026-11-29 08:02 UTC', tone: 'warning' });
     expect(memberStatus(member({ state: 'Active' }), NOW)).toEqual({ label: 'Available', tone: 'success' });
   });
 
@@ -121,16 +124,24 @@ describe('what the page computes', () => {
     expect(stats).toBeDefined();
     expect(stats.windowMinutes).toBe(15);
     expect([stats.inFlight, stats.queued, stats.p50, stats.p95]).toEqual([1, 0, 412, 1830]);
+    expect(stats.totals).toEqual({ requests: 5, success: 3, client_error: 0, throttled: 1, server_error: 1, timeouts: 1 });
+    expect([stats.durationP50, stats.durationP95, stats.latencyP99, stats.firstTokenLatencyP99]).toEqual([412, 30000, 30000, null]);
     expect(minuteRows(stats)).toEqual([
-      { minute: STATS_MINUTE, route: 'hosted', '2xx': 2, '4xx': 0, '429': 1, '5xx': 0, total: 3 },
-      { minute: STATS_MINUTE, route: 'local', '2xx': 1, '4xx': 0, '429': 0, '5xx': 0, total: 1 },
-      { minute: STATS_MINUTE - 180, route: 'hosted', '2xx': 0, '4xx': 0, '429': 0, '5xx': 1, total: 1 },
+      { minute: STATS_MINUTE, route: 'hosted', success: 2, client_error: 0, throttled: 1, server_error: 0, total: 3 },
+      { minute: STATS_MINUTE, route: 'local', success: 1, client_error: 0, throttled: 0, server_error: 0, total: 1 },
+      { minute: STATS_MINUTE - 180, route: 'hosted', success: 0, client_error: 0, throttled: 0, server_error: 1, total: 1 },
     ]);
     expect(stats.recent.map((r) => [r.status, r.route, r.member])).toEqual([[429, 'hosted', 'rec-member-9'], [200, 'local', null], [200, 'hosted', 'rec-member-9'], [200, 'hosted', 'rec-member-9'], [504, 'hosted', 'rec-member-9']]);
     // The field names are those of the gateway's GET /stats, kept in one place.
     expect(Object.values(STATS_FIELDS).sort()).toEqual(Object.keys(GATEWAY_STATS).sort());
+    // ... and those of the gateway itself (model_gateway.rs, `stats_fields`), the model_endpoint KPI names.
+    const gateway = readFileSync(fileURLToPath(new URL('../../cloud/crates/weft-testkit/src/model_gateway.rs', import.meta.url)), 'utf8');
+    const block = gateway.slice(gateway.indexOf('pub mod stats_fields {'));
+    const served = [...block.slice(0, block.indexOf('\n}')).matchAll(/pub const \w+: &str = "(\w+)";/g)].map((m) => m[1]).sort();
+    expect(served).toHaveLength(18);
+    expect(Object.values(STATS_FIELDS).sort()).toEqual(served);
     // No time to first byte before the first request; a body that is no counters is none.
-    expect(statsOf({ ...GATEWAY_STATS, ttfb_ms_p50: null, ttfb_ms_p95: null, recent: [] })!.p50).toBeNull();
+    expect(statsOf({ ...GATEWAY_STATS, time_to_first_byte_p50: null, time_to_first_byte_p95: null, recent: [] })!.p50).toBeNull();
     expect(statsOf({ error: 'not_found' })).toBeUndefined();
     expect(statsOf(null)).toBeUndefined();
   });

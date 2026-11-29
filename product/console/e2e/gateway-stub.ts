@@ -32,26 +32,37 @@ export const GATEWAY_MODELS = {
 /** 2026-11-29T08:00:00Z: the newest minute of the recorded counters. */
 export const STATS_MINUTE = 1795939200;
 
-const counts = (c2xx = 0, c4xx = 0, c429 = 0, c5xx = 0) => ({ '2xx': c2xx, '4xx': c4xx, '429': c429, '5xx': c5xx });
+const counts = (success = 0, client_error = 0, throttled = 0, server_error = 0) => ({ success, client_error, throttled, server_error });
 
 /**
- * The gateway's `GET /stats` (model_gateway.rs, `Stats::snapshot`): 15 minutes, oldest first, the
- * newest with 2 hosted 2xx, 1 hosted 429 and 1 local 2xx, three minutes before it one hosted 5xx;
- * one request in flight; the last requests newest first.
+ * The gateway's `GET /stats` (model_gateway.rs, `Stats::snapshot`; the counts and times named by the
+ * model_endpoint KPIs of cloudspec 7cc0c24): 15 minutes, oldest first, the newest with 2 hosted
+ * success, 1 hosted throttled and 1 local success, three minutes before it one hosted server error
+ * (a timeout); one request in flight; no streaming request; the last requests newest first.
  */
 export const GATEWAY_STATS = {
   window_minutes: 15,
-  requests: Array.from({ length: 15 }, (_, i) => ({
+  per_minute: Array.from({ length: 15 }, (_, i) => ({
     minute: STATS_MINUTE - (14 - i) * 60,
     local: i === 14 ? counts(1) : counts(),
     hosted: i === 14 ? counts(2, 0, 1) : i === 11 ? counts(0, 0, 0, 1) : counts(),
     none: counts(),
   })),
-  by_status_class: { local: counts(1), hosted: counts(2, 0, 1, 1), none: counts() },
+  by_route: { local: counts(1), hosted: counts(2, 0, 1, 1), none: counts() },
+  requests: 5,
+  success: 3,
+  client_error: 0,
+  throttled: 1,
+  server_error: 1,
+  timeouts: 1,
   in_flight: 1,
   queued: 0,
-  ttfb_ms_p50: 412,
-  ttfb_ms_p95: 1830,
+  time_to_first_byte_p50: 412,
+  time_to_first_byte_p95: 1830,
+  duration_p50: 412,
+  duration_p95: 30000,
+  latency_p99: 30000,
+  first_token_latency_p99: null,
   recent: [
     { at: STATS_MINUTE + 42, route: 'hosted', member: 'rec-member-9', model: 'rec-hosted-large@7', status: 429, attempts: 1, duration_ms: 95 },
     { at: STATS_MINUTE + 31, route: 'local', member: null, model: 'rec-local-chat@3', status: 200, attempts: 1, duration_ms: 1830 },

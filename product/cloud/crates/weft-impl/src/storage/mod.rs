@@ -17,6 +17,7 @@
 //! store fails must not answer as if it had written. An open transaction is rolled back then.
 
 pub mod codec;
+pub mod upgrade;
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
