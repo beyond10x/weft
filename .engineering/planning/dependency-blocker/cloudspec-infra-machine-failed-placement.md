@@ -2,12 +2,14 @@
 format: aep.planning-md/3
 id: dependency-blocker:cloudspec-infra-machine-failed-placement
 kind: dependency-blocker
-status: open
+status: cleared
 title: cloudspec models a failed machine and an unserved placement in the infrastructure domain
 relations:
 - blocks: story:ports-spec-machine-failed
 - blocks: story:ports-spec-placement
-revision: 1
+revision: 2
+transitions:
+- {from: "open", to: "cleared", at: "2026-11-29T03:49:27Z", actor: "human:operator", revision: 2}
 ---
 ## What is missing
 
