@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:control-host-docs-html
 kind: story
-status: active
+status: implemented
 title: The control host's /docs renders HTML in a browser and keeps Markdown for tools
 relations:
 - decomposes: epic:model-gateway
@@ -12,10 +12,11 @@ scope:
   path: product/cloud/crates/weft-bin/
 - confidence: cited
   path: website/docs/run/control-host-and-node.md
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:05:38Z", actor: "human:operator", revision: 4}
 - {from: "proposed", to: "active", at: "2026-11-29T04:05:38Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T05:00:22Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
