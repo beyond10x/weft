@@ -175,7 +175,9 @@ creates a pod:
   pod that does not run) is resumed the same way instead of failing. Each stop and resume is one
   line on the gateway's standard error (`pod_stopped`, `pod_resumed`) with the pod, the model, the
   reason and the idle seconds. The gateway reads the Runpod key from its environment variable of
-  `secret` (`RUNPOD_API_KEY` for `runpod-api-key`).
+  `secret` (`RUNPOD_API_KEY` for `runpod-api-key`). On the local weft,
+  `tools/local-weft.sh apply` grants that secret to the gateway as that variable when the entry
+  names a pod, and not otherwise ([Enter a token on the local weft](#enter-a-token-on-the-local-weft)).
 - Without `scale_down`, or with `enabled: false`, the gateway never stops or resumes a pod.
 
 The input of `podResume`, the query of a pod's state and the proxy address follow Runpod's
@@ -689,7 +691,7 @@ weft:
 
 | Secret | Read by | Reaches it |
 |---|---|---|
-| `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
+| `runpod-api-key` | the provider `runpod` of `providers.json`; the gateway as `RUNPOD_API_KEY` when that entry names `pods` (the apply adds the grant to the submission) | the provider at once; the gateway at the next `apply` |
 | `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway only through a grant an earlier build sent, kept by the state upgrade, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | the members at once; the gateway at the next `apply` |
 | `model-credential-a`, `model-credential-b` | the gateway, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B`, the grants of cloudspec's `fixtures/weft/model-gateway-host-secrets.yaml` | at the next `apply` |
 
