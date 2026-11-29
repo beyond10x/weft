@@ -2,20 +2,20 @@
 //! `story:slot-node-host-paths`: the data links of an applied architecture), in the selection
 //! precedence of its contract:
 //!
-//! 1. the input refusal `not-callers-scope` (a caller acting in no scope counts as another
-//!    scope's);
+//! 1. the input refusals: `not-callers-scope` (a caller acting in no scope counts as another
+//!    scope's), `port-form` (neither or both of a port by number and a port by name);
 //! 2. the existence checks in declaration order: `no-such-formation`, `no-such-caller`,
 //!    `no-such-target`;
 //! 3. the predicates in declaration order: `formation-of-other-scope`, `retired`,
 //!    `foreign-caller` and `foreign-target` (a component of another formation), `exists` (a link
-//!    with the same caller, target, protocol, port and direction, an absent direction equal only
-//!    to an absent one);
+//!    with the same caller and target, the same port by number or by name, and the same protocol
+//!    and direction, an absent protocol or direction equal only to an absent one);
 //! 4. `added` otherwise: a `Declared` link kept in [`crate::links`], and `LinkAdded`.
 
 use weft_types::architecture::obligations::AddLinkBehavior;
 use weft_types::architecture::{
     AddLink, AddLinkOutcome, FormationState, FormationStateConflict, LinkAdded, LinkData,
-    LinkExists, LinkSnapshot, LinkState, NoSuchComponent, NoSuchFormation,
+    LinkExists, LinkPortForm, LinkSnapshot, LinkState, NoSuchComponent, NoSuchFormation,
 };
 use weft_types::behaviour::{ComponentStorage, Context, FormationStorage};
 use weft_types::obligation::UnmetObligation;
@@ -30,6 +30,11 @@ impl AddLinkBehavior for Ports {
         if Context::caller_scope_id(self).as_ref() != Some(&input.scope_id) {
             return Ok(AddLinkOutcome::NotCallersScope {
                 error: NoSuchFormation,
+            });
+        }
+        if input.port.is_some() == input.to_port.is_some() {
+            return Ok(AddLinkOutcome::PortForm {
+                error: LinkPortForm,
             });
         }
         let Some(formation) = FormationStorage::get(self, &input.formation_id) else {
@@ -70,8 +75,8 @@ impl AddLinkBehavior for Ports {
         if links::list(self).iter().any(|row| {
             row.data.caller_component_id == input.caller_component_id
                 && row.data.target_component_id == input.target_component_id
+                && same_port(&row.data, &input)
                 && row.data.protocol == input.protocol
-                && row.data.port == input.port
                 && row.data.data == input.data
         }) {
             return Ok(AddLinkOutcome::Exists { error: LinkExists });
@@ -88,7 +93,11 @@ impl AddLinkBehavior for Ports {
                     target_component_id: input.target_component_id.clone(),
                     protocol: input.protocol,
                     port: input.port.clone(),
+                    to_port: input.to_port.clone(),
                     data: input.data,
+                    criticality: input.criticality,
+                    on_failure: input.on_failure,
+                    fallback_component_id: input.fallback_component_id.clone(),
                 },
             },
         );
@@ -100,7 +109,14 @@ impl AddLinkBehavior for Ports {
                 target_component_id: input.target_component_id,
                 protocol: input.protocol,
                 port: input.port,
+                to_port: input.to_port,
             },
         })
     }
+}
+
+/// Whether `link` names the port `input` names: the same number, or the same name.
+fn same_port(link: &LinkData, input: &AddLink) -> bool {
+    (link.port.is_some() && link.port == input.port)
+        || (link.to_port.is_some() && link.to_port == input.to_port)
 }

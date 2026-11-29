@@ -50,13 +50,14 @@ caller, and every command answers `403` `not granted`. A node agent then cannot 
 ## Start the control host
 
 ```shell-session
-$ target/debug/weft --state weft.db --port 8080
+$ target/debug/weft --state weft.db --placement Hosts --port 8080
 listening 127.0.0.1:8080 callers=test-header
 ```
 
 | Option | Default | Means |
 |---|---|---|
 | `--state <path>` | required | The SQLite state file. A state file another control host holds is refused (exit 1). |
+| `--placement <name>` | required | The placement this control host serves: `Local`, `Hosts`, `Aws` or `Kubernetes`. `weft.infrastructure.CreateCloud` of a cloud of another placement answers `502` `placement-not-served`. |
 | `--log <path>` | the state file's path with `.log` appended | The control host log. |
 | `--listen <address>` | `127.0.0.1` | The address to listen on. The test build refuses an address that is not loopback (exit 2). |
 | `--port <n>` | `0`, an ephemeral port | The port. |
@@ -103,7 +104,7 @@ sends the same steps, then the default cluster, a tenant, an account, its scope 
 $ curl -s -X POST http://127.0.0.1:8080/weft/commands/ProvisionPoolNode \
     -H 'Content-Type: application/json' \
     -H 'X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}' \
-    -d '{"node_pool_id": "<pool id>", "join_token_expires_at": "<RFC 3339 time>"}'
+    -d '{"node_pool_id": "<pool id>", "name": "<node name>", "zone": "<a zone of the pool>", "join_token_expires_at": "<RFC 3339 time>"}'
 ```
 
 The answer has the outcome `provisioned` and a `response` with `node_id` and `join_token`. The

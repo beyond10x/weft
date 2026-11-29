@@ -207,6 +207,10 @@ types:
   - name: weft.shared.ComponentWorkloadId
     kind: newtype
     of: Uuid
+  # cloudspec (story:subsystem-groups): the identifier of weft.architecture.Group.
+  - name: weft.shared.GroupId
+    kind: newtype
+    of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:218
   - name: weft.shared.ConfigMountId
     kind: newtype
@@ -362,6 +366,19 @@ types:
     kind: enum
     ordered: true
     variants: [None, ProcessSandbox, Container, UserKernel, MicroVm]
+  # story:workload-node-requirements: the instruction set of a node's processor, as a workload
+  # requires it (weft.workloads.NodeRequirement) and a node pool makes it
+  # (story:node-pools-in-architecture).
+  - name: weft.shared.CpuArch
+    kind: enum
+    variants: [Amd64, Arm64]
+  # story:node-pools-in-architecture: what a taint of a node pool (weft.infrastructure.Taint)
+  # does to a workload that does not tolerate it (weft.workloads.Toleration): `NoSchedule`, no
+  # new instance lands; `PreferNoSchedule`, the scheduler avoids the node; `NoExecute`, running
+  # instances are evicted too.
+  - name: weft.shared.TaintEffect
+    kind: enum
+    variants: [NoSchedule, PreferNoSchedule, NoExecute]
   # weft@6798e7d:ess/0-foundation/shared.yaml:433
   - name: weft.shared.Sharing
     kind: enum

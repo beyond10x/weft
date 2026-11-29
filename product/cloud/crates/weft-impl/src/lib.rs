@@ -98,6 +98,15 @@ impl Ports {
         self.context().caller = caller;
     }
 
+    /// Sets the placement the control host serves, the setting `placement` of component
+    /// `weft-control` (cloudspec 00cddb2): `weft.infrastructure.CreateCloud` answers
+    /// `placement-not-served` for a cloud of another ([`context::decider`]). Ports whose
+    /// placement is not set decide nothing on it: only a control host serves commands, and it
+    /// always sets it.
+    pub fn set_placement(&self, placement: weft_types::infrastructure::Placement) {
+        self.context().placement = Some(placement);
+    }
+
     fn context(&self) -> MutexGuard<'_, context::State> {
         self.shared
             .context

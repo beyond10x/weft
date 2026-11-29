@@ -74,6 +74,25 @@ conversions:
       infrastructure pool made for a cluster pool is named by the cluster pool's id, its text form;
       only weft.cluster reads it back, to refuse an infrastructure pool made for another cluster
       pool.
+  # cloudspec 00cddb2 (story:node-pools-in-architecture): the vendored CreateNodePool takes a list
+  # of zones, instance families and taints. ESS maps no list literal into a binding's input, so
+  # binding cluster-create-node-pool reaches each list through a crossing; its transformation
+  # (weft-impl/src/transformations.rs) is written by hand.
+  - from: weft.shared.ZoneName
+    to: List<weft.shared.ZoneName>
+    because: >-
+      A cluster pool sits in one zone, and the infrastructure pool made for it sits in that zone
+      only: the list of that one zone.
+  - from: String
+    to: List<String>
+    because: >-
+      A cluster pool is a fixed pool of one machine type, and a fixed pool picks from no instance
+      family, so the machine type crosses into the empty list of instance families.
+  - from: String
+    to: List<weft.infrastructure.Taint>
+    because: >-
+      A cluster pool names no taints, so the infrastructure pool made for it has none: its name
+      crosses into the empty list of taints.
   # Hardening pass 5: a stamped instant is stored as a plain one. No conversion runs the other way
   # (tools/check-stamped-time.sh refuses one), so only a stamped value reaches a stamped input.
   - from: weft.shared.StampedAt
@@ -198,6 +217,9 @@ components:
         - weft.architecture.ChangeConfig
         - weft.architecture.ChangeConfigOverride
         - weft.architecture.ChangeScale
+        # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation.
+        - weft.architecture.CreateGroup
+        - weft.architecture.RemoveGroup
         - weft.architecture.CommitRevision
         - weft.architecture.CreateConfig
         - weft.architecture.CreateEnvironment
@@ -289,6 +311,8 @@ components:
         - weft.architecture.FormationCreated
         - weft.architecture.FormationQuotaSet
         - weft.architecture.FormationRetired
+        - weft.architecture.GroupCreated
+        - weft.architecture.GroupRemoved
         - weft.architecture.LinkAdded
         - weft.architecture.LinkRemoved
         - weft.architecture.RouteAdded
@@ -417,6 +441,10 @@ components:
         - weft.claims.BindClaim
         - weft.claims.CommitBinding
         - weft.claims.CommitVolumeWriter
+        # cloudspec 00cddb2: the deletes of a storage unit moved from weft.resources.
+        - weft.claims.DeleteBucket
+        - weft.claims.DeleteFilesystem
+        - weft.claims.DeleteVolume
         - weft.claims.DeclareClaim
         - weft.claims.ReleaseBinding
         - weft.claims.ReleaseClaim
@@ -436,6 +464,12 @@ components:
         - weft.infrastructure.ProvisionNode
         - weft.infrastructure.ProvisionPoolNode
         - weft.infrastructure.RecordNodeObservation
+        # cloudspec 00cddb2 (story:infra-machine-failed-placement). OPEN (ESS 0.99.18): cloudspec
+        # wants a binding from NodeMachineFailed to weft.scheduling.RecordScaleRefused for each
+        # Requested scale-up of the node's pool, `detail` from the event's `reason`; a binding's
+        # mapping reads only its event, which names no scale request. Until then weft-control
+        # refuses them by hand (weft-impl/src/bindings/node_machine_failed_refuses_scale.rs).
+        - weft.infrastructure.RecordNodeMachineFailed
         - weft.infrastructure.RemoveNode
         - weft.infrastructure.RequestNodePoolScaleDown
         - weft.infrastructure.RequestNodePoolScaleUp
@@ -591,9 +625,6 @@ components:
         - weft.resources.CreateFilesystem
         - weft.resources.CreateVolume
         - weft.resources.RestoreVolume
-        - weft.resources.DeleteBucket
-        - weft.resources.DeleteFilesystem
-        - weft.resources.DeleteVolume
         - weft.resources.DeleteVolumeSnapshot
         - weft.resources.ReportBucketProvisioned
         - weft.resources.ReportFilesystemProvisioned
@@ -799,6 +830,7 @@ components:
         - weft.infrastructure.NodeDrainStarted
         - weft.infrastructure.NodeGone
         - weft.infrastructure.NodeJoined
+        - weft.infrastructure.NodeMachineFailed
         - weft.infrastructure.NodeObserved
         - weft.infrastructure.NodePoolCreated
         - weft.infrastructure.NodePoolDeleted
@@ -1085,6 +1117,15 @@ components:
     # D1: weft-api forwards the user commands of these domains here over an internal HTTP binding
     # (see the top). Line 96: the node's session also ends here.
     reached_by: network
+    # cloudspec 00cddb2 (story:infra-machine-failed-placement): the control host serves one
+    # placement and runs the adapters of that placement only; CreateCloud answers
+    # `placement-not-served` for another, from this setting (a guard reads no component setting).
+    # The control host takes it as `--placement` (weft-bin).
+    settings:
+      - name: placement
+        type: weft.infrastructure.Placement
+        required: true
+        summary: The placement whose adapters this control host runs.
 
   # Line 75: "the gateway in front of public endpoints (data plane)"; line 67: "traffic to
   # endpoints". Acts as EdgeGateway. Its rows change through the bindings below (its own route and
@@ -2258,9 +2299,19 @@ bindings:
       command: weft.infrastructure.CreateNodePool
     # D-e A: the pool is named by the cluster pool's id (conversion above), which
     # cluster.RecordClusterNodePoolReady reads back; the user's name stays on the cluster pool.
+    # cloudspec 00cddb2 (story:node-pools-in-architecture): the vendored pool names its cloud, a
+    # list of zones, fixed or autoscaled, its processor arch and its taints. A cluster pool is a
+    # fixed pool of one machine type in one zone, without taints.
+    # OPEN: a cluster pool names no arch; taken Amd64 until weft.cluster.AddClusterNodePool takes
+    # one.
     mapping:
       name: event.cluster_node_pool_id
-      zone: event.zone
+      cloud_id: event.cloud_id
+      zones: event.zone
+      autoscaled: false
+      instance_families: event.machine_type
+      arch: Amd64
+      taints: event.name
       machine_type: event.machine_type
       image: event.image
       min_size: event.min_size

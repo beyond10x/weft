@@ -1,4 +1,4 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 84663ec,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 00cddb2, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
@@ -51,7 +51,10 @@ pub(crate) fn seed_placement(host: ControlHost) -> (ControlHost, String) {
             "weft.infrastructure.CreateNodePool",
             OPERATOR,
             json!({}),
-            json!({"name": POOL, "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8}),
+            weft_testkit::steps::input::node_pool(
+                &weft_testkit::steps::cloud_of_zone(&client, "z1"),
+                POOL,
+            ),
         )
         .expect("the control host answers");
     assert_eq!(
@@ -73,6 +76,7 @@ pub(crate) fn seed_placement(host: ControlHost) -> (ControlHost, String) {
             data: NodeData {
                 node_id: NodeId(Uuid(HOST.to_owned())),
                 cloud_id: CloudId(Uuid(mint())),
+                name: HOST.to_owned(),
                 zone: ZoneName("z1".to_owned()),
                 node_pool_id: Some(NodePoolId(Uuid(pool_id.clone()))),
                 role: NodeRole::Worker,
@@ -456,20 +460,21 @@ fn assert_the_process_golden_applies(bytes: &[u8]) {
             ("sweeper".to_owned(), false),
         ]
     );
-    let mut links: Vec<(String, String, String, i64, String, Option<String>)> =
-        weft_impl::links::carried(&ports)
-            .into_iter()
-            .map(|(row, to_port)| {
-                (
-                    components[&row.data.caller_component_id.0 .0].0.clone(),
-                    components[&row.data.target_component_id.0 .0].0.clone(),
-                    format!("{:?}", row.data.protocol),
-                    row.data.port.0,
-                    format!("{:?}", row.data.data),
-                    to_port,
-                )
-            })
-            .collect();
+    /// caller, target, protocol, port, data, named port.
+    type Recorded = (String, String, String, Option<i64>, String, Option<String>);
+    let mut links: Vec<Recorded> = weft_impl::links::carried(&ports)
+        .into_iter()
+        .map(|(row, to_port)| {
+            (
+                components[&row.data.caller_component_id.0 .0].0.clone(),
+                components[&row.data.target_component_id.0 .0].0.clone(),
+                format!("{:?}", row.data.protocol),
+                row.data.port.map(|port| port.0),
+                format!("{:?}", row.data.data),
+                to_port,
+            )
+        })
+        .collect();
     links.sort();
     assert_eq!(
         links,
@@ -477,16 +482,16 @@ fn assert_the_process_golden_applies(bytes: &[u8]) {
             (
                 "agentd".to_owned(),
                 "poold".to_owned(),
-                "Ssh".to_owned(),
-                2222,
+                "Some(Ssh)".to_owned(),
+                Some(2222),
                 "Some(Push)".to_owned(),
                 Some("ssh".to_owned())
             ),
             (
                 "sweeper".to_owned(),
                 "agentd".to_owned(),
-                "Tcp".to_owned(),
-                0,
+                "None".to_owned(),
+                None,
                 "None".to_owned(),
                 Some("control".to_owned())
             ),

@@ -217,22 +217,23 @@ fn the_host_daemon_golden_applies_its_mapped_part_with_volumes_ports_and_links_o
         components,
         ["build-job", "operator", "pool-daemon", "session"]
     );
-    let mut recorded: Vec<(String, String, String, i64, String, Option<String>)> =
-        weft_impl::links::carried(&ports)
-            .into_iter()
-            .map(|(row, to_port)| {
-                (
-                    names[&row.data.caller_component_id.0 .0].clone(),
-                    names[&row.data.target_component_id.0 .0].clone(),
-                    format!("{:?}", row.data.protocol),
-                    row.data.port.0,
-                    format!("{:?}", row.data.data),
-                    to_port,
-                )
-            })
-            .collect();
+    /// caller, target, protocol, port, data, named port.
+    type Recorded = (String, String, String, Option<i64>, String, Option<String>);
+    let mut recorded: Vec<Recorded> = weft_impl::links::carried(&ports)
+        .into_iter()
+        .map(|(row, to_port)| {
+            (
+                names[&row.data.caller_component_id.0 .0].clone(),
+                names[&row.data.target_component_id.0 .0].clone(),
+                format!("{:?}", row.data.protocol),
+                row.data.port.map(|port| port.0),
+                format!("{:?}", row.data.data),
+                to_port,
+            )
+        })
+        .collect();
     recorded.sort();
-    let link = |from: &str, protocol: &str, port: i64, to_port: &str| {
+    let link = |from: &str, protocol: &str, port: Option<i64>, to_port: &str| {
         (
             from.to_owned(),
             "pool-daemon".to_owned(),
@@ -245,9 +246,9 @@ fn the_host_daemon_golden_applies_its_mapped_part_with_volumes_ports_and_links_o
     assert_eq!(
         recorded,
         vec![
-            link("build-job", "Tcp", 0, "jobserver"),
-            link("operator", "Http", 9090, "web"),
-            link("session", "Tcp", 0, "jobs"),
+            link("build-job", "None", None, "jobserver"),
+            link("operator", "Some(Http)", Some(9090), "web"),
+            link("session", "None", None, "jobs"),
         ]
     );
     assert_eq!(ClaimStorage::list(&ports), Vec::new(), "a claim");

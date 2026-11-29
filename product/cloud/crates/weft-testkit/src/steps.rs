@@ -50,15 +50,37 @@ pub mod input {
         json!({"name": "standard", "value": 100, "preempts": false, "preemptible": true, "grace_seconds": 30})
     }
 
-    /// `create-shared-pool`.
-    pub fn create_node_pool() -> Value {
-        json!({"name": "shared", "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8})
+    /// `create-shared-pool`: a fixed pool of `cloud_id` in zone `z1`.
+    pub fn create_node_pool(cloud_id: &str) -> Value {
+        node_pool(cloud_id, "shared")
+    }
+
+    /// A fixed pool `name` of `cloud_id` in zone `z1`, of machine type `m1`, without taints, as
+    /// the vendored `CreateNodePool` takes it (cloudspec 00cddb2).
+    pub fn node_pool(cloud_id: &str, name: &str) -> Value {
+        json!({
+            "name": name,
+            "cloud_id": cloud_id,
+            "zones": ["z1"],
+            "autoscaled": false,
+            "instance_families": [],
+            "arch": "Amd64",
+            "taints": [],
+            "machine_type": "m1",
+            "image": "weft-node",
+            "min_size": 0,
+            "max_size": 8,
+        })
     }
 
     /// `provision-shared`; the expiry is the caller's, since the file's fixed instant lies in the
-    /// past of any real clock.
-    pub fn provision_pool_node(node_pool_id: &str, join_token_expires_at: &str) -> Value {
-        json!({"node_pool_id": node_pool_id, "join_token_expires_at": join_token_expires_at})
+    /// past of any real clock. The node's name is the caller's too, unique in the cloud.
+    pub fn provision_pool_node(
+        node_pool_id: &str,
+        name: &str,
+        join_token_expires_at: &str,
+    ) -> Value {
+        json!({"node_pool_id": node_pool_id, "name": name, "zone": "z1", "join_token_expires_at": join_token_expires_at})
     }
 
     /// `create-default-cluster`.
@@ -87,7 +109,7 @@ pub mod input {
     /// `create-formation-site`: formation `site` of `scope_id`, with no parity constraint, in no
     /// cluster until [`pin_formation`].
     pub fn create_formation(scope_id: &str) -> Value {
-        json!({"scope_id": scope_id, "name": "site", "zones": ["z1", "z2"], "parity": []})
+        json!({"scope_id": scope_id, "name": "site", "zones": ["z1", "z2"], "parity": [], "journeys": []})
     }
 
     /// `pin-site`: formation `formation_id` of `scope_id` runs in `cluster_id` (the default
@@ -257,7 +279,7 @@ pub fn run_path(client: &Client) -> Path {
     declare_zone(client, &cloud_id, "z1");
     declare_zone(client, &cloud_id, "z2");
     define_priority_class(client);
-    let node_pool_id = create_node_pool(client);
+    let node_pool_id = create_node_pool(client, &cloud_id);
     let node = provision_pool_node(client, &node_pool_id);
     let cluster_id = create_default_cluster(client, &cloud_id);
     let tenant_id = create_tenant(client, "acme");
@@ -327,6 +349,26 @@ pub fn configure_cloud(client: &Client, cloud_id: &str) {
     );
 }
 
+/// The cloud of the declared zone `zone`, read from `weft.infrastructure.Zones` as
+/// ClusterOperator.
+///
+/// # Panics
+///
+/// When the control host does not answer the view, or no zone of that name is declared.
+pub fn cloud_of_zone(client: &Client, zone: &str) -> String {
+    let answer = client
+        .view_as("weft.infrastructure.Zones", &[], OPERATOR, json!({}))
+        .unwrap_or_else(|error| panic!("weft.infrastructure.Zones: no answer: {error}"));
+    answer.body["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|row| row["zone"] == json!(zone))
+        .and_then(|row| row["cloud_id"].as_str())
+        .unwrap_or_else(|| panic!("no zone {zone} in {}", answer.body))
+        .to_owned()
+}
+
 /// `DeclareZone` as ClusterOperator.
 pub fn declare_zone(client: &Client, cloud_id: &str, zone: &str) {
     operator(
@@ -347,12 +389,12 @@ pub fn define_priority_class(client: &Client) {
     );
 }
 
-/// `CreateNodePool` as ClusterOperator: the pool's identity.
-pub fn create_node_pool(client: &Client) -> String {
+/// `CreateNodePool` as ClusterOperator, a fixed pool of `cloud_id` in zone `z1`: the pool's identity.
+pub fn create_node_pool(client: &Client, cloud_id: &str) -> String {
     let body = operator(
         client,
         "weft.infrastructure.CreateNodePool",
-        input::create_node_pool(),
+        input::create_node_pool(cloud_id),
         "created",
     );
     published(&body, "node_pool_id")
@@ -362,10 +404,11 @@ pub fn create_node_pool(client: &Client) -> String {
 /// join token.
 pub fn provision_pool_node(client: &Client, node_pool_id: &str) -> Provisioned {
     let expires = in_an_hour();
+    let name = format!("node-{}", weft_impl::context::mint());
     let body = operator(
         client,
         "weft.infrastructure.ProvisionPoolNode",
-        input::provision_pool_node(node_pool_id, &expires),
+        input::provision_pool_node(node_pool_id, &name, &expires),
         "provisioned",
     );
     let response = |field: &str| {

@@ -70,6 +70,46 @@ types:
       - name: digest
         type: weft.shared.ArtifactDigest
 
+  # docs/layers.md § ESS systems: package kind ess_system, an ESS system or one domain of it in a
+  # repository at a full revision (40 hexadecimal digits), under a path relative to the
+  # repository; exactly one of domain and system. The runtime that runs it is a contract need on
+  # ess_runtime (layer 1), not a field here.
+  - name: weft.workloads.EssPackage
+    kind: struct
+    fields:
+      - name: repository
+        type: String
+      - name: ref
+        type: String
+      - name: path
+        type: String
+      - name: domain
+        type: Optional<String>
+      - name: system
+        type: Optional<String>
+
+  # docs/layers.md § ESS systems: the types a configuration entry of an ess_system workload takes.
+  # No secret: a secret reaches the system by name through the workload's secrets, never as a
+  # configuration value.
+  - name: weft.workloads.EssConfigurationType
+    kind: enum
+    variants: [String, Integer, Number, Boolean, Duration]
+
+  # docs/layers.md § ESS systems: one setting of an ess_system workload's configuration, by a
+  # name unique within the workload, its type, whether a deployment must give it, and the value
+  # the product gives it, of that type.
+  - name: weft.workloads.EssConfigurationEntry
+    kind: struct
+    fields:
+      - name: name
+        type: String
+      - name: type
+        type: weft.workloads.EssConfigurationType
+      - name: required
+        type: Boolean
+      - name: value
+        type: Optional<String>
+
   # Sketch lines 241-257: the shapes.
   # weft@6798e7d:ess/4-applications/workloads.yaml:41
   - name: weft.workloads.ShapeKind
@@ -313,8 +353,8 @@ types:
       - name: new_pid
         type: Optional<Boolean>
 
-  # New in cloudspec (story:systemd-unit-fidelity): ceilings the host enforces on a process,
-  # beside its claims (a reservation): `cpu_millis` (1000 is one core), `memory_mib`, and
+  # New in cloudspec (story:systemd-unit-fidelity, story:workload-limits-every-kind): ceilings
+  # the host or the container runtime enforces on the processes of a workload, beside its claims (a reservation): `cpu_millis` (1000 is one core), `memory_mib`, and
   # `open_files`, the number of file descriptors it may hold open.
   - name: weft.workloads.Limits
     kind: struct
@@ -325,6 +365,47 @@ types:
         type: Optional<Integer>
       - name: open_files
         type: Optional<Integer>
+
+  # story:workload-spread: the failure domain a workload's instances are spread over: `Node`, no
+  # two instances on one node; `Zone`, the instances spread evenly over the zones of the nodes
+  # (at most one more in one zone than in another). `required` (default false): an instance waits
+  # rather than break the spread; false, the scheduler prefers the spread and breaks it when it
+  # must. A required spread needs at least two instances.
+  - name: weft.workloads.SpreadOver
+    kind: enum
+    variants: [Node, Zone]
+  - name: weft.workloads.Spread
+    kind: struct
+    fields:
+      - name: over
+        type: weft.workloads.SpreadOver
+      - name: required
+        type: Optional<Boolean>
+
+  # story:workload-node-requirements: the nodes a workload's instances may run on, narrower than
+  # the placement of its scope (weft.scope.Placement): the processor's instruction set and the
+  # node pool of layer 2 by name. A pool is one the scope allows: none on a scope placed on a
+  # host, the scope's own on a scope placed on a pool.
+  - name: weft.workloads.NodeRequirement
+    kind: struct
+    fields:
+      - name: arch
+        type: Optional<weft.shared.CpuArch>
+      - name: pool
+        type: Optional<String>
+
+  # story:node-pools-in-architecture: a taint of a node pool (weft.infrastructure.Taint) a
+  # workload runs despite: the taint of `key`, of `value` (absent: any value) and of `effect`
+  # (absent: any effect).
+  - name: weft.workloads.Toleration
+    kind: struct
+    fields:
+      - name: key
+        type: String
+      - name: value
+        type: Optional<String>
+      - name: effect
+        type: Optional<weft.shared.TaintEffect>
 
   # story:systemd-unit-fidelity: the share of the CPU a process gets while the host is busy,
   # relative to the host's other processes; no ceiling. `Background` yields, `Interactive` goes
@@ -386,6 +467,50 @@ types:
       - name: optional
         type: Optional<Boolean>
 
+  # story:workload-config-env-args: the value of one variable of a workload's environment. An
+  # architecture writes a text bare (`PORT: "8080"`) and a secret as `{secret: <name>, key?:
+  # <key>}`: the secret by name, never its value; `key` defaults to the variable name. Exactly one
+  # of `text` and `secret`; `key` only beside `secret`.
+  - name: weft.workloads.EnvironmentValue
+    kind: struct
+    fields:
+      - name: text
+        type: Optional<String>
+      - name: secret
+        type: Optional<String>
+      - name: key
+        type: Optional<String>
+
+  # story:workload-config-env-args: a secret mounted read-only into each instance at `path`, an
+  # absolute path: every key of the secret as a file of the directory `path`, or with `key` that
+  # one key as the file `path`. The secret by name, never its value.
+  - name: weft.workloads.SecretFile
+    kind: struct
+    fields:
+      - name: secret
+        type: String
+      - name: key
+        type: Optional<String>
+      - name: path
+        type: String
+
+  # story:workload-scratch-directories: a writable directory of each instance that no claim backs,
+  # at `path`, an absolute path: empty when the instance starts, gone with it. `size` is the most
+  # it may hold (`<n>Ki`, `Mi`, `Gi` or `Ti`); `medium` is where it lies, the node's disk
+  # (`Disk`, the default) or memory (`Memory`).
+  - name: weft.workloads.ScratchMedium
+    kind: enum
+    variants: [Disk, Memory]
+  - name: weft.workloads.ScratchDirectory
+    kind: struct
+    fields:
+      - name: path
+        type: String
+      - name: size
+        type: Optional<String>
+      - name: medium
+        type: Optional<weft.workloads.ScratchMedium>
+
   # New in cloudspec (story:host-path-volume): a host directory mounted into a workload. `host_path`
   # is absolute; `mount` is `same` (the directory at its own path, as every node holds the
   # operating user's checkouts at one path) or an absolute path; `mode` read-only or read-write.
@@ -404,7 +529,8 @@ types:
 
   # New in cloudspec (story:socket-ports): a port a workload serves. Exactly one address: `tcp`
   # (or `port`, the form the translators write; a bare number in an architecture is the same), a
-  # `unix` socket path or a `fifo` path (both absolute). A link to a unix or fifo port names it in
+  # `unix` socket path or a `fifo` path (both absolute), or since story:l4-media-endpoints `udp`,
+  # `tcp_udp` or `udp_range` (below). A link to a unix or fifo port names it in
   # `to_port` and takes no protocol word: the protocol is the kind of the port. `bind` and
   # `protocol` apply to a TCP port.
   # story:generate-out-systemd: `activation` applies to a unix or fifo port. `None` (the default):
@@ -418,6 +544,13 @@ types:
   - name: weft.workloads.SocketActivation
     kind: enum
     variants: [None, Socket]
+  # story:l4-media-endpoints: what a workload needs of the network of its node. `Isolated`: only
+  # the traffic its links and egress allow reaches it. `Host`: it runs on its node's own network,
+  # its ports are the node's (media relays that bind many UDP ports); a placement need the binding
+  # grants per workload, refused at admission otherwise.
+  - name: weft.workloads.NetworkNeed
+    kind: enum
+    variants: [Isolated, Host]
   - name: weft.workloads.ServedPort
     kind: struct
     fields:
@@ -437,6 +570,21 @@ types:
         type: Optional<String>
       - name: activation
         type: Optional<weft.workloads.SocketActivation>
+      # story:port-published: the TCP port callers name when it differs from the one the process
+      # binds (`tcp` or `port`); a link's numeric `to_port` names it. Not on a socket or a port
+      # bound to loopback; two ports of a workload are never reached on one number.
+      - name: published
+        type: Optional<Integer>
+      # story:l4-media-endpoints: a port below HTTP. `udp` a UDP port, `tcp_udp` one port served
+      # on TCP and on UDP under one name, `udp_range` the UDP ports from its first number to its
+      # second, both included ([first, last], first <= last). Each is one address of the port, on
+      # every address of the host; none takes `bind` or `published`.
+      - name: udp
+        type: Optional<Integer>
+      - name: tcp_udp
+        type: Optional<Integer>
+      - name: udp_range
+        type: Optional<List<Integer>>
 
   # Sketch line 269: "never, on failure, always; with a backoff".
   # weft@6798e7d:ess/4-applications/workloads.yaml:254
@@ -617,10 +765,12 @@ entities:
       # story:socket-ports: the ports each instance serves.
       - name: ports
         type: Optional<List<weft.workloads.ServedPort>>
-      # story:systemd-unit-fidelity: the ceilings, the CPU share, the stop, the commands before
-      # the start, the restart and the environment files of a host process.
+      # story:workload-limits-every-kind: the ceilings of the processes of a workload of any kind
+      # that runs one (process, service, agent).
       - name: limits
         type: Optional<weft.workloads.Limits>
+      # story:systemd-unit-fidelity: the CPU share, the stop, the commands before the start, the
+      # restart and the environment files of a host process.
       - name: process_priority
         type: Optional<weft.workloads.ProcessPriority>
       - name: stop
@@ -631,6 +781,35 @@ entities:
         type: Optional<weft.workloads.ProcessRestart>
       - name: environment_files
         type: Optional<List<weft.workloads.EnvironmentFile>>
+      # story:workload-config-env-args: the environment of the workload's program (a text or a
+      # secret by name per variable), the arguments of a container's program, and the secrets
+      # mounted as files.
+      - name: environment
+        type: Optional<Map<String, weft.workloads.EnvironmentValue>>
+      - name: args
+        type: Optional<List<String>>
+      - name: secret_files
+        type: Optional<List<weft.workloads.SecretFile>>
+      # story:workload-scratch-directories: the writable directories of each instance that no
+      # claim backs; none overlaps a secret file or a volume mount.
+      - name: scratch
+        type: Optional<List<weft.workloads.ScratchDirectory>>
+      # story:workload-spread: how the instances are spread over nodes or zones; absent: no
+      # constraint, the scheduler may place every instance in one failure domain.
+      - name: spread
+        type: Optional<weft.workloads.Spread>
+      # story:workload-node-requirements: the nodes its instances may run on; absent: any node
+      # the placement of its scope allows.
+      - name: node
+        type: Optional<weft.workloads.NodeRequirement>
+      # story:node-pools-in-architecture: the taints of a node pool its instances may run on
+      # despite them; absent: none, so no node of a pool with a NoSchedule or NoExecute taint.
+      - name: tolerations
+        type: Optional<List<weft.workloads.Toleration>>
+      # story:l4-media-endpoints: what it needs of its node's network; absent: nothing beyond
+      # what a container gets.
+      - name: network
+        type: Optional<weft.workloads.NetworkNeed>
       # Axis 2, Shape (sketch lines 241-257).
       - name: shape
         type: weft.workloads.ShapeKind
@@ -647,9 +826,9 @@ entities:
       # Section 10 line 459 ("`Priority` and `Preemption`"); docs/open-questions.md "workloads
       # loops" (wave 4, decided): the workload names its priority class, given at definition, and
       # weft.workloads.InstanceCreated carries it to the scheduler. The class is
-      # weft.infrastructure.PriorityClass (layer 1; moved there in integration 2026-11-26), relation
-      # `priority_class` below. weft.scheduling.SubmitSchedulingRequest refuses an unknown or
-      # retired one.
+      # weft.infrastructure.PriorityClass (layer 2; moved there in integration 2026-11-26),
+      # relation `priority_class` below. weft.scheduling.SubmitSchedulingRequest refuses an
+      # unknown or retired one.
       # OPEN: DefineWorkload does not check the class yet; a guard on `input.priority` (unknown,
       # retired) would refuse it at definition instead of at the first instance.
       - name: priority
@@ -1950,6 +2129,14 @@ commands:
       - {name: prestart, type: Optional<List<weft.workloads.PrestartStep>>}
       - {name: restart, type: Optional<weft.workloads.ProcessRestart>}
       - {name: environment_files, type: Optional<List<weft.workloads.EnvironmentFile>>}
+      - {name: environment, type: "Optional<Map<String, weft.workloads.EnvironmentValue>>"}
+      - {name: args, type: Optional<List<String>>}
+      - {name: secret_files, type: Optional<List<weft.workloads.SecretFile>>}
+      - {name: scratch, type: Optional<List<weft.workloads.ScratchDirectory>>}
+      - {name: spread, type: Optional<weft.workloads.Spread>}
+      - {name: node, type: Optional<weft.workloads.NodeRequirement>}
+      - {name: tolerations, type: Optional<List<weft.workloads.Toleration>>}
+      - {name: network, type: Optional<weft.workloads.NetworkNeed>}
       - {name: shape, type: weft.workloads.ShapeKind}
       - {name: settings, type: weft.workloads.ShapeSettings}
       - {name: claims, type: List<weft.workloads.ClaimRequest>}
@@ -2069,7 +2256,7 @@ commands:
         error: weft.workloads.IsolationBelowMinimum
       # The artifact is held by the artifacts domain (weft.artifacts); an external check answers
       # after every check on this domain's own records.
-      # Kept external, though the fact is a row of weft.artifacts (layer 3): with these four as
+      # Kept external, though the fact is a row of weft.artifacts (layer 4): with these four as
       # `when_related` guards on input.artifact_digest (validated: `kind != input.package_kind`
       # compares the two enums by variant), every scenario that arranges a Workload must also
       # arrange its Artifact, and synthesis of this domain's subset ran 40 minutes without an end
@@ -2110,6 +2297,14 @@ commands:
           prestart: input.prestart
           restart: input.restart
           environment_files: input.environment_files
+          environment: input.environment
+          args: input.args
+          secret_files: input.secret_files
+          scratch: input.scratch
+          spread: input.spread
+          node: input.node
+          tolerations: input.tolerations
+          network: input.network
           shape: input.shape
           settings: input.settings
           claims: input.claims
@@ -2438,7 +2633,7 @@ commands:
       - name: above-bounds
         when_subject: {predicate: scale_rule.max_replicas < input.replicas}
         error: weft.workloads.ReplicasOutOfBounds
-      # Kept external: the spending budget is a fact of weft.metering (layer 8), above this layer.
+      # Kept external: the spending budget is a fact of weft.metering, no block of this system.
       - name: over-budget
         external: the scale step would take the scope past its spending budget
         when_subject: {predicate: replicas < input.replicas}
@@ -3390,7 +3585,7 @@ commands:
       - name: outstanding
         when_subject: {predicate: succeeded_tasks < parallelism}
         error: weft.workloads.TasksOutstanding
-      # Every output is a row of weft.artifacts (layer 3), through the relation `output_artifacts`.
+      # Every output is a row of weft.artifacts (layer 4), through the relation `output_artifacts`.
       - name: unknown-output
         when_related: {via: input.outputs, exists: false}
         error: weft.workloads.ArtifactNotFound
@@ -4433,7 +4628,7 @@ commands:
       - name: no-such-snapshot
         unknown_instance: true
         error: weft.workloads.NotFound
-      # The artifact the node wrote is a row of weft.artifacts (layer 3), relation `artifact`.
+      # The artifact the node wrote is a row of weft.artifacts (layer 4), relation `artifact`.
       - name: no-artifact
         when_related: {via: input.artifact_digest, exists: false}
         error: weft.workloads.ArtifactNotFound

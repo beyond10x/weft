@@ -5,7 +5,8 @@
 //!    counts as another scope's), `values-not-helm`, `not-a-spec-source`, then the guards on the
 //!    kind, which read no row: `translator-required` (any kind but `Cloudspec` names a
 //!    translator), `translator-not-allowed` (a `Cloudspec` source names none),
-//!    `digests-required` (a `Cloudspec` source names both digests), `digests-not-cloudspec`;
+//!    `digests-required` (a `Cloudspec` source names both digests), `digests-not-cloudspec`,
+//!    `scopes-not-cloudspec` (only a `Cloudspec` source names scope parts);
 //! 2. the existence checks in declaration order: `formation-missing`, `no-translator` (read only
 //!    where the input names a translator: a `Cloudspec` source names none and reads no row);
 //! 3. the predicates on those rows: `formation-foreign`, `translator-not-for-source` (not
@@ -22,8 +23,8 @@ use weft_types::behaviour::{
 use weft_types::deployments::obligations::SubmitDeploymentSourceBehavior;
 use weft_types::deployments::{
     DeploymentSourceData, DeploymentSourceSnapshot, DeploymentSourceState, DigestsOnlyForCloudspec,
-    DigestsRequired, NoTranslator, NotASpecSource, NotFound, SourceKind, SourceSubmitted,
-    SubmitDeploymentSource, SubmitDeploymentSourceOutcome, TranslatorNotAllowed,
+    DigestsRequired, NoTranslator, NotASpecSource, NotFound, ScopesOnlyForCloudspec, SourceKind,
+    SourceSubmitted, SubmitDeploymentSource, SubmitDeploymentSourceOutcome, TranslatorNotAllowed,
     TranslatorRequired, TranslatorState, ValuesOnlyForHelm,
 };
 use weft_types::obligation::UnmetObligation;
@@ -76,6 +77,11 @@ impl SubmitDeploymentSourceBehavior for Ports {
         if !cloudspec && (input.architecture_digest.is_some() || input.binding_digest.is_some()) {
             return Ok(Outcome::DigestsNotCloudspec {
                 error: DigestsOnlyForCloudspec,
+            });
+        }
+        if !cloudspec && !input.scopes.is_empty() {
+            return Ok(Outcome::ScopesNotCloudspec {
+                error: ScopesOnlyForCloudspec,
             });
         }
 
@@ -145,6 +151,7 @@ impl SubmitDeploymentSourceBehavior for Ports {
                     embedded_in: input.embedded_in,
                     architecture_digest: input.architecture_digest,
                     binding_digest: input.binding_digest,
+                    scopes: input.scopes,
                     submitted_by,
                     submitted_at: timestamp(self.now()),
                 },

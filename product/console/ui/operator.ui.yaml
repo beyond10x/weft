@@ -326,6 +326,7 @@ pages:
         title: Provision a node
         does: weft.infrastructure.ProvisionNode
         fields:
+          - {field: name, help: {text: "The host's name, unique within the zone's cloud."}}
           - {field: zone, as: choice, choice: {component: choice, reads: {view: weft.infrastructure.Zones}, value: zone, label: zone}}
           - {field: role, as: choice, choice: {component: choice, options: weft.infrastructure.NodeRole, style: segmented}}
           - {field: join_token_expires_at, label: Join token expires, as: timestamp}
@@ -475,7 +476,7 @@ pages:
         reads: {view: weft.infrastructure.NodePools, key: node_pool_id, filter: row contains state.search}
         columns:
           - {field: name, label: Pool}
-          - {field: zone}
+          - {field: zones, as: list}
           - {field: machine_type, label: Machine type}
           - {field: image}
           - {field: desired_size, label: Size, host: PoolSizeMeter, reason: "ess-ui/1 has no meter: desired size drawn between min_size and max_size", stands_in_for: none}
@@ -508,7 +509,10 @@ pages:
         does: weft.infrastructure.CreateNodePool
         fields:
           - name
-          - {field: zone, as: choice, choice: {component: choice, reads: {view: weft.infrastructure.Zones}, value: zone, label: zone}}
+          - {field: cloud_id, label: Cloud, as: choice, choice: {component: choice, reads: {view: weft.infrastructure.Clouds}, value: cloud_id, label: name}}
+          - {field: zones, as: tags, help: {text: The zones its nodes may run in.}}
+          - {field: arch, label: Architecture, as: choice, choice: {component: choice, options: weft.shared.CpuArch, style: segmented}}
+          - {field: autoscaled, as: toggle}
           - {field: machine_type, label: Machine type}
           - image
           - {field: min_size, label: Minimum size, as: number}
@@ -595,6 +599,8 @@ pages:
         does: weft.infrastructure.ProvisionPoolNode
         fields:
           - {field: node_pool_id, label: Pool, as: choice, choice: {component: choice, reads: {view: weft.infrastructure.NodePools}, value: node_pool_id, label: name}}
+          - {field: name, help: {text: "The machine's name, unique within the pool's cloud."}}
+          - {field: zone, as: choice, choice: {component: choice, reads: {view: weft.infrastructure.Zones}, value: zone, label: zone}}
           - {field: join_token_expires_at, label: Join token expires, as: timestamp}
         submit: {label: Provision}
 

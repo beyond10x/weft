@@ -6,7 +6,7 @@ domain: weft.edge
 summary: >-
   The public entry points: endpoints (a public host of a scope, optionally serving one box) and
   the certificate of each endpoint. The routes that send a host and path to a component of a
-  formation are the composition's (weft.architecture.Route).
+  formation are the composition's: a route names its endpoint, and an endpoint names no route.
 
 naming:
   wire: weft

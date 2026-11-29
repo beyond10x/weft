@@ -98,8 +98,8 @@ setup:
     bind: {cnp_b: cluster_node_pool_id, pool_b: NodePoolCreated.node_pool_id}
   - {label: pool-a-ready, command: weft.cluster.RecordClusterNodePoolReady, actor: weft.actors.ControlPlane, caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}, input: {cluster_node_pool_id: "${cnp_a}", node_pool_id: "${pool_a}"}, expect: ready}
   - {label: pool-b-ready, command: weft.cluster.RecordClusterNodePoolReady, actor: weft.actors.ControlPlane, caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}, input: {cluster_node_pool_id: "${cnp_b}", node_pool_id: "${pool_b}"}, expect: ready}
-  - {label: provision-a, command: weft.infrastructure.ProvisionPoolNode, actor: weft.actors.ClusterOperator, input: {node_pool_id: "${pool_a}", join_token_expires_at: "2026-01-01T06:00:00Z"}, expect: provisioned, bind: {node_a: node_id, token_a: join_token}}
-  - {label: provision-b, command: weft.infrastructure.ProvisionPoolNode, actor: weft.actors.ClusterOperator, input: {node_pool_id: "${pool_b}", join_token_expires_at: "2026-01-01T06:00:00Z"}, expect: provisioned, bind: {node_b: node_id, token_b: join_token}}
+  - {label: provision-a, command: weft.infrastructure.ProvisionPoolNode, actor: weft.actors.ClusterOperator, input: {node_pool_id: "${pool_a}", name: "provision-a", zone: "${zone}", join_token_expires_at: "2026-01-01T06:00:00Z"}, expect: provisioned, bind: {node_a: node_id, token_a: join_token}}
+  - {label: provision-b, command: weft.infrastructure.ProvisionPoolNode, actor: weft.actors.ClusterOperator, input: {node_pool_id: "${pool_b}", name: "provision-b", zone: "${zone}", join_token_expires_at: "2026-01-01T06:00:00Z"}, expect: provisioned, bind: {node_b: node_id, token_b: join_token}}
   - {label: join-a, command: weft.infrastructure.JoinNode, actor: weft.actors.NodeAgent, input: {node_id: "${node_a}", join_token: "${token_a}"}, expect: joined}
   - {label: join-b, command: weft.infrastructure.JoinNode, actor: weft.actors.NodeAgent, input: {node_id: "${node_b}", join_token: "${token_b}"}, expect: joined}
   - {label: observe-a, command: weft.infrastructure.RecordNodeObservation, actor: weft.actors.NodeAgent, input: {node_id: "${node_a}", isolation_facts: "${isolation_facts}", observed_at: "${now}"}, expect: ready}
@@ -140,7 +140,7 @@ setup:
     command: weft.architecture.CreateFormation
     actor: weft.actors.AccountAdmin
     caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}
-    input: {scope_id: "${scope_a}", name: shop, zones: ["${zone}"], parity: []}
+    input: {scope_id: "${scope_a}", name: shop, zones: ["${zone}"], parity: [], journeys: []}
     expect: created
     bind: {formation: formation_id}
   - {label: pin, command: weft.cluster.PinFormation, actor: weft.actors.AccountAdmin, caller: {tenant_id: "${tenant_a}", account_id: "${account_a}", scope_id: "${scope_a}"}, input: {scope_id: "${scope_a}", cluster_id: "${cluster_a}", formation_id: "${formation}"}, expect: pinned}

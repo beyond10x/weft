@@ -86,7 +86,7 @@ use weft_types::behaviour::{
 use weft_types::deployments::PlanSnapshot;
 use weft_types::infrastructure::{NodePoolState, NodeState};
 use weft_types::primitives::Uuid;
-use weft_types::shared::{ComponentId, FormationId, LinkId, PlanId};
+use weft_types::shared::{LinkId, PlanId};
 use weft_types::workloads::RuntimeState;
 
 /// The path of an apply is `<PLANS><plan_id><APPLY>`.
@@ -631,10 +631,9 @@ fn egress(submission: &Submission) -> Result<Vec<Egress>, Response> {
 /// such as `agent-session` has no workload), its protocol (the link's, else the carrier's, else
 /// `tcp`; `ssh` is `Ssh`), the carrier's TCP port and the direction of a data link; the carrier's
 /// name is kept beside the link ([`weft_impl::links::set_to_port`]). A link carried by a unix or
-/// FIFO port is kept by hand with protocol `Tcp` and port 0
-/// ([`weft_impl::links::add_carried_by_path`]): the vendored `Link` names neither, and `AddLink`
-/// takes no port below 1. A link of the formation with the same ends, protocol, port and
-/// direction is kept, not added again.
+/// FIFO port names that port by name (`to_port`) and no protocol or number (cloudspec 00cddb2).
+/// A link of the formation with the same ends, protocol, port and direction is kept, not added
+/// again.
 /// weft moves no data: the parts move it over the carrier. The links recorded, in the
 /// architecture's order: `{"from", "to", "data", "link_id", "port", "to_port"}`.
 fn record_links(
@@ -653,17 +652,17 @@ fn record_links(
         );
         let caller = component_or_added(sender, formation_id, scope_id, from)?;
         let target = component_or_added(sender, formation_id, scope_id, to)?;
-        let protocol = if carrier.path {
-            "Tcp".to_owned()
+        // A unix or FIFO port has a name and no number, so its link names it by name and names no
+        // protocol (cloudspec 00cddb2, story:link-to-port-in-blocks).
+        let (protocol, port, to_port) = if carrier.path {
+            (None, None, Some(carrier.name.clone()))
         } else {
-            variant(
-                word("protocol")
-                    .or(carrier.protocol.as_deref())
-                    .unwrap_or("tcp"),
-            )
+            let protocol = word("protocol")
+                .or(carrier.protocol.as_deref())
+                .unwrap_or("tcp");
+            (Some(variant(protocol)), Some(carrier.port), None)
         };
         let data = word("data").map(variant);
-        let port = carrier.port;
         let held = weft_impl::links::list(sender.ports)
             .into_iter()
             .find(|row| {
@@ -671,24 +670,13 @@ fn record_links(
                 row.formation_id.0 .0 == formation_id
                     && row.caller_component_id.0 .0 == caller
                     && row.target_component_id.0 .0 == target
-                    && format!("{:?}", row.protocol) == protocol
-                    && row.port.0 == port
+                    && row.protocol.map(|protocol| format!("{protocol:?}")) == protocol
+                    && row.port.as_ref().map(|port| port.0) == port
+                    && row.to_port == to_port
                     && row.data.as_ref().map(|data| format!("{data:?}")) == data
             });
         let link_id = match held {
             Some(row) => row.data.link_id.0 .0,
-            None if carrier.path => {
-                weft_impl::links::add_carried_by_path(
-                    sender.ports,
-                    &FormationId(Uuid(formation_id.to_owned())),
-                    &ComponentId(Uuid(caller.clone())),
-                    &ComponentId(Uuid(target.clone())),
-                    data.as_deref(),
-                    &carrier.name,
-                )
-                .0
-                 .0
-            }
             None => published(
                 &sender.send(
                     "weft.architecture.AddLink",
@@ -699,6 +687,7 @@ fn record_links(
                         "target_component_id": target,
                         "protocol": protocol,
                         "port": port,
+                        "to_port": to_port,
                         "data": data,
                     }),
                 )?,
@@ -711,7 +700,7 @@ fn record_links(
             "to": to,
             "data": data,
             "link_id": link_id,
-            "port": port,
+            "port": carrier.port,
             "to_port": carrier.name,
         }));
     }

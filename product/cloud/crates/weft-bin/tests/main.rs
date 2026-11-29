@@ -16,6 +16,25 @@ mod arguments {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(stderr.contains("--state"), "{stderr}");
     }
+
+    /// The setting `placement` of component `weft-control` is required (cloudspec 00cddb2): a
+    /// start without `--placement`, or with a word that names no placement, is refused.
+    #[test]
+    fn the_binary_refuses_to_start_without_a_placement_it_serves() {
+        for args in [
+            &["--state", "state.db"][..],
+            &["--state", "state.db", "--placement", "Mars"],
+        ] {
+            let output = Command::new(WEFT)
+                .args(args)
+                .args(["--port", "0"])
+                .output()
+                .expect("the binary runs");
+            assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("--placement"), "{args:?}: {stderr}");
+        }
+    }
 }
 
 /// The union the host serves at `/openapi.json` is made on its first request, not at the start
@@ -89,6 +108,7 @@ mod docs_site {
             let mut child = Command::new(WEFT)
                 .arg("--state")
                 .arg(scratch.0.join("state.db"))
+                .args(["--placement", "Hosts"])
                 .args(["--port", "0"])
                 .args(args)
                 .stdin(Stdio::null())
@@ -284,6 +304,7 @@ mod docs_site {
         let output = Command::new(WEFT)
             .arg("--state")
             .arg(scratch.0.join("state.db"))
+            .args(["--placement", "Hosts"])
             .arg("--docs-dir")
             .arg(&missing)
             .output()

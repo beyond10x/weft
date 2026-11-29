@@ -7,10 +7,12 @@ mod cloudspec_snippet;
 mod cloudspec_submit;
 mod host_paths;
 mod job_run;
+mod machine_failure;
 mod network;
 mod node_records;
 mod parts_by_kind;
 mod placement;
+mod placement_not_served;
 mod plan_apply;
 mod plan_from_source;
 mod ratchet;
@@ -154,7 +156,7 @@ mod control_host {
         steps::declare_zone(&client, &cloud_id, "z1");
         steps::declare_zone(&client, &cloud_id, "z2");
         steps::define_priority_class(&client);
-        let node_pool_id = steps::create_node_pool(&client);
+        let node_pool_id = steps::create_node_pool(&client, &cloud_id);
         let node = steps::provision_pool_node(&client, &node_pool_id);
         let cluster_id = steps::create_default_cluster(&client, &cloud_id);
         let before = host.last_seq();
@@ -179,7 +181,7 @@ mod control_host {
         holds_input(&rows[0], &input::create_cloud());
         holds_input(&rows[1], &input::declare_zone(&ids.cloud_id, "z1"));
         holds_input(&rows[2], &input::define_priority_class());
-        holds_input(&rows[3], &input::create_node_pool());
+        holds_input(&rows[3], &input::create_node_pool(&ids.cloud_id));
         holds_input(
             &rows[4],
             &json!({
@@ -199,10 +201,10 @@ mod control_host {
         assert_eq!(
             (
                 rows[3]["name"].clone(),
-                rows[3]["zone"].clone(),
+                rows[3]["zones"].clone(),
                 rows[3]["max_size"].clone()
             ),
-            (json!("shared"), json!("z1"), json!(8))
+            (json!("shared"), json!(["z1"]), json!(8))
         );
 
         // 2. The log after the seq read before CreateTenant: its request line, then its event.
@@ -315,6 +317,7 @@ mod control_host {
         let host = weft_bin::Host::open(
             &dir.path().join("state.db"),
             &dir.path().join("control-host.log"),
+            weft_bin::placement(weft_testkit::PLACEMENT).expect("a placement"),
         )
         .expect("the host opens");
         let caller = json!({"actor": "weft.actors.ClusterOperator", "caller": {}}).to_string();
@@ -355,6 +358,7 @@ mod control_host {
         weft_bin::Host::open(
             &dir.path().join("state.db"),
             &dir.path().join("control-host.log"),
+            weft_bin::placement(weft_testkit::PLACEMENT).expect("a placement"),
         )
         .expect("the host opens")
     }
@@ -503,10 +507,13 @@ mod control_host {
     fn a_held_state_file_is_refused() {
         let dir = weft_testkit::TempDir::new();
         let _held = open_host(&dir);
-        let refused =
-            weft_bin::Host::open(&dir.path().join("state.db"), &dir.path().join("other.log"))
-                .err()
-                .expect("the second open is refused");
+        let refused = weft_bin::Host::open(
+            &dir.path().join("state.db"),
+            &dir.path().join("other.log"),
+            weft_bin::placement(weft_testkit::PLACEMENT).expect("a placement"),
+        )
+        .err()
+        .expect("the second open is refused");
         assert!(
             refused.to_string().contains("held by another control host"),
             "{refused}"
@@ -585,6 +592,8 @@ mod control_host {
             let mut second = Command::new(weft_testkit::control_host_binary())
                 .arg("--state")
                 .arg(host.state_path())
+                .arg("--placement")
+                .arg(weft_testkit::PLACEMENT)
                 .arg("--log")
                 .arg(host.log_path())
                 .arg("--port")
@@ -684,7 +693,7 @@ mod control_host {
             let client = host.client();
             let cloud_id = steps::create_cloud(&client);
             steps::declare_zone(&client, &cloud_id, "z1");
-            let pool = steps::create_node_pool(&client);
+            let pool = steps::create_node_pool(&client, &cloud_id);
             let first = steps::provision_pool_node(&client, &pool);
             let second = steps::provision_pool_node(&client, &pool);
 
@@ -758,7 +767,7 @@ mod node_channel_adversary {
     fn provision(client: &Client) -> Provisioned {
         let cloud_id = steps::create_cloud(client);
         steps::declare_zone(client, &cloud_id, "z1");
-        let pool = steps::create_node_pool(client);
+        let pool = steps::create_node_pool(client, &cloud_id);
         steps::provision_pool_node(client, &pool)
     }
 
@@ -1016,6 +1025,7 @@ mod node_channel_adversary {
             data: NodeData {
                 node_id: NodeId(Uuid(node_id.to_owned())),
                 cloud_id: CloudId(Uuid(weft_impl::context::mint())),
+                name: node_id.to_owned(),
                 zone: ZoneName("z1".to_owned()),
                 node_pool_id: None,
                 role: NodeRole::Worker,
@@ -1095,7 +1105,7 @@ mod node_channel_adversary {
 
         let cloud_id = steps::create_cloud(client);
         steps::declare_zone(client, &cloud_id, "z1");
-        let pool = steps::create_node_pool(client);
+        let pool = steps::create_node_pool(client, &cloud_id);
         let provisioning = steps::provision_pool_node(client, &pool);
         let body = observe(client, &provisioning.node_id);
         assert_eq!(body["outcome"], json!("not-joined"), "{body}");
@@ -1377,6 +1387,7 @@ mod definitions {
                     weft_bin::Host::open(
                         &dir.path().join("state.db"),
                         &dir.path().join("control-host.log"),
+                        weft_bin::placement(weft_testkit::PLACEMENT).expect("a placement"),
                     )
                     .expect("the host opens"),
                 );
@@ -1513,8 +1524,7 @@ mod definitions {
             /// A formation of `acme` named `name` in the default cluster, with one component when
             /// `component`: its identity.
             fn formation(&self, name: &str, component: bool) -> String {
-                let input =
-                    json!({"scope_id": self.scope(), "name": name, "zones": [], "parity": []});
+                let input = json!({"scope_id": self.scope(), "name": name, "zones": [], "parity": [], "journeys": []});
                 let body = self.accepts(
                     steps::ACCOUNT_ADMIN,
                     &self.caller,
@@ -1713,7 +1723,7 @@ mod definitions {
                     formations,
                 );
             };
-            let request = |scope: &str, name: &str| json!({"scope_id": scope, "name": name, "zones": ["z1"], "parity": []});
+            let request = |scope: &str, name: &str| json!({"scope_id": scope, "name": name, "zones": ["z1"], "parity": [], "journeys": []});
             let with_parity = |scope: &str, name: &str, parity: Value| {
                 with(&request(scope, name), "/parity", parity)
             };
@@ -3081,8 +3091,7 @@ mod definitions {
             #[test]
             fn the_formation_and_artifact_events_carry_the_values_sent() {
                 let w = World::new();
-                let formation =
-                    json!({"scope_id": w.scope(), "name": "events", "zones": [], "parity": []});
+                let formation = json!({"scope_id": w.scope(), "name": "events", "zones": [], "parity": [], "journeys": []});
                 let body = w.accepts(
                     steps::ACCOUNT_ADMIN,
                     &w.caller,
