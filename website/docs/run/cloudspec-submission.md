@@ -139,8 +139,14 @@ scope.
    result.
 4. **Apply.** `POST /cloudspec/plans/<plan_id>/apply` with `{"strategy": "Replace"}` (any rollout
    strategy). In one transaction the route reads the kept file and runs its checks (see the
-   table below). Then it runs `weft.deployments.ApplyPlan`. For each `snippet` or `process` part
-   the coverage does not refuse, in key order, it adds:
+   table below). A host placement names a node by its name. Then it runs
+   `weft.deployments.ApplyPlan`. It replaces the release the environment runs: each workload of
+   the formation's earlier revisions in that environment is retired
+   (`weft.workloads.RetireWorkload`), and each of its live instances is stopped
+   (`weft.workloads.StopInstance`, and `weft.nodes.Stop` for the node that holds it). A part whose
+   `upgrade` names `reload` keeps its process: the node signals it for the new instance. Every
+   strategy replaces the release so; `Rolling` and `BlueGreen` do not wait for the new instances
+   yet. For each `snippet` or `process` part the coverage does not refuse, in key order, it adds:
    - a component named after the part, or reuses an existing one of that name;
    - one workload (`weft.workloads.DefineWorkload`);
    - its assignment to the plan's revision and environment;
@@ -150,7 +156,9 @@ scope.
    `border` parts on the border, and declares each egress destination `<host>:<port>` as an
    `egress` claim of its part. Then it starts the release and its first step. It answers `202`
    `{"outcome": "applied", "release_id", "parts": [...], "links": [...], "border": [...],
-   "claims": [...]}`.
+   "claims": [...], "retired": [{"workload_id", "component"}], "stopped": [...]}`. While a
+   release of the environment still applies, `StartRelease` refuses (`ReleaseInProgress`) and
+   nothing is retired.
 5. **Run.** For a snippet part, the first step submits its Job. The scheduler places the Job's
    one instance on a node, the node agent runs the part's command with its environment, and when
    it exits 0 the task and the Job read `Succeeded`. For a process part, the scheduler places its

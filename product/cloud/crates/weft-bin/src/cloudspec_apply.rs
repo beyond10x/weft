@@ -18,7 +18,8 @@
 //!   [`Submission::read`];
 //! - the placement of each process part's scope and of its `per` scope is resolved
 //!   (`story:slot-node-pool-placement`, [`selectors`]): a pool by name (not `Deleted`), a host by
-//!   node name ([`weft_impl::placement::node_name`], not `Gone`). A name that matches none is
+//!   the node's name (`Node.name`, not `Gone`; `story:placement-host-by-name`, as
+//!   `PlanFromSource` checks it). A name that matches none is
 //!   answered `422` `{"refusal": "UnknownPlacementPool" | "UnknownPlacementHost", "part",
 //!   "scope", "name"}`, a `per` scope without a placement `422` `{"refusal": "UnplacedPerScope",
 //!   ...}`, and no command runs;
@@ -41,6 +42,11 @@
 //!   carries the parity in its `node_selector` ([`parity_entries`]), and the Scheduler's step
 //!   places its instances only on nodes whose named facts equal the other scopes' nodes';
 //! - `weft.deployments.ApplyPlan`, as the caller;
+//! - the release the environment runs is replaced ([`replace`], `story:define-workload-duplicate`):
+//!   each `Defined` workload of the formation's other revisions in the environment is retired
+//!   with `weft.workloads.RetireWorkload` and each of its live instances stopped with
+//!   `weft.workloads.StopInstance`, as the caller, and an `Active` assignment holding one is
+//!   ordered stopped with `weft.nodes.Stop` as the Scheduler, before any workload is defined;
 //! - for each workload part ([`weft_cloudspec::is_workload`]) of `kind: snippet` or
 //!   `kind: process` whose `parts.<key>` the coverage does not mark `refused`, in key order, as
 //!   the caller:
@@ -64,7 +70,9 @@
 //!
 //! A command that refuses makes the unit commit nothing, and the route answers its refusal.
 //! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
-//! "links": [...], "border": [...], "claims": [...]}`.
+//! "links": [...], "border": [...], "claims": [...], "retired": [{"workload_id", "component"}],
+//! "stopped": [<instance_id>]}`. A release of the environment that still applies makes
+//! `StartRelease` refuse (`release-in-progress`), so nothing is retired then.
 //! Steps after position 1 stay `Pending` here; the ReleaseController starts each once the steps
 //! before it succeeded, with the workload its row records (`weft_controllers::release`).
 
@@ -74,20 +82,22 @@ use serde_json::{json, Value};
 use weft_bin::{Host, Unit};
 use weft_cloudspec::{Placement, Submission};
 use weft_impl::behaviour::{
-    ComponentStorage, DeploymentSourceStorage, NodePoolStorage, NodeStorage, PlanStorage,
-    RuntimeStorage,
+    AssignmentStorage, ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage,
+    InstanceStorage, NodePoolStorage, NodeStorage, PlanStorage, RuntimeStorage, WorkloadStorage,
 };
 use weft_impl::context::{mint, CallerAttributes};
 use weft_impl::placement::{self, Nodes};
+use weft_impl::quota::live;
 use weft_impl::Ports;
 use weft_server::http::{self, Request, Response};
 use weft_server::{weft_api, weft_control};
 use weft_types::actor::{Actor, Caller};
-use weft_types::deployments::PlanSnapshot;
+use weft_types::deployments::{PlanData, PlanSnapshot};
 use weft_types::infrastructure::{NodePoolState, NodeState};
+use weft_types::nodes::AssignmentState;
 use weft_types::primitives::Uuid;
 use weft_types::shared::{LinkId, PlanId};
-use weft_types::workloads::RuntimeState;
+use weft_types::workloads::{RuntimeState, WorkloadState};
 
 /// The path of an apply is `<PLANS><plan_id><APPLY>`.
 const PLANS: &str = "/cloudspec/plans/";
@@ -297,6 +307,14 @@ fn roll_out(
         }
     }
     profiled.sort_by(|a, b| a.0.cmp(&b.0));
+    let reloaded: BTreeSet<String> = profiled
+        .iter()
+        .filter(|(_, part, profile, _)| {
+            profile.host_process && upgrade(part.get("upgrade"))["kind"] == "Reload"
+        })
+        .map(|(key, ..)| format!("{scope_id}/{formation_id}/{environment_id}/{key}"))
+        .collect();
+    let (retired, stopped) = replace(sender, plan, &reloaded)?;
     for (position, (key, part, profile, runtime_id)) in (1_i64..).zip(profiled) {
         let component_id = match component(sender.ports, formation_id, &key) {
             Some(id) => id,
@@ -389,9 +407,92 @@ fn roll_out(
             "links": links,
             "border": border,
             "claims": claims,
+            "retired": retired,
+            "stopped": stopped,
         })
         .to_string(),
     ))
+}
+
+/// Replaces the release the plan's environment runs (`story:define-workload-duplicate`), as the
+/// strategy `Replace` does; `Rolling` and `BlueGreen` are applied the same way here, without
+/// waiting for the new instances (OPEN): each `Defined` workload assigned to a component of the plan's formation in its
+/// environment for another revision (`weft.architecture.ComponentWorkload`), in identity order,
+/// is retired with `weft.workloads.RetireWorkload` as the caller, so the level step of one
+/// instance per node makes it no instance again; each of its live instances is stopped with
+/// `weft.workloads.StopInstance` as the caller, and the `Active` assignment that holds one on a
+/// node is ordered stopped with `weft.nodes.Stop` as `weft.actors.Scheduler`, which the node
+/// agent follows (no binding carries an instance's `desired: Stop` to its assignment). A workload
+/// whose identity is in `reloaded` (a process part of the new submission whose `upgrade` names
+/// `reload`, `story:slot-node-single-rules`) keeps its assignment: the node hands its running
+/// process to the new instance of that identity and signals it, which a stop would end. Sent
+/// before the new workloads are defined, so no two `Defined` workloads of one identity are left.
+/// What was retired (`{"workload_id", "component"}`) and the instances stopped.
+fn replace(
+    sender: &mut Sender<'_, '_, '_>,
+    plan: &PlanData,
+    reloaded: &BTreeSet<String>,
+) -> Result<(Vec<Value>, Vec<String>), Response> {
+    let earlier: BTreeSet<String> = ComponentWorkloadStorage::list(sender.ports)
+        .into_iter()
+        .filter(|row| {
+            row.data.formation_id == plan.formation_id
+                && row.data.environment_id == plan.environment_id
+                && row.data.formation_revision_id != plan.formation_revision_id
+        })
+        .map(|row| row.data.workload_id.0 .0)
+        .collect();
+    let mut workloads: Vec<_> = WorkloadStorage::list(sender.ports)
+        .into_iter()
+        .filter(|row| {
+            row.state == WorkloadState::Defined && earlier.contains(&row.data.workload_id.0 .0)
+        })
+        .collect();
+    workloads.sort_by(|a, b| a.data.workload_id.0 .0.cmp(&b.data.workload_id.0 .0));
+    let mut instances = InstanceStorage::list(sender.ports);
+    instances.retain(|row| live(row.state));
+    instances.sort_by(|a, b| a.data.instance_id.0 .0.cmp(&b.data.instance_id.0 .0));
+    let assignments: Vec<_> = AssignmentStorage::list(sender.ports)
+        .into_iter()
+        .filter(|row| row.state == AssignmentState::Active)
+        .collect();
+    let scheduler = CallerAttributes::default();
+    let (mut retired, mut stopped) = (Vec::new(), Vec::new());
+    for workload in workloads {
+        let workload_id = &workload.data.workload_id;
+        sender.send(
+            "weft.workloads.RetireWorkload",
+            json!({"workload_id": workload_id.0 .0}),
+        )?;
+        retired.push(json!({
+            "workload_id": workload_id.0 .0,
+            "component": workload.data.component.0,
+        }));
+        let handed = reloaded.contains(&workload.data.identity.0);
+        for instance in instances
+            .iter()
+            .filter(|row| &row.data.workload_id == workload_id)
+        {
+            let instance_id = &instance.data.instance_id;
+            sender.send(
+                "weft.workloads.StopInstance",
+                json!({"instance_id": instance_id.0 .0}),
+            )?;
+            for assignment in assignments
+                .iter()
+                .filter(|row| !handed && &row.data.instance_id == instance_id)
+            {
+                sender.as_actor(
+                    Actor::Scheduler,
+                    &scheduler,
+                    "weft.nodes.Stop",
+                    json!({"assignment_id": assignment.data.assignment_id.0 .0}),
+                )?;
+            }
+            stopped.push(instance_id.0 .0.clone());
+        }
+    }
+    Ok((retired, stopped))
 }
 
 /// What an apply checked of the network of a submission before any command runs
@@ -860,10 +961,18 @@ impl Sender<'_, '_, '_> {
         command: &str,
         input: Value,
     ) -> Result<Response, Response> {
-        let controller = Caller {
-            actor: Actor::ReleaseController,
-        };
-        self.run(Some(controller), attributes.clone(), command, input)
+        self.as_actor(Actor::ReleaseController, attributes, command, input)
+    }
+
+    /// `command` as the system actor `actor` with `attributes`, as [`Sender::send`].
+    fn as_actor(
+        &mut self,
+        actor: Actor,
+        attributes: &CallerAttributes,
+        command: &str,
+        input: Value,
+    ) -> Result<Response, Response> {
+        self.run(Some(Caller { actor }), attributes.clone(), command, input)
     }
 
     fn run(
@@ -1132,7 +1241,10 @@ fn upgrades(submission: &Submission) -> Result<(), Response> {
 }
 
 /// The nodes `placed` names for the scope `scope` of `part`: the pool of that name that is not
-/// `Deleted` (the least identity of several), or the node of that name that is not `Gone`.
+/// `Deleted` (the least identity of several), or the node of that name (`Node.name`, as
+/// `PlanFromSource`'s `unknown-placement-host` reads it; `story:placement-host-by-name`) that is
+/// not `Gone` (the least identity of several: `ProvisionPoolNode` keeps a name to one node of a
+/// cloud).
 fn resolve(ports: &Ports, part: &str, scope: &str, placed: &Placement) -> Result<Nodes, Response> {
     match placed {
         Placement::Pool(name) => NodePoolStorage::list(ports)
@@ -1144,9 +1256,9 @@ fn resolve(ports: &Ports, part: &str, scope: &str, placed: &Placement) -> Result
             .ok_or_else(|| refused("UnknownPlacementPool", part, scope, Some(name))),
         Placement::Host(name) => NodeStorage::list(ports)
             .into_iter()
-            .filter(|row| row.state != NodeState::Gone)
+            .filter(|row| row.state != NodeState::Gone && &row.data.name == name)
             .map(|row| row.data.node_id)
-            .find(|node| &placement::node_name(node) == name)
+            .min_by(|a, b| a.0 .0.cmp(&b.0 .0))
             .map(Nodes::Host)
             .ok_or_else(|| refused("UnknownPlacementHost", part, scope, Some(name))),
     }

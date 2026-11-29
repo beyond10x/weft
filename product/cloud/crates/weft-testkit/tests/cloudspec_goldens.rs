@@ -39,14 +39,15 @@ use crate::host_paths::{self, operator};
 /// The pool the `process` golden places its scope `node` on.
 const POOL: &str = "build";
 
-/// The host the `process` golden places its scope `workstation` on: a node's name is its
-/// identity (`weft_impl::placement::node_name`).
+/// The host the `process` golden places its scope `workstation` on: the name of the seeded node
+/// (`story:placement-host-by-name`), which is also its identity here, so the selector names it.
 const HOST: &str = "workstation";
 
 /// What the apply resolves the golden's placements against: pool `build`, created with
-/// `CreateNodePool` in zone `z1` of the path's cloud, and one node of that pool whose identity is
-/// `workstation`, seeded `Ready` into the state file (`ProvisionPoolNode` mints the identity, and
-/// the host placement names the node by it). The pool's identity.
+/// `CreateNodePool` in zone `z1` of the path's cloud, and one node of that pool whose name and
+/// identity are `workstation`, seeded `Ready` into the state file (`ProvisionPoolNode` mints the
+/// identity; the host placement names the node by its name, the selector records its identity).
+/// The pool's identity.
 pub(crate) fn seed_placement(host: ControlHost) -> (ControlHost, String) {
     let client = host.client();
     let created = client
@@ -848,7 +849,7 @@ fn a_variable_the_binding_gives_local_models_reaches_its_started_process() {
     );
     let node = w.node(&w.hosts, &deployer);
     let mut doc = golden;
-    doc["architecture"]["parts"]["workstation"]["placement"]["host"] = json!(node);
+    doc["architecture"]["parts"]["workstation"]["placement"]["host"] = json!(w.name_of(&node));
     doc["digests"]["architecture"] = json!(weft_cloudspec::digest(
         weft_cloudspec::canonical(&doc["architecture"]).as_bytes()
     ));

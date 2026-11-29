@@ -26,8 +26,9 @@
 #              placement Hosts, over the state file weft.db.
 #           6. On a new state file, the operator steps of weft-testkit's steps.rs as
 #              ClusterOperator: CreateCloud, ConfigureCloud, DeclareZone z1,
-#              DefinePriorityClass, CreateNodePool, ProvisionPoolNode (the join token expires in
-#              an hour). The node and its token are written to node.env. A state file without
+#              DefinePriorityClass, CreateNodePool, ProvisionPoolNode of the node named
+#              $node_name, the host cloudspec's architectures place a scope on (the join token
+#              expires in an hour). The node and its token are written to node.env. A state file without
 #              node.env (steps that did not finish) is moved aside to weft.db.incomplete-<time>.
 #              On every up, before the agent starts: DefineResourceClass of the class gpu
 #              (Compute, Count, not divisible, Exclusive, NodeLocal, lifetime Instance; inputs of
@@ -62,12 +63,11 @@
 #              @WEFT_LOCAL_DIR@ replaced by the state directory, @OLLAMA@ by the path of step 0,
 #              @OLLAMA_MODELS@ by the model store and @HOME@ by $HOME, in a command word and in
 #              a value of a program's environment map alike.
-#           3. The architecture with every scope placed on a host placed on node local-1
-#              instead: weft resolves a host placement by the node's identity, so the copy names
-#              that identity. It is written beside the architecture in that checkout, as
-#              <name>.weft-local.yaml, so the contracts it names are found.
-#           4. cloudspec generate weft --from <that copy> --binding <the copied binding>: the
-#              submission in apply/. Exit 1 (the coverage refuses an object) goes on.
+#           3. The architecture is used as it is: weft resolves a host placement by the node's
+#              name, and the local node is named $node_name (step 6 of up). A scope placed on
+#              another host is refused by the apply, UnknownPlacementHost with that name.
+#           4. cloudspec generate weft --from <the architecture> --binding <the copied binding>:
+#              the submission in apply/. Exit 1 (the coverage refuses an object) goes on.
 #           5. Once (tenant.env): CreateDefaultCluster (min_isolation None, zone z1),
 #              CreateTenant, CreateAccount, RecordAccountScope, GrantTopQuota (cpu 64); then in
 #              the account: CreateFormation, PinFormation to the cluster, CreateEnvironment, the
@@ -75,10 +75,12 @@
 #              Each identity is written to tenant.env as it is made, and a step whose identity is
 #              there is not sent again.
 #           6. POST /cloudspec/submissions?formation_id=..., PlanFromSource, RecordPlanResult as
-#              the ReleaseController, POST /cloudspec/plans/<plan>/apply. Not when a release of
-#              the formation that is Applying, Live or Planned runs a source of the same digest:
-#              its parts are read from its steps, since a second apply of the same file defines
-#              each workload again.
+#              the ReleaseController, POST /cloudspec/plans/<plan>/apply. Not when the newest
+#              release of the environment is Applying, Live or Planned and runs a source of the
+#              same digest: its parts are read from its steps, since an apply of the same file
+#              would replace that release with an equal one and start every part again. A changed
+#              submission is applied: weft replaces the release the environment runs, retiring its
+#              workloads and stopping their instances, and each retired workload is printed.
 #           7. Prints each workload part as started (its instance runs on the node) or refused,
 #              by name: a part the coverage refuses, a refused apply, an instance that failed or
 #              was declared unschedulable. A part that did neither within $part_limit s is
@@ -159,6 +161,7 @@ socket=$runtime/sock
 units="weft-local-substrate weft-local-control weft-local-agent weft-local-provider"
 operator='X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}'
 provider_port=8403
+node_name=workstation
 programs="weft weft-agent credential-pool model-gateway model-provider-stub"
 cloudspec_url=${CLOUDSPEC_URL:-https://github.com/beyond10x/cloudspec}
 part_limit=120
@@ -411,7 +414,7 @@ operator_steps() {
   [ -n "$node_pool_id" ] || fail "CreateNodePool answered no node_pool_id: $answer"
   expires=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ) || fail "date cannot compute an hour from now"
   command_as_operator ProvisionPoolNode \
-    "{\"node_pool_id\": \"$node_pool_id\", \"name\": \"local-1\", \"zone\": \"z1\", \"join_token_expires_at\": \"$expires\"}" provisioned
+    "{\"node_pool_id\": \"$node_pool_id\", \"name\": \"$node_name\", \"zone\": \"z1\", \"join_token_expires_at\": \"$expires\"}" provisioned
   node_id=$(field node_id "$answer")
   join_token=$(field join_token "$answer")
   { [ -n "$node_id" ] && [ -n "$join_token" ]; } ||
@@ -638,32 +641,6 @@ tenant_steps() {
   fi
 }
 
-# place <architecture> <placed> <node>: the architecture with every scope placed on a host,
-# in the form {host: <name>} or a block placement: with a host: line, placed on the node; the
-# names it replaced, one per line, in $placed.hosts.
-place() {
-  awk -v node="$3" -v hosts="$2.hosts" '
-    function value(s) { sub(/^[[:space:]]*host:[[:space:]]*/, "", s); gsub(/["'\''[:space:]]/, "", s); return s }
-    /^[[:space:]]*placement:[[:space:]]*\{/ && match($0, /host:[[:space:]]*[^,}]+/) {
-      print value(substr($0, RSTART, RLENGTH)) > hosts
-      print substr($0, 1, RSTART - 1) "host: " node substr($0, RSTART + RLENGTH)
-      next
-    }
-    /^[[:space:]]*placement:[[:space:]]*$/ { block = 1; match($0, /^[[:space:]]*/); indent = RLENGTH; print; next }
-    block {
-      match($0, /^[[:space:]]*/)
-      if ($0 !~ /^[[:space:]]*$/ && RLENGTH <= indent) block = 0
-      else if ($0 ~ /^[[:space:]]*host:/) {
-        print value($0) > hosts
-        print substr($0, 1, RLENGTH) "host: " node
-        next
-      }
-    }
-    { print }
-  ' "$1" > "$2" || fail "could not write $2"
-  touch "$2.hosts"
-}
-
 # The state of the instances of a part's workload, one word: started, refused <why>, or waiting
 # <state>. Started: an instance Running on a node. Refused: a Failed instance, or its scheduling
 # request declared unschedulable.
@@ -746,16 +723,11 @@ apply() {
   filled=$work/$base
 
   name=$(basename "$architecture" .yaml)
-  placed=$(dirname "$arch")/$name.weft-local.yaml
-  place "$arch" "$placed" "$node_id"
-  while IFS= read -r host; do
-    say "the architecture places a scope on host $host: placed on node $node_name ($node_id)"
-  done < "$placed.hosts"
-  rm -f "$placed.hosts"
+  say "the local node is $node_name ($node_id): a scope placed on host $node_name runs there"
 
   submission=$work/$name.submission.json
   rm -f "$submission"
-  (cd "$cloudspec_src" && "$cloudspec" generate weft --from "$placed" --binding "$filled" \
+  (cd "$cloudspec_src" && "$cloudspec" generate weft --from "$arch" --binding "$filled" \
     --out "$submission") > "$work/generate.log" 2>&1
   generated=$?
   [ -f "$submission" ] && [ "$generated" -le 1 ] || {
@@ -795,10 +767,11 @@ apply() {
   return "$code"
 }
 
-# applied_before <source digest>: a release of the formation that is Applying, Live or Planned
-# runs the source of that digest: $release_id, $release_state, $source_id, and in $applied its
-# parts with their workloads, from its steps, as the apply answers them. Another apply of the
-# same file would define each workload a second time.
+# applied_before <source digest>: the newest release of the formation in the environment (by
+# created_at) is Applying, Live or Planned and runs the source of that digest: $release_id,
+# $release_state, $source_id, and in $applied its parts with their workloads, from its steps, as
+# the apply answers them. Another apply of the same file would replace that release with an equal
+# one. An older release of that source was replaced by a newer one, so the file is applied again.
 applied_before() {
   sources=$(curl -fsS --max-time 10 "$url/weft/views/DeploymentSources?scope_id=$scope_id") || return 1
   plans=$(curl -fsS --max-time 10 "$url/weft/views/Plans?environment_id=$environment_id") || return 1
@@ -806,9 +779,10 @@ applied_before() {
   found=$(printf '%s\n%s\n%s\n' "$sources" "$plans" "$releases" | jq -rs --arg d "$1" --arg f "$formation_id" '
     ([.[0].rows[] | select(.source_digest == $d and .formation_id == $f) | .source_id]) as $s
     | ([.[1].rows[] | select(.source_id as $id | $s | any(.[]; . == $id)) | {plan_id, source_id}]) as $p
-    | [.[2].rows[] | select(.state == "Applying" or .state == "Live" or .state == "Planned")
-       | . as $r | ($p[] | select(.plan_id == $r.plan_id)) as $q
-       | "\($r.release_id) \($r.state) \($q.source_id)"] | last // empty' 2> /dev/null)
+    | [.[2].rows[] | select(.formation_id == $f)] | sort_by(.created_at) | last // empty
+    | select(.state == "Applying" or .state == "Live" or .state == "Planned")
+    | . as $r | ($p[] | select(.plan_id == $r.plan_id)) as $q
+    | "\($r.release_id) \($r.state) \($q.source_id)"' 2> /dev/null)
   [ -n "$found" ] || return 1
   set -- $found
   release_id=$1 release_state=$2 source_id=$3
@@ -841,6 +815,8 @@ submit_and_apply() {
     fail "the apply was refused, $code: $applied"
   fi
   say "applied: release $(json '.release_id' "$applied")"
+  json '.retired[]? | "replaced: workload \(.workload_id) of part \(.component) retired"' "$applied" |
+    while IFS= read -r line; do say "$line"; done
 }
 
 # Waits for each part=workload of $pending until it started or was refused, and prints it; a
