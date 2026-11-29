@@ -15,8 +15,14 @@ scope:
 - confidence: cited
   path: product/cloud/crates/weft-impl/src/behaviours/
 - confidence: cited
+  path: product/cloud/crates/weft-impl/src/bindings/
+- confidence: cited
   path: product/cloud/crates/weft-testkit/tests/
-revision: 7
+- confidence: cited
+  path: tools/synth-input.sh
+- confidence: cited
+  path: tools/test-generated.sh
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T16:21:55Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-29T16:21:55Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
