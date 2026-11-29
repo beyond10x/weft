@@ -9,6 +9,7 @@ mod host_paths;
 mod job_run;
 mod machine_failure;
 mod network;
+mod node_devices;
 mod node_records;
 mod parts_by_kind;
 mod placement;
