@@ -548,7 +548,7 @@ fn grants(
     scope_id: &str,
 ) -> Result<BTreeMap<String, Vec<Grant>>, Response> {
     let platform = ScopeStorage::get(ports, &ScopeId(Uuid(scope_id.to_owned())))
-        .is_some_and(|scope| scope.data.platform);
+        .is_some_and(|scope| scope.data.platform == Some(true));
     let kind = if platform {
         SecretScope::Platform
     } else {

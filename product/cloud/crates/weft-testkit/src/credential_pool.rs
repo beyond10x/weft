@@ -51,9 +51,9 @@
 //! `Active` member has no row.
 //!
 //! The pool's figures (cloudspec 7cc0c24, `story:credential-pool-kpis`). `AddMember` takes
-//! `counted` (whether the member counts in the usable capacity; the domain requires it, the pool
-//! reads an absent one as `true` so a members file written before 7cc0c24 still loads) and an
-//! optional `in_flight_cap`. `RecordLimit` takes the report's optional `windows` (each a
+//! `counted` (whether the member counts in the usable capacity; absent reads as `true`, as
+//! cloudspec 6be94bc has it, so a members file written before 7cc0c24 still loads) and an optional
+//! `in_flight_cap`. `RecordLimit` takes the report's optional `windows` (each a
 //! `LimitWindow`: `name`, `length`, `used_percent`, `resets_at`, optional `limited_until` and
 //! `model`), `weekly_used_percent` and `limited_until`, and sets all three, so a report with no
 //! `limited_until` lifts the limit. `RequireLogin {member_id, retry_at}` moves an `Active` member
@@ -99,10 +99,12 @@
 //! falls by 1, its `remaining` unchanged. The session's `ended_reason` is `ended` or `expired`.
 //!
 //! cloudspec 74a1185 gives component `credential-pool` a level step (`PendingSessions` ->
-//! `BindSession` every `PT1S`). The pool runs no level step. It writes the record of the refused
-//! step (`cloudspec-step-refusal/1`, cloudspec a910c53) as one JSON line on its standard error
-//! before it listens ([`REFUSED_STEPS`], [`RefusedStep::record`]); it has no status endpoint or
-//! file to write it to as well.
+//! `BindSession` every `PT1S`), and cloudspec 6be94bc two more, which grant and revoke a member's
+//! secret (`UngrantedDeliveries` -> `weft.secrets.GrantPlatformSecret` and `RetiredGrants` ->
+//! `weft.secrets.RevokePlatformGrant`, as `ControlPlane` every `PT5S`). The pool runs no level
+//! step. It writes the record of each refused step (`cloudspec-step-refusal/1`, cloudspec
+//! a910c53) as one JSON line on its standard error before it listens ([`REFUSED_STEPS`],
+//! [`RefusedStep::record`]); it has no status endpoint or file to write it to as well.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -510,15 +512,36 @@ impl RefusedStep {
 /// pool's standard error before it listens (cloudspec a910c53, `story:step-refusal-record`: a
 /// runtime runs each step or writes its record). Reason `step_loop_deferred`: the ESS generators
 /// of 0.99.18 refuse the step under that name, and the pool follows them. A `Pending` session stays
-/// `Pending` until a caller sends `BindSession`, as the gateway does.
-pub const REFUSED_STEPS: &[RefusedStep] = &[RefusedStep {
-    component: "credential-pool",
-    view: "weft.credentials.PendingSessions",
-    command: "weft.credentials.BindSession",
-    actor: "weft.actors.Instance",
-    every: "PT1S",
-    reason: "step_loop_deferred",
-}];
+/// `Pending` until a caller sends `BindSession`, as the gateway does. Reason
+/// `member_deliveries_not_served` (cloudspec 6be94bc, `story:member-secret-grants`): the two grant
+/// steps read the member deliveries `weft.credentials.DeliverMemberSecret` writes, and no component
+/// of weft accepts that command or serves those views, so there is no row to grant or revoke.
+pub const REFUSED_STEPS: &[RefusedStep] = &[
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.PendingSessions",
+        command: "weft.credentials.BindSession",
+        actor: "weft.actors.Instance",
+        every: "PT1S",
+        reason: "step_loop_deferred",
+    },
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.UngrantedDeliveries",
+        command: "weft.secrets.GrantPlatformSecret",
+        actor: "weft.actors.ControlPlane",
+        every: "PT5S",
+        reason: "member_deliveries_not_served",
+    },
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.RetiredGrants",
+        command: "weft.secrets.RevokePlatformGrant",
+        actor: "weft.actors.ControlPlane",
+        every: "PT5S",
+        reason: "member_deliveries_not_served",
+    },
+];
 
 /// The pool's state: its members and sessions by id, and the providers it serves by id.
 #[derive(Debug, Default)]

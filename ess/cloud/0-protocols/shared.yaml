@@ -211,12 +211,21 @@ types:
   - name: weft.shared.GroupId
     kind: newtype
     of: Uuid
+  # cloudspec (story:tiers): the identifier of weft.architecture.Tier.
+  - name: weft.shared.TierId
+    kind: newtype
+    of: Uuid
   # cloudspec (story:model-gateway-slice): the identifiers of a member and of a session of the
   # credential pool (blocks/8-services/credentials.yaml).
   - name: weft.shared.CredentialMemberId
     kind: newtype
     of: Uuid
   - name: weft.shared.CredentialSessionId
+    kind: newtype
+    of: Uuid
+  # cloudspec (story:member-secret-grants): the identifier of the record that names the part a
+  # member's secret is granted to, in the credential pool (blocks/8-services/credentials.yaml).
+  - name: weft.shared.MemberDeliveryId
     kind: newtype
     of: Uuid
   # cloudspec (story:providers-register): the identifiers of a provider

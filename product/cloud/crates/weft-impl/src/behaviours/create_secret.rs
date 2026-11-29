@@ -77,7 +77,7 @@ impl CreateSecretBehavior for Ports {
                 error: ScopeNotFound,
             });
         };
-        if input.scope == SecretScope::Platform && !scope.data.platform {
+        if input.scope == SecretScope::Platform && scope.data.platform != Some(true) {
             return Ok(CreateSecretOutcome::NotPlatformScope {
                 error: NotPlatformScope,
             });

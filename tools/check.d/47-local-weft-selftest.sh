@@ -295,7 +295,7 @@ run "apply makes the granted secrets" 0 apply "$architecture" "$binding" && {
   # the submission names their secrets.
   for t in a b; do
     has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
-    has "apply adds the providers' members" "member secret claude-token-$t: no part of $architecture is granted it, so gateway does not get it" "$out"
+    has "apply adds the providers' members" "member secret claude-token-$t: no grant names it, so gateway does not get it" "$out"
   done
 }
 # provider_members <case>: the copied members file holds the two members of the file and the two
@@ -360,6 +360,24 @@ run "an apply after a value was entered" 0 apply "$architecture" "$binding" && {
 lacks "an apply after a value was entered" "v-1" "$out"
 : > "$fx/calls"
 run "an apply with the same value" 0 apply "$architecture" "$binding" && has "an apply with the same value" "not submitted again" "$out"
+
+# A state upgraded from before the platform mark (weft-impl storage::upgrade): claude-token-a is a
+# Platform secret with the grant an earlier local-weft.sh sent to the gateway, kept; claude-token-b
+# has none. The kept grant is named and its secret's versions are read like a granted one's; the
+# other is named as not granted. No grant is sent.
+answer /weft/views/Secrets?scope_id=s-1 '{"rows": [{"secret_id": "sec-ca", "name": "claude-token-a", "scope": "Platform", "state": "Active"}]}'
+answer /weft/views/SecretGrants?secret_id=sec-ca '{"rows": [{"grant_id": "g-ca", "secret_id": "sec-ca", "identity": "w/f/e/gateway", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Active"}, {"grant_id": "g-old", "secret_id": "sec-ca", "identity": "w/f/e/old", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Revoked"}]}'
+answer /weft/views/SecretVersions?secret_id=sec-ca '{"rows": []}'
+: > "$fx/calls"
+run "an apply on an upgraded state" 0 apply "$architecture" "$binding" && {
+  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-b: no grant names it, so gateway does not get it" "$out"
+  lacks "an apply on an upgraded state" "w/f/e/old" "$out"
+  has "an apply on an upgraded state" "not submitted again" "$out"
+}
+[ "$(sent GrantSecret)" = 0 ] || { echo "FAIL: the apply on an upgraded state sent GrantSecret"; fail=1; }
+has "an apply on an upgraded state" "SecretVersions?secret_id=sec-ca" "$(cat "$fx/calls")"
+answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
 
 mkdir -p "$fx/home/.config/model-gateway"
 : > "$fx/home/.config/model-gateway/credentials.env"

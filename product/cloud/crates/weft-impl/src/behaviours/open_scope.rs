@@ -41,7 +41,7 @@ impl OpenScopeBehavior for Ports {
         if input.platform
             && ScopeStorage::list(self)
                 .iter()
-                .any(|row| row.data.platform && row.state == ScopeState::Open)
+                .any(|row| row.data.platform == Some(true) && row.state == ScopeState::Open)
         {
             return Ok(OpenScopeOutcome::PlatformTaken {
                 error: PlatformScopeTaken,
@@ -56,7 +56,7 @@ impl OpenScopeBehavior for Ports {
                     scope_id: scope_id.clone(),
                     name: input.name.clone(),
                     placement: input.placement,
-                    platform: input.platform,
+                    platform: Some(input.platform),
                 },
             },
         );

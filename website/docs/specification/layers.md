@@ -142,6 +142,7 @@ flowchart TB
   cloud.claims --> cloud.resources
   cloud.claims --> cloud.scope
   cloud.credentials --> cloud.providers
+  cloud.credentials --> cloud.secrets
   cloud.deployments --> cloud.architecture
   cloud.deployments --> cloud.artifacts
   cloud.deployments --> cloud.scope
@@ -211,7 +212,7 @@ flowchart TB
 | cloud | `cloud.artifacts` | `cloud.scope` |
 | cloud | `cloud.builds` | none |
 | cloud | `cloud.claims` | `cloud.infrastructure`, `cloud.inventory`, `cloud.resources`, `cloud.scope` |
-| cloud | `cloud.credentials` | `cloud.providers` |
+| cloud | `cloud.credentials` | `cloud.providers`, `cloud.secrets` |
 | cloud | `cloud.deployments` | `cloud.architecture`, `cloud.artifacts`, `cloud.scope` |
 | cloud | `cloud.edge` | `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.identity` | `cloud.infrastructure`, `cloud.scope`, `cloud.workloads` |

@@ -50,7 +50,7 @@ fn variable_not_admitted(target: &str) -> bool {
 /// `story:platform-scope-marker`): a `Defined` workload of `scope_id` holds it, and that scope is
 /// marked as the platform's. The identity's text decides nothing.
 fn platform_part(ports: &Ports, scope_id: &ScopeId, identity: &WorkloadIdentity) -> bool {
-    ScopeStorage::get(ports, scope_id).is_some_and(|scope| scope.data.platform)
+    ScopeStorage::get(ports, scope_id).is_some_and(|scope| scope.data.platform == Some(true))
         && WorkloadStorage::list(ports).iter().any(|row| {
             row.state == WorkloadState::Defined
                 && row.data.scope_id == *scope_id

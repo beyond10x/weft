@@ -68,6 +68,32 @@ listening 127.0.0.1:8080 callers=test-header
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
 `test-header` for the test build and `none` otherwise. A bad argument exits 2.
 
+### A state file of a build before the platform scope
+
+Before cloudspec 7cc0c24 no scope was marked as the platform's. The control host read the secrets
+of its providers from the scope its option `--secret-scope` named, where they were secrets of
+scope `Scope`. That option is gone, and a command never marks a scope that is open: the mark is
+set by `weft.scope.OpenScope`. So the control host upgrades such a state file once, when it opens
+it, and prints one line per step on standard error before it listens:
+
+1. It does nothing when a scope is marked already, or when no open scope holds a secret of scope
+   `Scope`.
+2. It marks the one open scope that holds secrets of scope `Scope` as the platform's.
+3. It moves that scope's secrets of scope `Scope` to scope `Platform`. Their identities, versions
+   and values stay, so no value is entered again.
+4. It keeps the grants of those secrets. A grant to an identity that no `Defined` workload of the
+   scope holds would be refused if it were made now; each such grant is named.
+
+```text
+weft: state upgrade: scope 0b6f… (local) marked as the platform's: no scope was marked, and it is the one open scope that holds secrets of scope Scope
+weft: state upgrade: 5 secrets of scope 0b6f… moved to scope Platform, their identities, versions and values kept
+weft: state upgrade: 4 grants of those secrets kept, 0 of them to an identity no Defined workload of scope 0b6f… holds
+```
+
+When more than one open scope holds secrets of scope `Scope`, the control host cannot tell which
+is the platform's: it names them and does not start (exit 1), and it changes no row. The next
+start finds the marked scope and does nothing.
+
 The routes, all on that one port:
 
 | Route | Serves |
@@ -385,7 +411,11 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    the scope has one of that name (`weft.secrets.CreateSecret`). The apply grants it from the
    submission ([Apply a plan](cloudspec-submission.md)); the script sends no
    `weft.secrets.GrantSecret`. Each secret is written to `tenant.env` and not sent again. A
-   member's secret that no grant of the submission names is printed: the gateway does not get it.
+   member's secret that no grant of the submission names is printed. When it holds an active grant
+   that an earlier build sent, the grant is named and the secret counts as granted: a new value
+   starts the gateway again at the next `apply`. Otherwise the gateway does not get it: cloudspec
+   6be94bc grants it through `weft.credentials.DeliverMemberSecret`, which no component of weft
+   accepts yet.
    It then refuses (exit 1) when the
    gateway's environment file exists, `$HOME/.config/model-gateway/credentials.env`: weft writes the
    granted values into that file for each start, with mode 0600, and removes it after the start,
@@ -602,7 +632,7 @@ weft:
 | Secret | Read by | Reaches it |
 |---|---|---|
 | `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
-| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; not the gateway, since no grant of the architecture names them | at once |
+| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway only through a grant an earlier build sent, kept by the state upgrade, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | the members at once; the gateway at the next `apply` |
 | `model-credential-a`, `model-credential-b` | the gateway, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B`, the grants of cloudspec's `fixtures/weft/model-gateway-host-secrets.yaml` | at the next `apply` |
 
 Each is a `Platform` secret of the platform's scope: the scope the first `apply` opens with the
@@ -623,7 +653,7 @@ mark `platform` and records as the account's scope.
    local-weft: provider claude: member claude-token-b (model claude-sonnet-5-5, cap 4) added to the members of the pool
    local-weft: secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A
    local-weft: secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B
-   local-weft: member secret claude-token-a: no part of fixtures/weft/model-gateway-host-secrets.yaml is granted it, so gateway does not get it (a grant comes from the architecture since cloudspec 7cc0c24)
+   local-weft: member secret claude-token-a: no grant names it, so gateway does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)
    local-weft: member secret claude-token-b: ...
    ```
 
@@ -665,6 +695,33 @@ mark `platform` and records as the account's scope.
 4. Run the same `apply` again. It finds that a granted secret has a value it did not have at the
    last apply, applies the same file again, and the gateway starts with `MODEL_CREDENTIAL_A`. The
    invoke of `stub-model@1` then answers 200 through member `a`.
+
+### Upgrade a local weft from before the platform scope
+
+A state directory written before cloudspec 7cc0c24 holds its secrets in the account's scope that
+the control host's `--secret-scope` named, with the grants an earlier `apply` sent. It opens with
+this build, and no value is entered again:
+
+1. Stop the units and start them with this build. The control host upgrades the state file at its
+   start ([A state file of a build before the platform scope](#a-state-file-of-a-build-before-the-platform-scope)):
+
+   ```shell-session
+   $ tools/local-weft.sh down
+   $ tools/local-weft.sh up
+   $ journalctl --user -u weft-local-control | grep 'state upgrade'
+   ```
+
+2. Apply the same architecture and binding as before. Each member's secret with a kept grant is
+   named:
+
+   ```shell-session
+   $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
+   ...
+   local-weft: member secret claude-token-a: granted to <scope>/<formation>/<environment>/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build
+   ```
+
+3. `tools/local-weft.sh status` lists the providers and members as before the upgrade. The file
+   `control.scope` in the state directory is no longer read.
 
 The daemon's socket is `$XDG_RUNTIME_DIR/weft-local/sock`. The units are transient: they do not
 start again after a reboot, and `up` starts them again. The unit names are fixed, so one user runs

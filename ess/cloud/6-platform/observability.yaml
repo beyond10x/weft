@@ -123,10 +123,12 @@ entities:
       - name: instance_id
         type: weft.shared.InstanceId
       # cloudspec (docs/observability.md § 1): the workload-identity path of the part the instance
-      # runs, so the streams of a part are found across its instances. Every stream is of an
-      # instance, so every stream has one (invariant below).
+      # runs, so the streams of a part are found across its instances. OpenLogStream requires it,
+      # so every stream opened since has one. story:state-compatible-fields: no invariant demands
+      # it, so a stream stored before the field reads and closes and expires as before.
       - name: path
         type: Optional<weft.shared.WorkloadIdentity>
+        summary: The path of the part the instance runs. Absent on a stream opened before the field, which named no part.
       - name: node_id
         type: weft.shared.NodeId
       - name: kind
@@ -151,7 +153,6 @@ entities:
     invariants:
       - retention_days >= 1
       - retention_days <= 365
-      - defined(path)
     relations:
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
       - {name: node, kind: references, target: weft.infrastructure.Node, cardinality: one, via: node_id}
@@ -292,11 +293,14 @@ entities:
       - name: labels
         type: Map<String, String>
       # cloudspec (docs/observability.md § 1): how the series is aggregated, and the unit of its
-      # samples.
+      # samples. Both registering commands require them. story:state-compatible-fields: Optional,
+      # so a series stored before them reads; absent is the old meaning, no kind or unit stated.
       - name: kind
-        type: weft.observability.MetricKind
+        type: Optional<weft.observability.MetricKind>
+        summary: How the series is aggregated. Absent on a series registered before the field, which stated no kind.
       - name: unit
-        type: weft.observability.MetricUnit
+        type: Optional<weft.observability.MetricUnit>
+        summary: The unit of the series' samples. Absent on a series registered before the field, which stated no unit.
       - name: source
         type: weft.observability.SeriesSource
       # The node that reports it: the subject of a node-level series, the instance's node
@@ -310,10 +314,13 @@ entities:
         type: Optional<weft.shared.ScopeId>
       # cloudspec (docs/observability.md § 1): the workload-identity path of the part the instance
       # runs, so the series of a part are found across its instances and an alert rule selects
-      # them by name and path. Present on every series of an instance; a node-level series belongs
-      # to no part.
+      # them by name and path. RegisterInstanceSeries requires it, so every series of an instance
+      # registered since has one; a node-level series belongs to no part.
+      # story:state-compatible-fields: no invariant demands it, so an instance series stored
+      # before the field reads and retires as before.
       - name: path
         type: Optional<weft.shared.WorkloadIdentity>
+        summary: The path of the part the instance runs. Absent on a node-level series and on a series registered before the field.
       # Line 628-629 "authenticated by its workload identity": the identity document a custom
       # series was first pushed with, as RegisterInstanceSeries checked it; absent when the
       # registration named none (a System series). Kept so the check reads a declared relation.
@@ -325,7 +332,6 @@ entities:
       - any:
           - all: [defined(scope_id), defined(instance_id)]
           - all: [not defined(scope_id), not defined(instance_id), source == System]
-      - any: [not defined(instance_id), defined(path)]
     relations:
       - {name: node, kind: references, target: weft.infrastructure.Node, cardinality: one, via: node_id}
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
@@ -396,8 +402,9 @@ entities:
   - name: weft.observability.AlertRule
     naming:
       summary: >-
-        A condition over the metric series of one name, part and labels of a scope, aggregated
-        over a window and compared with a threshold, and the target its alerts are sent to.
+        A condition over the metric series of one name, part and labels of a scope (or, for a rule
+        written before those, over its one series), aggregated over a window and compared with a
+        threshold, and the target its alerts are sent to.
     identity:
       name: alert_rule_id
       type: weft.shared.AlertRuleId
@@ -406,15 +413,25 @@ entities:
         type: weft.shared.ScopeId
       - name: name
         type: String
+      # story:state-compatible-fields: metric, path and labels are Optional, so a rule stored when
+      # a rule named one series reads; that rule keeps its series in metric_series_id and has none
+      # of the three, the old meaning. CreateAlertRule requires metric and path, so every rule
+      # written since selects by them; no invariant demands them, so an old rule reads.
       - name: metric
-        type: weft.observability.MetricName
+        type: Optional<weft.observability.MetricName>
+        summary: The metric name of the series the rule selects. Absent on a rule written before the field, which reads its one series.
       # The workload-identity path of the part whose series it reads.
       - name: path
-        type: weft.shared.WorkloadIdentity
+        type: Optional<weft.shared.WorkloadIdentity>
+        summary: The path of the part whose series the rule reads. Absent on a rule written before the field, which reads its one series.
       # The labels a series must carry, each with this value; empty: every series of the name and
       # path.
       - name: labels
-        type: Map<String, String>
+        type: Optional<Map<String, String>>
+        summary: The labels a series must carry, each with this value. Absent on a rule written before the field, which reads its one series; empty selects every series of the name and path.
+      - name: metric_series_id
+        type: Optional<weft.shared.MetricSeriesId>
+        summary: The one series a rule written before metric and path reads, its old meaning. Absent on a rule written since.
       - name: aggregation
         type: weft.observability.Aggregation
       - name: window
@@ -427,6 +444,7 @@ entities:
         type: weft.shared.NotificationTargetId
     relations:
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
+      - {name: series, kind: references, target: weft.observability.MetricSeries, cardinality: one, via: metric_series_id}
       - {name: target, kind: references, target: weft.observability.NotificationTarget, cardinality: one, via: notification_target_id}
     # OPEN: silencing a rule for a while (disable, enable). Not written; delete and create again.
     lifecycle:
@@ -2019,8 +2037,8 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
-      - {name: kind, type: weft.observability.MetricKind}
-      - {name: unit, type: weft.observability.MetricUnit}
+      - {name: kind, type: Optional<weft.observability.MetricKind>}
+      - {name: unit, type: Optional<weft.observability.MetricUnit>}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: instance_id, type: Optional<weft.shared.InstanceId>}
       - {name: scope_id, type: Optional<weft.shared.ScopeId>}
@@ -2044,8 +2062,8 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
-      - {name: kind, type: weft.observability.MetricKind}
-      - {name: unit, type: weft.observability.MetricUnit}
+      - {name: kind, type: Optional<weft.observability.MetricKind>}
+      - {name: unit, type: Optional<weft.observability.MetricUnit>}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: registered_at, type: Timestamp}
@@ -2063,9 +2081,10 @@ views:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
-      - {name: metric, type: weft.observability.MetricName}
-      - {name: path, type: weft.shared.WorkloadIdentity}
-      - {name: labels, type: "Map<String, String>"}
+      - {name: metric, type: Optional<weft.observability.MetricName>}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
+      - {name: labels, type: "Optional<Map<String, String>>"}
+      - {name: metric_series_id, type: Optional<weft.shared.MetricSeriesId>}
       - {name: aggregation, type: weft.observability.Aggregation}
       - {name: window, type: Duration}
       - {name: comparison, type: weft.observability.Comparison}
@@ -2083,9 +2102,10 @@ views:
     fields:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
-      - {name: metric, type: weft.observability.MetricName}
-      - {name: path, type: weft.shared.WorkloadIdentity}
-      - {name: labels, type: "Map<String, String>"}
+      - {name: metric, type: Optional<weft.observability.MetricName>}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
+      - {name: labels, type: "Optional<Map<String, String>>"}
+      - {name: metric_series_id, type: Optional<weft.shared.MetricSeriesId>}
       - {name: aggregation, type: weft.observability.Aggregation}
       - {name: window, type: Duration}
       - {name: comparison, type: weft.observability.Comparison}
@@ -2236,8 +2256,8 @@ views:
       - {name: metric_series_id, type: weft.shared.MetricSeriesId}
       - {name: name, type: weft.observability.MetricName}
       - {name: labels, type: "Map<String, String>"}
-      - {name: kind, type: weft.observability.MetricKind}
-      - {name: unit, type: weft.observability.MetricUnit}
+      - {name: kind, type: Optional<weft.observability.MetricKind>}
+      - {name: unit, type: Optional<weft.observability.MetricUnit>}
       - {name: source, type: weft.observability.SeriesSource}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: instance_id, type: Optional<weft.shared.InstanceId>}
@@ -2267,8 +2287,9 @@ views:
     fields:
       - {name: alert_rule_id, type: weft.shared.AlertRuleId}
       - {name: scope_id, type: weft.shared.ScopeId}
-      - {name: metric, type: weft.observability.MetricName}
-      - {name: path, type: weft.shared.WorkloadIdentity}
+      - {name: metric, type: Optional<weft.observability.MetricName>}
+      - {name: path, type: Optional<weft.shared.WorkloadIdentity>}
+      - {name: metric_series_id, type: Optional<weft.shared.MetricSeriesId>}
       - {name: notification_target_id, type: weft.shared.NotificationTargetId}
       - {name: state, type: weft.observability.AlertRule.State}
 

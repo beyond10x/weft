@@ -350,7 +350,7 @@ impl StoreSecrets {
 pub fn platform_scope(ports: &Ports) -> Option<ScopeId> {
     ScopeStorage::list(ports)
         .into_iter()
-        .find(|row| row.data.platform && row.state == ScopeState::Open)
+        .find(|row| row.data.platform == Some(true) && row.state == ScopeState::Open)
         .map(|row| row.data.scope_id)
 }
 

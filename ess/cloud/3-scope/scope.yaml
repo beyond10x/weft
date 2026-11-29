@@ -52,10 +52,12 @@ entities:
       # story:platform-scope-marker: the scope is the platform's own, where only the operator acts;
       # the blocks above read this field, never the scope's name, to find it. Set when the scope
       # is opened (OpenScope, the operator's alone) and never changed; at most one open scope
-      # holds it.
+      # holds it. story:state-compatible-fields: Optional, so a scope stored before the field reads;
+      # absent is false, the old meaning (no scope was the platform's), and every guard that reads
+      # it treats absent as false.
       - name: platform
-        type: Boolean
-        summary: The scope is the platform's own; set when it is opened, never changed, at most one open scope at a time.
+        type: Optional<Boolean>
+        summary: The scope is the platform's own; set when it is opened, never changed, at most one open scope at a time. Absent on a scope opened before the field, read as false.
     lifecycle:
       initial: Open
       states:
@@ -121,13 +123,15 @@ commands:
           exists: true
         error: weft.scope.ScopeNameTaken
       # story:platform-scope-marker: at most one open scope is the platform's; a second is refused
-      # whatever its name, and a closed one leaves the mark free.
+      # whatever its name, and a closed one leaves the mark free. story:state-compatible-fields: a
+      # scope stored before the mark has none and does not hold it.
       - name: platform-taken
         when: platform == true
         when_related:
           entity: weft.scope.Scope
           where:
             all:
+              - defined(platform)
               - platform == true
               - state == Open
           exists: true
@@ -173,5 +177,5 @@ views:
     fields:
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
-      - {name: platform, type: Boolean}
+      - {name: platform, type: Optional<Boolean>}
       - {name: state, type: weft.scope.Scope.State}

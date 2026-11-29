@@ -415,6 +415,9 @@ actors:
       # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
       - weft.architecture.CreateGroup
       - weft.architecture.RemoveGroup
+      # cloudspec 6be94bc (story:tiers): the tiers of a formation, as its groups.
+      - weft.architecture.CreateTier
+      - weft.architecture.RemoveTier
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -603,6 +606,9 @@ actors:
       # cloudspec 00cddb2 (story:subsystem-groups): the groups of a formation, as its links.
       - weft.architecture.CreateGroup
       - weft.architecture.RemoveGroup
+      # cloudspec 6be94bc (story:tiers): the tiers of a formation, as its groups.
+      - weft.architecture.CreateTier
+      - weft.architecture.RemoveTier
       - weft.architecture.AddToBorder
       - weft.architecture.RemoveFromBorder
       - weft.edge.AddEndpoint
@@ -1122,6 +1128,10 @@ actors:
       # cloudspec 2dd4ca8 (story:secrets-refined): a version whose deadline has passed, by the
       # control plane's clock.
       - weft.secrets.DisableDueVersion
+      # cloudspec 6be94bc (story:member-secret-grants): the platform grants one of its own secrets
+      # to a part of the platform and revokes that grant, acting on its own.
+      - weft.secrets.GrantPlatformSecret
+      - weft.secrets.RevokePlatformGrant
       # catalog: every Report*.
       - weft.services.ReportServiceInstanceReady
       - weft.services.ReportServiceInstanceDegraded

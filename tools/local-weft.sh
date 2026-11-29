@@ -108,7 +108,11 @@
 #              has none of that name (CreateSecret, backend cluster-store); its identity is
 #              written to tenant.env (secret_<name>, - as _) and not sent again. The apply grants
 #              it from the submission: this script sends no GrantSecret. A member's secret that no
-#              grant names is printed: $secret_reader does not get it. Then the first environment
+#              grant of the submission names is printed with the Active grant it holds (one an
+#              earlier build sent, kept by the state upgrade of the control host), whose new
+#              value starts the part again like a granted secret's, or as not granted:
+#              $secret_reader does not get it (cloudspec 6be94bc grants it through
+#              DeliverMemberSecret, which weft does not accept yet). Then the first environment
 #              file of each granted part (the architecture's, with ${home} as $HOME) must not
 #              exist: weft writes the granted values into a file it makes, mode 0600, for each
 #              start, and removes it after; an existing file is refused (exit 1) and named.
@@ -820,8 +824,9 @@ provider_members() {
 # each made once without a value as a Platform secret of the platform's scope (tenant.env); the
 # apply grants them (weft-bin's cloudspec_apply), so this script sends no GrantSecret. Then the
 # first environment file of each granted part must not exist. A member's secret of the members
-# file that no part is granted is named: the gateway does not get it. The secrets in $granted,
-# the granted parts in $granted_parts.
+# file that no part is granted is named with the Active grant it holds from an earlier build, and
+# counts as granted, or as not granted: the gateway does not get it. The secrets in $granted, the
+# granted parts in $granted_parts.
 grant_steps() {
   granted= granted_parts=
   grants=$(json '.architecture.parts | to_entries[] | .key as $part | (.value.grants // [])[] | "\($part) \(.secret) \(.target)"' "$submitted")
@@ -858,11 +863,26 @@ $grants
 EOF
   members=$work/$stem.members.json
   if [ -f "$members" ]; then
+    listed=
     for secret in $(jq -r '.[].secret' "$members" 2> /dev/null); do
-      case " $granted " in
-        *" $secret "*) ;;
-        *) say "member secret $secret: no part of $architecture is granted it, so $secret_reader does not get it (a grant comes from the architecture since cloudspec 7cc0c24)" ;;
-      esac
+      case " $granted " in *" $secret "*) continue ;; esac
+      [ -n "$listed" ] || listed=$(curl -fsS --max-time 10 "$url/weft/views/Secrets?scope_id=$scope_id") ||
+        fail "the Secrets view does not answer"
+      secret_id=$(json ".rows[] | select(.name == \"$secret\" and .scope == \"Platform\" and .state != \"Deleted\") | .secret_id" "$listed" | head -n 1)
+      kept=
+      if [ -n "$secret_id" ]; then
+        member_grants=$(curl -fsS --max-time 10 "$url/weft/views/SecretGrants?secret_id=$secret_id") ||
+          fail "the SecretGrants view does not answer"
+        kept=$(json '.rows[] | select(.state == "Active") | "\(.identity) as \(.target)"' "$member_grants" | head -n 1)
+      fi
+      if [ -n "$kept" ]; then
+        key=$(printf '%s' "$secret" | tr '-' '_')
+        [ "$(have "secret_$key")" = "$secret_id" ] || keep "secret_$key" "$secret_id"
+        granted="$granted $secret"
+        say "member secret $secret: granted to $kept, a grant kept from an earlier build"
+      else
+        say "member secret $secret: no grant names it, so $secret_reader does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)"
+      fi
     done
   fi
   for part in $granted_parts; do

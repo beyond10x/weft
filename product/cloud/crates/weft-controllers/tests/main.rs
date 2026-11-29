@@ -4268,7 +4268,7 @@ mod open_scope {
         assert!((200..300).contains(&status), "{status} {plain}");
         let marked: Vec<(String, bool)> = ScopeStorage::list(&process.ports())
             .into_iter()
-            .map(|row| (row.data.name, row.data.platform))
+            .map(|row| (row.data.name, row.data.platform == Some(true)))
             .collect();
         assert_eq!(
             marked.iter().filter(|(_, platform)| *platform).count(),

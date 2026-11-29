@@ -97,8 +97,10 @@ impl Host {
         let ports =
             Ports::open_with_clock(state, clock).map_err(|error| Error(error.to_string()))?;
         ports.set_placement(placement);
-        let (log, notes) = Log::open(log, &ports)
+        let mut notes = weft_impl::storage::upgrade::platform_scope(&ports).map_err(Error)?;
+        let (log, repaired) = Log::open(log, &ports)
             .map_err(|error| Error(format!("control host log {}: {error}", log.display())))?;
+        notes.extend(repaired);
         Ok(Self {
             system: Mutex::new(weft_impl::system(&ports)),
             bindings: Runner::open(&ports),
@@ -111,8 +113,9 @@ impl Host {
         })
     }
 
-    /// What opening repaired, one note each (a cut-off log line dropped, lines the log file
-    /// lacked appended from the state file).
+    /// What opening upgraded and repaired, one note each: the steps of a state upgrade
+    /// ([`weft_impl::storage::upgrade`]), a cut-off log line dropped, lines the log file lacked
+    /// appended from the state file.
     pub fn notes(&self) -> &[String] {
         &self.notes
     }
