@@ -6,6 +6,7 @@ mod cloudspec_goldens;
 mod cloudspec_snippet;
 mod cloudspec_submit;
 mod host_paths;
+mod https;
 mod job_run;
 mod machine_failure;
 mod model_gateway_host;

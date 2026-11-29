@@ -118,6 +118,12 @@ registers the providers listed in the file that `--providers` names:
 is optional for Runpod. The control host reads the file again every second, and a provider removed
 from it is `Retired`.
 
+The control host calls a provider, and the model gateway the address its `--provider` names, over
+`http://` or `https://`. An `https://` server is verified against the host's root certificates
+(`SSL_CERT_FILE` and `SSL_CERT_DIR` when set, else the system's store). A certificate that does not
+verify is refused before the request, and its key, is sent: the provider is `Failing` with the
+reason `unreachable`, and the gateway answers `provider_failed`.
+
 A secret resolves only from the secret store, in the scope `--secret-scope` names
 ([Secrets](#secrets)). While any of its secrets is missing, a provider stays `Registered` with the
 reason `secret-missing`, and the control host never calls it; each Claude member shows its own
