@@ -14,7 +14,7 @@ Domains only: no existing implementation is assumed.
 
 ## Goals, in order
 
-1. GPU cloud: run open models on our own GPUs; no Runpod.
+1. GPU cloud: run open models on our own GPUs, and on what providers such as Runpod contribute: machines (GPU instance types) and offerings (`model_endpoint`), registered through config (the owner's yes of 2026-11-29; `docs/provider-registry.md`).
 2. Deploy a spec: `deploy system.yaml` (an ESS system) and a service runs.
 3. Deploy an agent: `deploy agent.yaml` and a confined agent runs with its
    tools and secrets.

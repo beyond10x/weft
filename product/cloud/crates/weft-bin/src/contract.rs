@@ -6,9 +6,10 @@
 //!   each surface's own document stays at `/openapi/weft-api.json` and
 //!   `/openapi/weft-control.json`;
 //! - `/docs`: both surfaces' documentation, one after the other; each alone at
-//!   `/docs/weft-api` and `/docs/weft-control`. A host started with `--docs-dir` answers `/docs`
-//!   and the rest of `/docs/` with the documentation site instead ([`crate::site`]); those two
-//!   stay here.
+//!   `/docs/weft-api` and `/docs/weft-control`, each domain page alone at its own route; HTML
+//!   for a browser, Markdown for a tool ([`crate::docs`]). A host started with `--docs-dir`
+//!   answers `/docs` and the rest of `/docs/` with the documentation site instead
+//!   ([`crate::site`]); the other routes of [`crate::docs`] stay here.
 //!
 //! The union is made on the first request for it, not when the host starts: the two documents
 //! are about 7 MB of JSON, and parsing, joining and writing them took about 0.6 s of CPU at
@@ -19,6 +20,8 @@
 use std::sync::OnceLock;
 
 use serde_json::{json, Map, Value};
+
+use crate::docs;
 use weft_server::http::{self, Request, Response};
 use weft_server::{weft_api, weft_control};
 
@@ -26,7 +29,6 @@ use weft_server::{weft_api, weft_control};
 #[derive(Default)]
 pub struct Contract {
     union: OnceLock<Result<String, String>>,
-    docs: OnceLock<String>,
 }
 
 impl Contract {
@@ -53,24 +55,14 @@ impl Contract {
             .map_err(String::as_str)
     }
 
-    /// Both surfaces' documentation, one after the other, made once.
-    fn docs(&self) -> &str {
-        self.docs
-            .get_or_init(|| format!("{}\n\n{}", weft_api::DOCS, weft_control::DOCS))
-    }
-
     /// The answer to `request` where its path is one the host answers itself. A union that
     /// cannot be made is answered `500` with the reason.
     pub fn answer(&self, request: &Request) -> Option<Response> {
+        let docs = docs::docs();
         let known = matches!(
             request.path.as_str(),
-            "/openapi.json"
-                | "/openapi/weft-api.json"
-                | "/openapi/weft-control.json"
-                | "/docs"
-                | "/docs/weft-api"
-                | "/docs/weft-control"
-        );
+            "/openapi.json" | "/openapi/weft-api.json" | "/openapi/weft-control.json"
+        ) || docs.serves(&request.path);
         if !known {
             return None;
         }
@@ -84,10 +76,7 @@ impl Contract {
             },
             "/openapi/weft-api.json" => (http::JSON, weft_api::OPENAPI),
             "/openapi/weft-control.json" => (http::JSON, weft_control::OPENAPI),
-            "/docs" => (http::MARKDOWN, self.docs()),
-            "/docs/weft-api" => (http::MARKDOWN, weft_api::DOCS),
-            "/docs/weft-control" => (http::MARKDOWN, weft_control::DOCS),
-            _ => return None,
+            path => docs.answer(path, request)?,
         };
         Some(Response::new(200, content_type, body))
     }

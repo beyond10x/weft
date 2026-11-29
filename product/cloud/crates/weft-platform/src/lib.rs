@@ -1,12 +1,14 @@
 //! weft-platform: the ports through which weft reaches the place it runs, and their adapters
 //! (cloudspec's [`docs/platform-ports.md`](https://github.com/beyond10x/cloudspec/blob/2ed72c2866bbd165da2de75250b2bfcb340a96ae/docs/platform-ports.md)). [`node`] holds the node-layer ports, [`local`] the adapters of
-//! the placement `local`, the only code that names substrate's SDK.
+//! the placement `local`, the only code that names substrate's SDK. [`providers`] holds the provider
+//! registry and its adapters (Runpod), the outside services that contribute machines and offerings.
 
 use std::fmt;
 
 pub mod local;
 pub mod node;
 pub mod ports;
+pub mod providers;
 
 /// The refusals every port shares (cloudspec's [`docs/platform-ports.md`](https://github.com/beyond10x/cloudspec/blob/2ed72c2866bbd165da2de75250b2bfcb340a96ae/docs/platform-ports.md) § 3.4).
 #[derive(Debug, Clone, PartialEq, Eq)]

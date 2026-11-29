@@ -17,6 +17,7 @@ mod placement;
 mod placement_not_served;
 mod plan_apply;
 mod plan_from_source;
+mod providers;
 mod ratchet;
 mod release_later_steps;
 mod release_live;

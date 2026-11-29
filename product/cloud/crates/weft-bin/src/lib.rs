@@ -16,6 +16,8 @@
 //! bindings hold.
 
 pub mod contract;
+pub mod docs;
+pub mod providers;
 pub mod site;
 
 use std::collections::HashMap;

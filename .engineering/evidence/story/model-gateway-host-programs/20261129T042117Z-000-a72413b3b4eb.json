@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T04:21:17Z",
+  "actor": "human:operator",
+  "artifact": "story:model-gateway-host-programs",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#54, merged 2f485ee; main Gate run 46223951704 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46223951704"
+  }
+}

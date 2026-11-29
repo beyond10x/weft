@@ -1,0 +1,584 @@
+//! The provider registry (`story:provider-registry-runpod`, `docs/provider-registry.md`): the
+//! control host reads providers from the file `--providers <file>` names, each starts
+//! Registered, and moves to Ready only when its secret resolves and its check passes. Runpod is
+//! the first adapter.
+//!
+//! No test reaches a network outside loopback. Where Runpod is called, its address is a stub of
+//! this test process on `127.0.0.1` that answers the recorded bodies of `providers/` (the
+//! documented shapes of Runpod's GraphQL API, written by hand: no request went to Runpod to make
+//! them). A test that names no stub names no secret either, so nothing is called.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use weft_bin::providers::{Providers, PATH};
+use weft_platform::providers::{
+    parse_config, NoSecretStore, PlainHttp, Registry, Secret, SecretSource, State,
+};
+use weft_server::http::Request;
+use weft_testkit::http_json;
+use weft_testkit::TempDir;
+
+/// The cluster operator, the one caller the route answers.
+const OPERATOR: &str = "weft.actors.ClusterOperator";
+
+/// The secret name every Runpod entry of these tests names.
+const SECRET_NAME: &str = "runpod-api-key";
+
+/// The value the test secret source holds for it: never in an answer.
+const SECRET_VALUE: &str = "test-value-7f3a9c";
+
+const GPU_TYPES: &str = include_str!("providers/runpod-gpu-types.json");
+const ENDPOINTS: &str = include_str!("providers/runpod-endpoints.json");
+const MYSELF: &str = include_str!("providers/runpod-myself.json");
+const UNAUTHORIZED: &str = include_str!("providers/runpod-unauthorized.json");
+
+/// How long a test waits for the control host to show a state.
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A secret source that holds named values in memory: the test's stand-in for a secret store.
+struct MemorySecrets(Vec<(&'static str, &'static str)>);
+
+impl SecretSource for MemorySecrets {
+    fn resolve(&self, name: &str) -> Option<Secret> {
+        self.0
+            .iter()
+            .find(|(held, _)| *held == name)
+            .map(|(_, value)| Secret::new((*value).to_owned()))
+    }
+}
+
+/// A Runpod config entry whose base URL is `base_url`.
+fn runpod_entry(base_url: &str) -> Value {
+    json!({
+        "name": "runpod",
+        "adapter": "runpod",
+        "contributes": ["machines", "offerings"],
+        "secret": SECRET_NAME,
+        "settings": {"base_url": base_url},
+    })
+}
+
+/// A loopback listener that counts the connections it accepts and answers none of them.
+fn counting_listener() -> (SocketAddr, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("loopback binds");
+    let address = listener.local_addr().expect("an address");
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&count);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            counted.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    (address, count)
+}
+
+/// The Runpod stub: answers the recorded bodies to a request that carries the bearer
+/// `SECRET_VALUE`, and `401` to any other, or to every request when `refuse_all`. Records the
+/// queries it was sent.
+fn runpod_stub(refuse_all: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&queries);
+    let address = http_json::serve("127.0.0.1:0", move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let query = body["query"].as_str().unwrap_or_default().to_owned();
+        seen.lock().expect("the record locks").push(query.clone());
+        let bearer = format!("Bearer {SECRET_VALUE}");
+        if refuse_all || request.header("authorization") != Some(bearer.as_str()) {
+            return recorded(401, UNAUTHORIZED);
+        }
+        if request.method != "POST" || request.path != "/graphql" {
+            return recorded(404, r#"{"error":"not found"}"#);
+        }
+        if query.contains("gpuTypes") {
+            recorded(200, GPU_TYPES)
+        } else if query.contains("endpoints") {
+            recorded(200, ENDPOINTS)
+        } else if query.contains("myself") {
+            recorded(200, MYSELF)
+        } else {
+            recorded(400, r#"{"errors":[{"message":"unknown query"}]}"#)
+        }
+    })
+    .expect("the stub listens");
+    (format!("http://{address}/graphql"), queries)
+}
+
+fn recorded(status: u16, text: &str) -> http_json::Response {
+    let body: Value = serde_json::from_str(text).expect("the recorded body is JSON");
+    http_json::Response::json(status, &body)
+}
+
+/// A registry of `entries` with the secret source `secrets` and the plain HTTP client.
+fn providers(entries: &Value, secrets: Arc<dyn SecretSource>) -> Providers {
+    let configs = parse_config(&entries.to_string()).expect("the config parses");
+    Providers::new(
+        configs,
+        secrets,
+        Arc::new(PlainHttp::new(Duration::from_secs(5))),
+    )
+}
+
+fn test_secrets() -> Arc<dyn SecretSource> {
+    Arc::new(MemorySecrets(vec![(SECRET_NAME, SECRET_VALUE)]))
+}
+
+/// `GET /weft/providers` as `actor`: the status and the JSON body.
+fn read_route(providers: &Providers, actor: Option<&str>) -> (u16, Value) {
+    let mut request = Request {
+        method: "GET".to_owned(),
+        path: PATH.to_owned(),
+        ..Request::default()
+    };
+    if let Some(actor) = actor {
+        request.headers.push((
+            "x-weft-caller".to_owned(),
+            json!({"actor": actor, "caller": {}}).to_string(),
+        ));
+    }
+    let answer = providers.answer(&request, true);
+    assert!(
+        !answer.body.contains(SECRET_VALUE),
+        "the answer carries the secret value: {}",
+        answer.body
+    );
+    let body = serde_json::from_str(&answer.body).unwrap_or(Value::Null);
+    (answer.status, body)
+}
+
+/// The row of `name` in the route's answer.
+fn row<'a>(body: &'a Value, name: &str) -> &'a Value {
+    body["rows"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == json!(name)))
+        .unwrap_or_else(|| panic!("no row {name} in {body}"))
+}
+
+/// Acceptance 2: with the recorded stub and a test secret source, Runpod is Ready and lists its
+/// GPU instance types (device kind, count, memory) and its `model_endpoint` offerings.
+#[test]
+fn runpod_with_a_resolved_secret_and_a_passing_check_is_ready_and_lists_what_it_contributes() {
+    let (base_url, queries) = runpod_stub(false);
+    let providers = providers(&json!([runpod_entry(&base_url)]), test_secrets());
+    providers.refresh();
+
+    let (status, body) = read_route(&providers, Some(OPERATOR));
+    assert_eq!(status, 200, "{body}");
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Ready"), "{runpod}");
+    assert_eq!(runpod["reason"], Value::Null, "{runpod}");
+    assert_eq!(runpod["adapter"], json!("runpod"));
+    assert_eq!(runpod["contributes"], json!(["machines", "offerings"]));
+    assert_eq!(
+        runpod["secret"],
+        json!(SECRET_NAME),
+        "the secret's name, never its value"
+    );
+    assert_eq!(
+        runpod["machines"],
+        json!([
+            {"id": "NVIDIA A100 80GB PCIe", "name": "A100 80GB PCIe", "device_kind": "NVIDIA A100 80GB PCIe", "count": 8, "memory_gb": 80},
+            {"id": "NVIDIA GeForce RTX 4090", "name": "RTX 4090", "device_kind": "NVIDIA GeForce RTX 4090", "count": 8, "memory_gb": 24},
+            {"id": "NVIDIA H100 80GB HBM3", "name": "H100 SXM", "device_kind": "NVIDIA H100 80GB HBM3", "count": 8, "memory_gb": 80},
+        ]),
+        "{runpod}"
+    );
+    assert_eq!(
+        runpod["offerings"],
+        json!([
+            {"contract": "model_endpoint", "id": "vllm-llama3-8b-q7x2", "name": "llama-3-8b-instruct"},
+            {"contract": "model_endpoint", "id": "vllm-qwen25-7b-k3m9", "name": "qwen2.5-7b-instruct"},
+        ]),
+        "{runpod}"
+    );
+    let queries = queries.lock().expect("the record locks");
+    assert!(
+        queries
+            .first()
+            .is_some_and(|query| query.contains("myself")),
+        "the check comes first: {queries:?}"
+    );
+}
+
+/// Acceptance 2: a stub answering `401` makes Runpod Failing; it lists nothing.
+#[test]
+fn runpod_whose_check_is_refused_with_401_is_failing() {
+    let (base_url, queries) = runpod_stub(true);
+    let providers = providers(&json!([runpod_entry(&base_url)]), test_secrets());
+    providers.refresh();
+
+    let (status, body) = read_route(&providers, Some(OPERATOR));
+    assert_eq!(status, 200, "{body}");
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Failing"), "{runpod}");
+    assert_eq!(runpod["reason"], json!("credential-refused"), "{runpod}");
+    assert_eq!(runpod["machines"], json!([]));
+    assert_eq!(runpod["offerings"], json!([]));
+    assert_eq!(
+        queries.lock().expect("the record locks").len(),
+        1,
+        "nothing is listed after a refused check"
+    );
+}
+
+/// A provider whose secret the source does not hold stays Registered with `secret-missing`, and
+/// nothing calls it.
+#[test]
+fn a_secret_the_source_does_not_hold_keeps_runpod_registered_and_uncalled() {
+    let (address, count) = counting_listener();
+    let base_url = format!("http://{address}/graphql");
+    let providers = providers(
+        &json!([runpod_entry(&base_url)]),
+        Arc::new(MemorySecrets(vec![("another-secret", SECRET_VALUE)])),
+    );
+    providers.refresh();
+    let (_, body) = read_route(&providers, Some(OPERATOR));
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Registered"), "{runpod}");
+    assert_eq!(runpod["reason"], json!("secret-missing"), "{runpod}");
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "nothing calls the provider"
+    );
+}
+
+/// Each provider starts Registered: before its first check its reason is `unchecked`.
+#[test]
+fn a_provider_starts_registered_before_its_first_check() {
+    let providers = providers(
+        &json!([runpod_entry("http://127.0.0.1:9/graphql")]),
+        Arc::new(NoSecretStore),
+    );
+    let (_, body) = read_route(&providers, Some(OPERATOR));
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Registered"), "{runpod}");
+    assert_eq!(runpod["reason"], json!("unchecked"), "{runpod}");
+}
+
+/// A provider removed from the config is Retired, and is not called again.
+#[test]
+fn a_provider_removed_from_the_config_is_retired() {
+    let (base_url, queries) = runpod_stub(false);
+    let mut registry = Registry::new(
+        test_secrets(),
+        Arc::new(PlainHttp::new(Duration::from_secs(5))),
+    );
+    registry.apply(parse_config(&json!([runpod_entry(&base_url)]).to_string()).expect("parses"));
+    registry.refresh();
+    assert_eq!(registry.statuses()[0].state, State::Ready);
+    let calls = queries.lock().expect("the record locks").len();
+
+    registry.apply(parse_config("[]").expect("an empty list parses"));
+    registry.refresh();
+    let statuses = registry.statuses();
+    assert_eq!(statuses.len(), 1, "a retired provider is still listed");
+    assert_eq!(statuses[0].state, State::Retired);
+    assert_eq!(statuses[0].reason.as_deref(), Some("removed-from-config"));
+    assert!(statuses[0].machines.is_empty() && statuses[0].offerings.is_empty());
+    assert_eq!(
+        queries.lock().expect("the record locks").len(),
+        calls,
+        "a retired provider is not called"
+    );
+
+    registry.apply(parse_config(&json!([runpod_entry(&base_url)]).to_string()).expect("parses"));
+    assert_eq!(
+        registry.statuses()[0].state,
+        State::Registered,
+        "named again, it starts over"
+    );
+}
+
+/// The route answers the cluster operator only, and only `GET`.
+#[test]
+fn the_route_answers_the_cluster_operator_and_get_only() {
+    let providers = providers(&json!([]), Arc::new(NoSecretStore));
+    let (status, _) = read_route(&providers, None);
+    assert_eq!(status, 403, "no caller");
+    let (status, _) = read_route(&providers, Some("weft.actors.Deployer"));
+    assert_eq!(status, 403, "another actor");
+    let (status, body) = read_route(&providers, Some(OPERATOR));
+    assert_eq!((status, body), (200, json!({"rows": []})));
+
+    let request = Request {
+        method: "POST".to_owned(),
+        path: PATH.to_owned(),
+        headers: vec![(
+            "x-weft-caller".to_owned(),
+            json!({"actor": OPERATOR, "caller": {}}).to_string(),
+        )],
+        ..Request::default()
+    };
+    assert_eq!(providers.answer(&request, true).status, 405);
+    let (status, _) = {
+        let answer = providers.answer(
+            &Request {
+                method: "GET".to_owned(),
+                path: PATH.to_owned(),
+                headers: request.headers.clone(),
+                ..Request::default()
+            },
+            false,
+        );
+        (answer.status, answer.body)
+    };
+    assert_eq!(status, 403, "a build that trusts no header has no caller");
+}
+
+/// The config is a YAML or JSON list; an entry that breaks its shape is refused with the field.
+#[test]
+fn the_config_is_a_yaml_or_json_list_and_a_broken_entry_is_refused() {
+    let yaml = "- name: runpod\n  adapter: runpod\n  contributes: [machines, offerings]\n  secret: runpod-api-key\n  settings:\n    base_url: http://127.0.0.1:9/graphql\n";
+    let from_yaml = parse_config(yaml).expect("YAML parses");
+    let from_json = parse_config(&json!([runpod_entry("http://127.0.0.1:9/graphql")]).to_string())
+        .expect("JSON parses");
+    assert_eq!(from_yaml, from_json);
+    assert_eq!(from_yaml[0].name, "runpod");
+    assert_eq!(from_yaml[0].secret, SECRET_NAME);
+
+    let without_settings = parse_config(
+        "- name: runpod\n  adapter: runpod\n  contributes: [offerings]\n  secret: s\n",
+    )
+    .expect("settings are optional");
+    assert_eq!(without_settings.len(), 1);
+
+    for (text, field) in [
+        ("name: runpod\n", "providers"),
+        ("- adapter: runpod\n  contributes: [machines]\n  secret: s\n", "name"),
+        ("- name: x\n  adapter: nimbus\n  contributes: [machines]\n  secret: s\n", "adapter"),
+        ("- name: x\n  adapter: runpod\n  contributes: []\n  secret: s\n", "contributes"),
+        ("- name: x\n  adapter: runpod\n  contributes: [storage]\n  secret: s\n", "contributes"),
+        ("- name: x\n  adapter: runpod\n  contributes: [machines, machines]\n  secret: s\n", "contributes"),
+        ("- name: x\n  adapter: runpod\n  contributes: [machines]\n", "secret"),
+        ("- name: x\n  adapter: runpod\n  contributes: [machines]\n  secret: s\n  settings:\n    region: eu\n", "settings.region"),
+        ("- name: x\n  adapter: runpod\n  contributes: [machines]\n  secret: s\n  key: abc\n", "key"),
+        ("- name: x\n  adapter: runpod\n  contributes: [machines]\n  secret: s\n- name: x\n  adapter: runpod\n  contributes: [offerings]\n  secret: t\n", "name"),
+        ("[unclosed", "providers"),
+    ] {
+        let refused = parse_config(text).expect_err(text);
+        assert_eq!(refused.field, field, "{text}: {refused}");
+    }
+}
+
+/// The secret type never shows its value.
+#[test]
+fn a_secret_never_shows_its_value() {
+    let secret = Secret::new(SECRET_VALUE.to_owned());
+    assert!(!format!("{secret:?}").contains(SECRET_VALUE));
+    assert!(NoSecretStore.resolve(SECRET_NAME).is_none());
+}
+
+/// The file is read again: changed bytes are applied, a refused file or a file that does not read
+/// keeps what the registry held, and the same refusal is reported once.
+#[test]
+fn a_reload_applies_changed_bytes_and_reports_each_refusal_once() {
+    let dir = TempDir::new();
+    let config = dir.path().join("providers.yaml");
+    write_config(
+        &config,
+        &json!([runpod_entry("http://127.0.0.1:9/graphql")]).to_string(),
+    );
+    let providers = Providers::open(
+        &config,
+        Arc::new(NoSecretStore),
+        Arc::new(PlainHttp::new(Duration::from_secs(5))),
+    )
+    .expect("the file opens");
+    assert_eq!(providers.reload(), Ok(false), "unchanged");
+
+    write_config(&config, "- name: runpod\n  adapter: nimbus\n");
+    let refused = providers.reload().expect_err("a refused file");
+    assert!(
+        refused.contains("--providers") && refused.contains("adapter"),
+        "{refused}"
+    );
+    assert_eq!(
+        providers.reload(),
+        Ok(false),
+        "the same refusal is reported once"
+    );
+    assert_eq!(providers.statuses()[0].state, State::Registered, "kept");
+
+    std::fs::remove_file(&config).expect("the file is removed");
+    assert!(providers.reload().is_err(), "a file that does not read");
+    assert_eq!(
+        providers.reload(),
+        Ok(false),
+        "the same read error is reported once"
+    );
+
+    write_config(&config, "[]");
+    assert_eq!(providers.reload(), Ok(true));
+    assert_eq!(providers.statuses()[0].state, State::Retired);
+}
+
+// The control host binary (the test build), started with `--providers <file>`.
+
+/// The test build of `weft` with `args`, on a state file in `dir`; killed on drop.
+struct Host {
+    child: Child,
+    address: SocketAddr,
+}
+
+impl Host {
+    fn start(dir: &TempDir, args: &[&str]) -> Self {
+        let mut child = Command::new(weft_testkit::control_host_binary())
+            .arg("--state")
+            .arg(dir.path().join("state.db"))
+            .args(["--placement", weft_testkit::PLACEMENT, "--port", "0"])
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the control host starts");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("stdout is piped"))
+            .read_line(&mut line)
+            .expect("stdout reads");
+        let address = line
+            .strip_prefix("listening ")
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|address| address.parse().ok());
+        let Some(address) = address else {
+            let _ = child.kill();
+            let output = child.wait_with_output().expect("the binary ends");
+            panic!(
+                "no listening line ({line:?}): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        Self { child, address }
+    }
+
+    /// `GET /weft/providers` as the cluster operator: the status and the JSON body.
+    fn providers(&self) -> (u16, Value) {
+        let mut stream = TcpStream::connect(self.address).expect("the host accepts");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("a read timeout");
+        let caller = json!({"actor": OPERATOR, "caller": {}});
+        write!(
+            stream,
+            "GET {PATH} HTTP/1.1\r\nHost: weft\r\nX-Weft-Caller: {caller}\r\nConnection: close\r\n\r\n"
+        )
+        .expect("the request is sent");
+        let mut answer = String::new();
+        stream
+            .read_to_string(&mut answer)
+            .expect("the answer reads");
+        let (head, body) = answer.split_once("\r\n\r\n").expect("a head");
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .expect("a status");
+        (status, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    /// The route's answer once the row of `name` satisfies `done`; panics after [`WAIT`].
+    fn wait_for(&self, name: &str, done: impl Fn(&Value) -> bool) -> Value {
+        let start = Instant::now();
+        loop {
+            let (status, body) = self.providers();
+            assert_eq!(status, 200, "{body}");
+            if done(row(&body, name)) {
+                return body;
+            }
+            assert!(start.elapsed() < WAIT, "{name} never got there: {body}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn write_config(path: &Path, text: &str) {
+    std::fs::write(path, text).expect("the config is written");
+}
+
+/// Acceptance 1: a control host started with a config that names Runpod and no secret store
+/// shows Runpod Registered with `secret-missing`, and no request leaves the process: Runpod's
+/// address is a loopback listener of this test that counts what reaches it.
+#[test]
+fn a_control_host_with_runpod_and_no_secret_store_shows_it_registered_with_secret_missing() {
+    let dir = TempDir::new();
+    let (address, count) = counting_listener();
+    let config = dir.path().join("providers.yaml");
+    write_config(
+        &config,
+        &format!(
+            "- name: runpod\n  adapter: runpod\n  contributes: [machines, offerings]\n  secret: {SECRET_NAME}\n  settings:\n    base_url: http://{address}/graphql\n"
+        ),
+    );
+    let host = Host::start(&dir, &["--providers", config.to_str().expect("UTF-8")]);
+    let body = host.wait_for("runpod", |row| row["reason"] != json!("unchecked"));
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Registered"), "{runpod}");
+    assert_eq!(runpod["reason"], json!("secret-missing"), "{runpod}");
+    assert_eq!(runpod["contributes"], json!(["machines", "offerings"]));
+    assert_eq!(runpod["machines"], json!([]));
+    assert_eq!(runpod["offerings"], json!([]));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "no request left the process"
+    );
+
+    // Removed from the file, the provider is Retired.
+    write_config(&config, "[]\n");
+    host.wait_for("runpod", |row| row["state"] == json!("Retired"));
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "no request left the process"
+    );
+}
+
+/// A host started without `--providers` lists none; a config the host cannot read is refused
+/// before it listens (exit 2), with the field in the message.
+#[test]
+fn a_host_without_providers_lists_none_and_a_broken_config_is_refused() {
+    let dir = TempDir::new();
+    let host = Host::start(&dir, &[]);
+    assert_eq!(host.providers(), (200, json!({"rows": []})));
+    drop(host);
+
+    let other = TempDir::new();
+    let config = other.path().join("providers.json");
+    write_config(
+        &config,
+        r#"[{"name": "runpod", "adapter": "runpod", "contributes": ["gpus"], "secret": "s"}]"#,
+    );
+    let output = Command::new(weft_testkit::control_host_binary())
+        .arg("--state")
+        .arg(other.path().join("state.db"))
+        .args(["--placement", weft_testkit::PLACEMENT, "--port", "0"])
+        .arg("--providers")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .output()
+        .expect("the binary runs");
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--providers") && stderr.contains("contributes"),
+        "{stderr}"
+    );
+    assert!(output.stdout.is_empty(), "it never listened");
+}
