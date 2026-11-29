@@ -379,6 +379,93 @@ fn claude_offerings_list_the_hosted_models_as_model_endpoints() {
 
 /// The config of a claude entry: what it contributes and its settings are checked at parse, each
 /// refusal naming its field.
+/// `story:claude-member-secrets` outcome 2: a member may name an account instead of a secret
+/// (`{account, models, cap}`); its secret is `claude-<account>`, its member ids
+/// `claude-<account>.<model>`, and the secret is one the provider manages
+/// ([`weft_platform::providers::ProviderConfig::managed_secrets`]). A member that names `secret`
+/// keeps working and is managed by no provider. The labels are made up.
+#[test]
+fn a_member_named_by_account_has_the_managed_secret_claude_account() {
+    let parsed = parse_config(
+        &json!([claude_entry(
+            &["credentials"],
+            &json!({"settings": {"members": [
+                {"account": "acct0", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2},
+                {"secret": "claude-token-b", "model": "claude-opus-5-5", "cap": 1},
+            ]}})
+        )])
+        .to_string(),
+    )
+    .expect("a member named by account parses");
+    let members: Vec<(String, String, String, Option<String>)> = parsed[0]
+        .members()
+        .into_iter()
+        .map(|member| {
+            (
+                member.member_id,
+                member.secret,
+                member.model,
+                member.account,
+            )
+        })
+        .collect();
+    let owned = |id: &str, secret: &str, model: &str, account: Option<&str>| {
+        (
+            id.to_owned(),
+            secret.to_owned(),
+            model.to_owned(),
+            account.map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        members,
+        vec![
+            owned(
+                "claude-acct0.claude-opus-5-5",
+                "claude-acct0",
+                "claude-opus-5-5",
+                Some("acct0")
+            ),
+            owned(
+                "claude-acct0.claude-haiku-5-5",
+                "claude-acct0",
+                "claude-haiku-5-5",
+                Some("acct0")
+            ),
+            owned("claude-token-b", "claude-token-b", "claude-opus-5-5", None),
+        ]
+    );
+    assert_eq!(parsed[0].managed_secrets(), vec!["claude-acct0".to_owned()]);
+    assert_eq!(
+        parsed[0].secret_names(),
+        vec!["claude-acct0".to_owned(), "claude-token-b".to_owned()]
+    );
+
+    // The route names the member's account beside its secret, and whether the provider manages it.
+    let shown = read_route(&providers(&json!(parsed_entries(&parsed)), Vec::new()), &[]);
+    let row = row(&shown, "claude");
+    assert_eq!(row["members"][0]["account"], json!("acct0"), "{row}");
+    assert_eq!(row["members"][0]["managed"], json!(true), "{row}");
+    assert_eq!(row["members"][2]["account"], Value::Null, "{row}");
+    assert_eq!(row["members"][2]["managed"], json!(false), "{row}");
+}
+
+/// The entries of `parsed` as JSON again, for [`providers`].
+fn parsed_entries(parsed: &[weft_platform::providers::ProviderConfig]) -> Vec<Value> {
+    parsed
+        .iter()
+        .map(|config| {
+            json!({
+                "name": config.name,
+                "adapter": config.adapter,
+                "contributes": config.contributes.iter().map(|c| c.name()).collect::<Vec<_>>(),
+                "secret": config.secret,
+                "settings": config.settings,
+            })
+        })
+        .collect()
+}
+
 #[test]
 fn a_claude_entry_is_checked_at_parse() {
     let parsed = parse_config(
@@ -458,6 +545,54 @@ fn a_claude_entry_is_checked_at_parse() {
                 &json!({"settings": {"members": [{"secret": "a", "models": ["m", "m"], "cap": 1}]}}),
             ),
             "settings.members[0].models[1]",
+            vec!["twice"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"secret": "a", "account": "acct0", "model": "m", "cap": 1}]}}),
+            ),
+            "settings.members[0].account",
+            vec!["either secret or account"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"model": "m", "cap": 1}]}}),
+            ),
+            "settings.members[0].secret",
+            vec!["secret or account"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"account": "Acct_0", "model": "m", "cap": 1}]}}),
+            ),
+            "settings.members[0].account",
+            vec!["DNS label"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"account": "-acct", "model": "m", "cap": 1}]}}),
+            ),
+            "settings.members[0].account",
+            vec!["DNS label"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"account": "a".repeat(57), "model": "m", "cap": 1}]}}),
+            ),
+            "settings.members[0].account",
+            vec!["DNS label"],
+        ),
+        (
+            claude_entry(
+                &["credentials"],
+                &json!({"settings": {"members": [{"account": "acct0", "model": "m", "cap": 1}, {"secret": "claude-acct0", "model": "n", "cap": 1}]}}),
+            ),
+            "settings.members[1].secret",
             vec!["twice"],
         ),
         (

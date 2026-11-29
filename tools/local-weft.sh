@@ -100,7 +100,8 @@
 #              --providers), and each member of a provider there that contributes credentials
 #              is added to the copied members file, once per model it serves, with its
 #              provider_id (the provider's name), member_id (its secret; with models,
-#              <secret>.<model> for each), secret, model and cap, and printed; the pool
+#              <secret>.<model> for each), secret (claude-<account> for a member named by
+#              account), model and cap, and printed; the pool
 #              adds the file's members at its start (AddMember). When the providers file names a
 #              pod in a runpod entry's settings.pods, the entry's secret is added to the
 #              submission as a grant to $secret_reader as the variable the gateway reads it from
@@ -112,12 +113,14 @@
 #              is made in the platform's scope without a value as a Platform secret when the scope
 #              has none of that name (CreateSecret, backend cluster-store); its identity is
 #              written to tenant.env (secret_<name>, - as _) and not sent again. The apply grants
-#              it from the submission: this script sends no GrantSecret. A member's secret that no
-#              grant of the submission names is printed with the Active grant it holds (one an
-#              earlier build sent, kept by the state upgrade of the control host), whose new
-#              value starts the part again like a granted secret's, or as not granted:
-#              $secret_reader does not get it (cloudspec 6be94bc grants it through
-#              DeliverMemberSecret, which weft does not accept yet). Then the first environment
+#              it from the submission: this script sends no GrantSecret. A member's secret is
+#              granted by the control host itself (story claude-member-secrets: weft-control's
+#              GrantPlatformSecret to the part $secret_reader once the platform's scope holds the
+#              secret, which it makes for a member named by account): it is printed with the
+#              Active grant it holds, whose new value starts the part again like a granted
+#              secret's, or as not granted yet (the control host grants it once the secret exists
+#              and $secret_reader is defined; the next apply starts $secret_reader with it).
+#              This script sends no grant of it. Then the first environment
 #              file of each granted part (the architecture's, with ${home} as $HOME) must not
 #              exist: weft writes the granted values into a file it makes, mode 0600, for each
 #              start, and removes it after; an existing file is refused (exit 1) and named.
@@ -824,7 +827,8 @@ trust_domain_step() {
 # member_id the member's secret (with models, <secret>.<model> for each), secret the member's
 # secret, the model and cap, provider_id the provider's name, unless the file names that member
 # already. The pool adds the members of that file at its start (AddMember), with their
-# provider_id, so a pool that starts again holds them again; grant_steps grants their secrets.
+# provider_id, so a pool that starts again holds them again; the control host grants their
+# secrets.
 provider_members() {
   members=$work/$stem.members.json
   [ -f "$members" ] || return 0
@@ -832,10 +836,11 @@ provider_members() {
   added=$(jq -c --slurpfile p "$dir/providers.json" '(map(.member_id)) as $ids
     | [$p[0][] | select(any(.contributes[]?; . == "credentials")) | .name as $id
       | (.settings.members // [])[] | . as $m
-      | (if has("models") then .models[] | {member_id: "\($m.secret).\(.)", model: .}
-         else {member_id: .secret, model} end)
+      | ($m.secret // "claude-\($m.account)") as $secret
+      | (if has("models") then .models[] | {member_id: "\($secret).\(.)", model: .}
+         else {member_id: $secret, model} end)
       | select(.member_id as $s | $ids | index($s) | not)
-      | {member_id, secret: $m.secret, model, cap: $m.cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
+      | {member_id, secret: $secret, model, cap: $m.cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
     "$members" 2> /dev/null) || fail "$members or $dir/providers.json is no JSON list"
   [ "$added" != '[]' ] || return 0
   jq -c --argjson a "$added" '. + $a' "$members" > "$members.new" && mv -f "$members.new" "$members" ||
@@ -883,9 +888,10 @@ EOF
 # each made once without a value as a Platform secret of the platform's scope (tenant.env); the
 # apply grants them (weft-bin's cloudspec_apply), so this script sends no GrantSecret. Then the
 # first environment file of each granted part must not exist. A member's secret of the members
-# file that no part is granted is named with the Active grant it holds from an earlier build, and
-# counts as granted, or as not granted: the gateway does not get it. The secrets in $granted, the
-# granted parts in $granted_parts.
+# file that no part of the submission is granted is the control host's to grant (weft-control's
+# GrantPlatformSecret, story claude-member-secrets): named with the Active grant it holds, and
+# counted as granted, or as not granted yet. The secrets in $granted, the granted parts in
+# $granted_parts.
 grant_steps() {
   granted= granted_parts=
   grants=$(json '.architecture.parts | to_entries[] | .key as $part | (.value.grants // [])[] | "\($part) \(.secret) \(.target)"' "$submitted")
@@ -939,9 +945,9 @@ EOF
         key=$(printf '%s' "$secret" | tr '-' '_')
         [ "$(have "secret_$key")" = "$secret_id" ] || keep "secret_$key" "$secret_id"
         granted="$granted $secret"
-        say "member secret $secret: granted to $kept, a grant kept from an earlier build"
+        say "member secret $secret: granted to $kept"
       else
-        say "member secret $secret: no grant names it, so $secret_reader does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)"
+        say "member secret $secret: not granted yet: the control host grants it to $secret_reader once the platform's scope holds it and $secret_reader is defined, and the next apply starts $secret_reader with it"
       fi
     done
   fi

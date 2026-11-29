@@ -341,8 +341,10 @@ fn the_schema_copy_matches_its_lock_at_the_pin() {
 /// 6): before it listens it writes, on standard error, one `cloudspec-step-refusal/1` line for
 /// each level step of the component `build-pool` (weft runs no build pool), each valid under the
 /// schema, and one `weft-not-run/1` line for each block member it does not run that the step
-/// record cannot name: the component `build-pool` and its time step `MarkDue`, the trace streams
-/// and the telemetry declarations. The commands of both are not served: no component of
+/// record cannot name: the component `build-pool` and its time step `MarkDue`, the trace streams,
+/// the telemetry declarations and the member deliveries of `cloud.credentials`, whose two grant
+/// steps weft-control runs over the members of its providers file instead
+/// (`story:claude-member-secrets`). The commands of both are not served: no component of
 /// `ess/components.yaml` accepts them, so the control host has no route for `OpenPool` or
 /// `OpenTraceStream` (`404`).
 #[test]
@@ -452,6 +454,7 @@ fn the_control_host_lists_the_steps_and_blocks_it_does_not_run() {
             ("cloud.builds", "weft.builds.MarkDue"),
             ("cloud.observability", "weft.observability.TraceStream"),
             ("cloud.observability", "telemetry"),
+            ("cloud.credentials", "weft.credentials.MemberDelivery"),
         ]
     );
 }

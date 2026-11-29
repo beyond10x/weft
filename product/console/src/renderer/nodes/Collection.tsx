@@ -49,15 +49,17 @@ function openAction(actions: Action[] | undefined): Action | undefined {
   return actions?.find((a) => a.navigate && (a.name === 'open' || !a.does));
 }
 
-export function Collection({ node, scope, title, report }: { node: Obj; scope: Scope; title?: string; report?: (r: RowsReport) => void }) {
+export function Collection({ node, scope, title, report, pick }: { node: Obj; scope: Scope; title?: string; report?: (r: RowsReport) => void; pick?: (rows: Json[]) => Json[] }) {
   const read = useRead(node.reads, scope);
+  // A host that stands in for a collection (src/hosts) picks and extends the rows before the filter.
+  const picked = useMemo(() => (pick ? pick(read.rows) : read.rows), [read.rows, pick]);
   const columns: Field[] = Array.isArray(node.columns) ? node.columns : [];
   const shownCols = columns.filter((c) => !c.visible || c.visible.includes('row.') || holds(c.visible, scope));
   const labels = useLabelMaps(columns, scope.params);
   const filtered = useMemo(
-    () => (node.reads?.filter ? read.rows.filter((row) => holds(node.reads.filter, { ...scope, row })) : read.rows),
+    () => (node.reads?.filter ? picked.filter((row) => holds(node.reads.filter, { ...scope, row })) : picked),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [read.rows, node.reads?.filter, JSON.stringify(scope.state), JSON.stringify(scope.params)],
+    [picked, node.reads?.filter, JSON.stringify(scope.state), JSON.stringify(scope.params)],
   );
   const [sort, setSort] = useState<{ by?: string; dir: 'asc' | 'desc' }>({ by: node.sort?.by, dir: node.sort?.dir ?? 'asc' });
   const sorted = useMemo(() => {
