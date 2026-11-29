@@ -38,7 +38,10 @@
 # identity to tenant.env, and names each member's secret no grant names once (claude-token-a/b/c);
 # a second apply sends none of them and adds no member again; an Enabled
 # version entered since applies the same file again, and one already applied does not; an
-# existing environment file of gateway refuses the apply. No apply starts or stops a unit (the
+# existing environment file of gateway refuses the apply. A providers file whose runpod entry
+# names a pod adds the grant of runpod-api-key to gateway as RUNPOD_API_KEY to the submission,
+# makes that secret once and applies the changed submission; one with no pod adds none (story
+# runpod-key-to-gateway). No apply starts or stops a unit (the
 # control host has no --secret-scope since cloudspec 7cc0c24); a part of the applied release whose
 # instance failed applies the same file again (story state-upgrade-and-restart). probe sends the
 # gateway's POST /probe for each listed model or the one given, prints status, route, member and
@@ -64,6 +67,7 @@ printf '%s\n' '[{"name": "runpod", "adapter": "runpod", "contributes": ["machine
   {"secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4},
   {"secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4},
   {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2}]}}]' > "$fx/providers.json"
+local_providers=$fx/providers.json
 # A PATH with no ollama: the tools the script runs before step 0 of apply, and nothing else.
 for tool in dirname basename id grep cat sed; do
   ln -s "$(command -v "$tool")" "$fx/bare/$tool"
@@ -102,7 +106,7 @@ run() {
   shift 2
   cases=$((cases + 1))
   (cd "$root" && PATH="$path" WEFT_LOCAL_DIR="$fx/state" WEFT_LOCAL_PORT="$port" \
-    WEFT_LOCAL_PROVIDERS="$fx/providers.json" \
+    WEFT_LOCAL_PROVIDERS="$local_providers" \
     OLLAMA_MODELS="$store" "$script" "$@") > "$fx/out" 2> "$fx/err"
   code=$?
   out=$(cat "$fx/out")
@@ -335,6 +339,10 @@ for want in '"scope": "Platform"' '"name": "model-credential-a"' '"name": "model
   has "the secrets" "$want" "$made"
 done
 lacks "the secrets" "claude-token" "$made"
+# The runpod entry names no pod: no grant of its key (story runpod-key-to-gateway).
+lacks "the secrets" "runpod-api-key" "$made"
+lacks "the first apply" "runpod-api-key" "$out"
+lacks "the first apply" "RUNPOD_API_KEY" "$(cat "$state/apply/model-gateway-host.submission.json")"
 has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
 for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 secret_model_credential_b=sec-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
@@ -397,6 +405,41 @@ run "an apply on an upgraded state" 0 apply "$architecture" "$binding" && {
 [ "$(sent GrantSecret)" = 0 ] || { echo "FAIL: the apply on an upgraded state sent GrantSecret"; fail=1; }
 has "an apply on an upgraded state" "SecretVersions?secret_id=sec-ca" "$(cat "$fx/calls")"
 answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
+
+# story runpod-key-to-gateway: a providers file whose runpod entry names a pod gives the gateway
+# the grant of the entry's secret runpod-api-key as RUNPOD_API_KEY in the submission it applies,
+# beside the grants cloudspec wrote; the secret is made once as a Platform secret and no grant is
+# sent (the apply grants it), and the changed submission is applied, so the gateway starts again
+# with it. One whose runpod entry names no pod (pods empty) gives none. Names only, never a value.
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1"}], "scale_down": {"enabled": true, "idle_seconds": 900}}}' \
+  "$fx/providers.json" > "$fx/providers-pods.json"
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": []}}' \
+  "$fx/providers.json" > "$fx/providers-no-pods.json"
+local_providers=$fx/providers-pods.json
+: > "$fx/calls"
+run "an apply with a pod named" 0 apply "$architecture" "$binding" && {
+  has "an apply with a pod named" "secret runpod-api-key: the submission grants it to gateway as RUNPOD_API_KEY" "$out"
+  has "an apply with a pod named" "secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A" "$out"
+  has "an apply with a pod named" "applied: release r-2" "$out"
+  lacks "an apply with a pod named" "not submitted again" "$out"
+}
+pod_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("MODEL"))]' \
+  "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
+[ "$pod_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"model-credential-a","target":"MODEL_CREDENTIAL_A"},{"mode":"EnvVar","pin":"Latest","secret":"model-credential-b","target":"MODEL_CREDENTIAL_B"},{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"}]' ] ||
+  { echo "FAIL: an apply with a pod named: the gateway's grants are $pod_grants"; fail=1; }
+for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod named sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+has "an apply with a pod named" '"name": "runpod-api-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
+grep -qx secret_runpod_api_key=sec-1 "$state/tenant.env" || { echo "FAIL: tenant.env has no line secret_runpod_api_key=sec-1"; fail=1; }
+has "an apply with a pod named" "--data-binary @$state/apply/model-gateway-host.submission.json" "$(grep '/cloudspec/submissions' "$fx/calls")"
+local_providers=$fx/providers-no-pods.json
+: > "$fx/calls"
+run "an apply with no pod named" 0 apply "$architecture" "$binding" && lacks "an apply with no pod named" "runpod-api-key" "$out"
+lacks "an apply with no pod named" "RUNPOD_API_KEY" "$(cat "$state/apply/model-gateway-host.submission.json")"
+[ "$(sent CreateSecret)" = 0 ] || { echo "FAIL: the apply with no pod named sent CreateSecret"; fail=1; }
+local_providers=$fx/providers.json
 
 mkdir -p "$fx/home/.config/model-gateway"
 : > "$fx/home/.config/model-gateway/credentials.env"
