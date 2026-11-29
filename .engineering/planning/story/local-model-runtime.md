@@ -18,7 +18,7 @@ scope:
   path: tests/fixtures/cloudspec/
 - confidence: cited
   path: website/docs/run/
-revision: 5
+revision: 6
 ---
 ## Found
 
@@ -39,6 +39,17 @@ models needs no credential.
 3. The first real run on this host is planned, submitted and applied through weft: `local-models`,
    the pool and the gateway start as host processes. A model request through the gateway to a
    local model returns an answer.
+4. The credential-pool program follows cloudspec's session end, shipped in the same cloudspec
+   change (unit session-end, 3834934). The changes:
+   - `BindSession` takes `used_at`.
+   - `EndSession {session_id, member_id, tokens_spent, invocations_spent}` moves Bound to Ended,
+     lowers the member's `live` by 1 and its `remaining` by tokens_spent, and refuses a session bound
+     to another member with `NotBound`.
+   - `ExpireSession {session_id, member_id}` refuses `NotIdle` when `used_at` is less than 30 minutes
+     ago.
+   - Sessions carry `used_at`, `tokens_spent` and `invocations_spent`.
+   The gateway ends each session with `EndSession` after a call and no longer uses RecordLimit for
+   that.
 
 ## Scope
 
