@@ -18,9 +18,10 @@
 //! 1. Managed secrets: each member named by account (`{account: "<label>", ...}`, its secret
 //!    `claude-<label>`) whose secret the platform's scope does not hold gets it:
 //!    `weft.secrets.CreateSecret` of a `Platform` secret with no value, backend
-//!    [`crate::secrets::BACKEND`], as `weft.actors.ControlPlane` acting in that scope. The
-//!    operator enters the value with `weft secret set`, as for any secret. A secret of that name
-//!    that exists already, made by hand or by an earlier load, is used as it is.
+//!    [`crate::secrets::BACKEND`], `managed_by` the provider's name, as `weft.actors.ControlPlane`
+//!    acting in that scope. The operator enters the value with `weft secret set`, as for any
+//!    secret. A secret of that name that exists already, made by hand or by an earlier load, is
+//!    used as it is: one made by hand stays without `managed_by`.
 //! 2. Revoke (cloudspec's `RetiredGrants` -> `weft.secrets.RevokePlatformGrant`): each grant this
 //!    step wrote ([`weft_impl::member_grants`]) whose secret no member of the file names any more
 //!    is revoked while it is `Active`; its row is dropped once the grant is not `Active`.
@@ -35,11 +36,13 @@
 //! ([`weft_controllers::waits`]). A member's provider need not be Ready: the grant names the
 //! secret, and a start delivers it once it has a value.
 //!
-//! `managed by`: cloudspec's `weft.secrets.Secret` has no field that says which provider manages
-//! a secret, so it is not stored: [`managed`] derives it from the providers file, and `GET
-//! /weft/managed-secrets` ([`answer`]) lists `{"rows": [{"name", "managed_by"}]}`, the secrets the
-//! file's members name by account and the provider of each, for the cluster operator and for a
-//! caller acting in the platform's scope (`403` for any other). Names only, never a value.
+//! `managed_by`: the field of `weft.secrets.Secret` (cloudspec 5535eb3,
+//! `story:cloudspec-pin-5535eb3`) that names the provider that made a secret; only
+//! `CreateSecret` sets it, and the providers file is not read for it. `GET
+//! /weft/managed-secrets` ([`answer`]) lists `{"rows": [{"name", "managed_by"}]}`, the rows of
+//! the view `weft.secrets.Secrets` of the platform's scope that are not `Deleted` and name a
+//! provider, for the cluster operator and for a caller acting in the platform's scope (`403` for
+//! any other). Names only, never a value.
 
 use std::sync::Mutex;
 
@@ -81,7 +84,8 @@ pub struct MemberSecret {
     pub secret: String,
     /// The provider whose member names it.
     pub provider: String,
-    /// Whether the member names it by account, so the provider manages it.
+    /// Whether the member names it by account, so the control host makes it, managed by the
+    /// provider, when the platform's scope has none of that name.
     pub managed: bool,
 }
 
@@ -108,15 +112,6 @@ pub fn member_secrets(statuses: &[ProviderStatus]) -> Vec<MemberSecret> {
         }
     }
     found
-}
-
-/// The secrets of `members` a provider manages, `(name, provider)`.
-pub fn managed(members: &[MemberSecret]) -> Vec<(String, String)> {
-    members
-        .iter()
-        .filter(|member| member.managed)
-        .map(|member| (member.secret.clone(), member.provider.clone()))
-        .collect()
 }
 
 /// The variable the gateway reads the secret `secret` from: its name in capitals, `-` as `_`.
@@ -228,7 +223,7 @@ pub fn run(unit: &mut Unit<'_>, ports: &Ports, members: &[MemberSecret]) {
             }
             let input = json!({
                 "scope_id": platform.0 .0, "scope": "Platform", "path": null,
-                "name": member.secret, "backend_id": backend_id,
+                "name": member.secret, "backend_id": backend_id, "managed_by": member.provider,
             });
             let outcome = send(
                 unit,
@@ -352,14 +347,31 @@ pub fn run(unit: &mut Unit<'_>, ports: &Ports, members: &[MemberSecret]) {
     }
 }
 
+/// The secrets of the platform's scope of `ports` a provider manages, `(name, provider)` by name:
+/// the rows of `weft.secrets.Secrets` for that scope that are not `Deleted` and whose
+/// `managed_by` names a provider.
+pub fn managed(ports: &Ports) -> Vec<(String, String)> {
+    let Some(platform) = crate::secrets::platform_scope(ports) else {
+        return Vec::new();
+    };
+    let mut rows: Vec<(String, String)> = SecretStorage::list(ports)
+        .into_iter()
+        .filter(|row| row.data.scope_id == platform && row.state != SecretState::Deleted)
+        .filter_map(|row| {
+            let provider = row
+                .data
+                .managed_by
+                .filter(|provider| !provider.is_empty())?;
+            Some((row.data.name.0, provider))
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
 /// The answer to a request on [`PATH`], as the caller [`crate::authenticate`] finds with
-/// `trust_callers`, over the members `members` hold and the platform's scope of `ports`.
-pub fn answer(
-    ports: &Ports,
-    members: &Members,
-    request: &Request,
-    trust_callers: bool,
-) -> Response {
+/// `trust_callers`, over the secrets of the platform's scope of `ports` ([`managed`]).
+pub fn answer(ports: &Ports, request: &Request, trust_callers: bool) -> Response {
     if request.method != "GET" {
         return http::method_not_allowed("GET");
     }
@@ -373,7 +385,7 @@ pub fn answer(
             &format!("not granted: only weft.actors.ClusterOperator or a caller acting in the platform's scope reads {PATH}"),
         );
     }
-    let rows: Vec<Value> = managed(&members.get().unwrap_or_default())
+    let rows: Vec<Value> = managed(ports)
         .into_iter()
         .map(|(name, provider)| json!({"name": name, "managed_by": provider}))
         .collect();

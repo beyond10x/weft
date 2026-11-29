@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "8e10e5411472adaf15dc3fafebe5159bbc4a5fa74e36f86fcd9a1d998bc708b8",
+  "after": "23bac8d48388f75a2309aed6c99b3c00a79d0426ce343565158ccdaa9da5d77d",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
@@ -247,6 +247,7 @@
     "entity/weft.scheduling.SchedulingRequest/field-removed/formation_id",
     "entity/weft.scheduling.SchedulingRequest/field-removed/tenant_id",
     "entity/weft.scheduling.SchedulingRequest/relations-changed",
+    "entity/weft.secrets.Secret/field-added/managed_by",
     "entity/weft.secrets.Secret/field-added/path",
     "entity/weft.secrets.Secret/field-added/scope_id",
     "entity/weft.secrets.Secret/field-removed/account_id",
@@ -1064,6 +1065,7 @@
     "command/weft.secrets.AddSecretVersion/outcome-removed/not-callers-account",
     "command/weft.secrets.AddSecretVersion/outcome-removed/secret-of-other-account",
     "command/weft.secrets.AddSecretVersion/outcome-sets-changed/added",
+    "command/weft.secrets.CreateSecret/input-added/managed_by",
     "command/weft.secrets.CreateSecret/input-added/path",
     "command/weft.secrets.CreateSecret/input-added/scope_id",
     "command/weft.secrets.CreateSecret/input-removed/account_id",
@@ -1786,6 +1788,7 @@
     "view/weft.scheduling.UnschedulableRequests/field-removed/tenant_id",
     "view/weft.secrets.SecretVersions/field-added/backend_id",
     "view/weft.secrets.SecretVersions/field-added/disable_after",
+    "view/weft.secrets.Secrets/field-added/managed_by",
     "view/weft.secrets.Secrets/field-added/path",
     "view/weft.secrets.Secrets/field-added/scope_id",
     "view/weft.secrets.Secrets/field-removed/account_id",

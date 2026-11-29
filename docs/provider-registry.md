@@ -347,15 +347,20 @@ A member may name an account label instead of a secret:
 ```
 
 Its secret is `claude-<account>`. The control host creates that secret once, as a `Platform`
-secret of the platform's scope with no value (`weft.secrets.CreateSecret` as
-`weft.actors.ControlPlane`). If a secret of that name already exists, it is used as it is. The
-operator enters the value as for any secret. The provider manages the secret. `GET
-/weft/managed-secrets` lists the managed secrets as `{"rows": [{"name": "claude-acct0",
-"managed_by": "claude"}]}`, for `weft.actors.ClusterOperator` and for a caller acting in the
-platform's scope. Every other caller gets `403`. The list holds names only, never a value. The
-secrets page of the account console hides these secrets until **Show managed secrets** is on, and
-then names the provider of each under Managed by. `tools/local-weft.sh apply` adds an account
-member to the pool's members file with the secret `claude-<account>`.
+secret of the platform's scope with no value and `managed_by` set to the provider's name
+(`weft.secrets.CreateSecret` as `weft.actors.ControlPlane`). If a secret of that name already
+exists, it is used as it is; a secret the operator made has no `managed_by` and stays so. The
+operator enters the value as for any secret. `managed_by` is a field of `weft.secrets.Secret`
+(cloudspec 5535eb3): only `CreateSecret` sets it, no command changes it, and the view
+`weft.secrets.Secrets` shows it. weft does not derive it from the providers file. `GET
+/weft/managed-secrets` lists the secrets of the platform's scope that are not `Deleted` and whose
+`managed_by` names a provider, as `{"rows": [{"name": "claude-acct0", "managed_by": "claude"}]}`,
+for `weft.actors.ClusterOperator` and for a caller acting in the platform's scope. Every other
+caller gets `403`. The list holds names only, never a value. A secret stays listed after its
+member leaves the file. The secrets page of the account console reads `managed_by` from the rows
+of `weft.secrets.Secrets`, hides these secrets until **Show managed secrets** is on, and then names
+the provider of each under Managed by. `tools/local-weft.sh apply` adds an account member to the
+pool's members file with the secret `claude-<account>`.
 
 ## Route
 
@@ -368,15 +373,15 @@ member to the pool's members file with the secret `claude-<account>`.
 ```
 
 A claude row of `credentials` lists its members, each with `member_id`, `secret`, `model`, `cap`,
-`state`, `reason`, `account` (the label, or `null`) and `managed` (`true` for a member named by
-account). `secret` is `null` when the entry names none:
+`state`, `reason` and `account` (the label, or `null`). Whether a provider manages a secret is the
+secret's `managed_by`, not a member's field. `secret` is `null` when the entry names none:
 
 ```json
 {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "secret": null,
  "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [],
  "members": [{"member_id": "claude-token-a", "secret": "claude-token-a",
    "model": "claude-sonnet-4-5", "cap": 4, "state": "Registered", "reason": "secret-missing",
-   "account": null, "managed": false}]}
+   "account": null}]}
 ```
 
 It answers only the caller `weft.actors.ClusterOperator` (`403` for any other caller and for no
@@ -402,10 +407,6 @@ operation.
   `provider_id` (the provider's name), and pool and gateway read this file with `--providers`
   (`story:provider-members-in-pool`). The pool takes a provider of the file as Ready; the
   registry's state does not reach it.
-- OPEN: `managed_by` ([Member secrets](#member-secrets)). cloudspec's `weft.secrets.Secret` has
-  no field that names the provider that manages a secret. weft therefore derives it from the
-  providers file and does not store it. The field is asked of cloudspec: an optional `managed_by`
-  on `Secret`, an input of `CreateSecret`, and a column of the view `Secrets`.
 - OPEN: whether Runpod's GraphQL API takes the key as a bearer header for these queries. Runpod
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.

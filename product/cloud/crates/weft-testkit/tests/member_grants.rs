@@ -317,3 +317,84 @@ fn a_member_named_by_account_makes_one_managed_secret_once() {
     assert_eq!(platform_secrets(&w, "claude-acct0").len(), 1);
     assert_eq!(created(&w), 1, "the second load makes no secret");
 }
+
+/// The one row of the `Platform` secret `name`.
+fn platform_secret(w: &World, name: &str) -> Value {
+    let held = platform_secrets(w, name);
+    assert_eq!(held.len(), 1, "one secret {name}: {held:?}");
+    held[0].clone()
+}
+
+/// `story:cloudspec-pin-5535eb3` (cloudspec 5535eb3, `weft.secrets.Secret.managed_by`): the
+/// control host's `CreateSecret` for a member named by account sets `managed_by` to the
+/// provider's name, and the Secrets view shows it; a secret the operator makes has none, also one
+/// of the name an account member names. `GET /weft/managed-secrets` reads the field from the
+/// Secrets view, not the providers file: the operator's secret is not listed, and the provider's
+/// secret stays listed after its member left the file.
+#[test]
+fn managed_by_is_set_by_the_control_host_only_and_read_from_the_secrets_view() {
+    let dir = TempDir::new();
+    let config = dir.path().join("providers.json");
+    let (w, identity) = gateway_world(&dir, &config);
+    create_secret(&w, "claude-acct1");
+    create_secret(&w, "model-credential-k");
+    std::fs::write(
+        &config,
+        json!([{"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {"members": [
+            {"account": "acct0", "models": ["claude-opus-5-5"], "cap": 2},
+            {"account": "acct1", "models": ["claude-opus-5-5"], "cap": 2},
+        ]}}])
+        .to_string(),
+    )
+    .expect("the providers file writes");
+    let last = RefCell::new(Vec::new());
+    wait_until(
+        "the account's secret is not made and granted",
+        || format!("{:?}", last.borrow()),
+        || {
+            let held = platform_secrets(&w, "claude-acct0");
+            let granted = held.first().is_some_and(|row| {
+                grants(&w, row["secret_id"].as_str().unwrap_or_default())
+                    .iter()
+                    .any(|grant| {
+                        grant["state"] == json!("Active") && grant["identity"] == json!(identity)
+                    })
+            });
+            *last.borrow_mut() = held;
+            granted
+        },
+    );
+    let made = platform_secret(&w, "claude-acct0");
+    assert_eq!(made["managed_by"], json!("claude"), "{made}");
+    for name in ["claude-acct1", "model-credential-k"] {
+        let row = platform_secret(&w, name);
+        assert_eq!(
+            row["managed_by"],
+            Value::Null,
+            "an operator's secret: {row}"
+        );
+    }
+    let listed = json!({"rows": [{"name": "claude-acct0", "managed_by": "claude"}]});
+    let operator = managed(&w, "weft.actors.ClusterOperator", &json!({}));
+    assert_eq!(operator, (200, listed.clone()));
+
+    // The member leaves the file: its grant is revoked once the host read the file again; the
+    // secret stays, and so does what it says of its provider.
+    std::fs::write(&config, "[]\n").expect("the providers file writes");
+    let secret_id = made["secret_id"].as_str().expect("a secret_id").to_owned();
+    wait_until(
+        "the removed member's grant is not revoked",
+        || format!("{:?}", grants(&w, &secret_id)),
+        || {
+            grants(&w, &secret_id)
+                .iter()
+                .all(|row| row["state"] == json!("Revoked"))
+        },
+    );
+    assert_eq!(
+        platform_secret(&w, "claude-acct0")["managed_by"],
+        json!("claude")
+    );
+    let operator = managed(&w, "weft.actors.ClusterOperator", &json!({}));
+    assert_eq!(operator, (200, listed));
+}

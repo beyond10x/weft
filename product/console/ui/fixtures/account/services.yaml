@@ -99,7 +99,7 @@ views:
       - {secret_id: f763e2c3-c71e-40b7-9999-0d5b81e5afb0, scope_id: 6c227a2a-074f-4c4e-ae67-e170a75dd7b2, scope: Environment, path: ledger/production/ledger-hsm-token, name: ledger-hsm-token, backend_id: a1645f82-d290-45ff-bf37-dc30d4a61ac5, state: Active}
       - {secret_id: 1963acd7-ef0d-459d-9532-c115a02cb1e7, scope_id: 6c227a2a-074f-4c4e-ae67-e170a75dd7b2, scope: Formation, path: ingest/collector-ingest-token, name: collector-ingest-token, backend_id: 47e7c12d-a0f9-48b0-b9fb-1789f63f7ea5, state: Active}
       - {secret_id: 0465090a-0f21-4681-834d-6666e7d2fde9, scope_id: 6c227a2a-074f-4c4e-ae67-e170a75dd7b2, scope: Account, name: registry-pull, backend_id: 47e7c12d-a0f9-48b0-b9fb-1789f63f7ea5, state: Active}
-      - {secret_id: 5d0c8e37-1a2b-4c6d-9e8f-0a1b2c3d4e5f, scope_id: 6c227a2a-074f-4c4e-ae67-e170a75dd7b2, scope: Platform, name: claude-acct0, backend_id: 47e7c12d-a0f9-48b0-b9fb-1789f63f7ea5, state: Active}
+      - {secret_id: 5d0c8e37-1a2b-4c6d-9e8f-0a1b2c3d4e5f, scope_id: 6c227a2a-074f-4c4e-ae67-e170a75dd7b2, scope: Platform, name: claude-acct0, backend_id: 47e7c12d-a0f9-48b0-b9fb-1789f63f7ea5, managed_by: claude, state: Active}
   weft.secrets.SecretGrants:
     rows:
       - {grant_id: 4210d6d5-299d-4ba0-898d-71625ff68883, secret_id: f4f41d05-6a65-43ee-a165-6fd867ee55d6, identity: spiffe://weft.example.test/orbit/orbit-platform/storefront/production/api, mode: EnvVar, target: PAYMENT_KEY, pin: Latest, pinned_version_id: null, state: Active}

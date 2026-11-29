@@ -381,9 +381,9 @@ fn claude_offerings_list_the_hosted_models_as_model_endpoints() {
 /// refusal naming its field.
 /// `story:claude-member-secrets` outcome 2: a member may name an account instead of a secret
 /// (`{account, models, cap}`); its secret is `claude-<account>`, its member ids
-/// `claude-<account>.<model>`, and the secret is one the provider manages
-/// ([`weft_platform::providers::ProviderConfig::managed_secrets`]). A member that names `secret`
-/// keeps working and is managed by no provider. The labels are made up.
+/// `claude-<account>.<model>`. Whether a provider manages the secret is the secret's own
+/// `managed_by` (`story:cloudspec-pin-5535eb3`), not derived from the file. A member that names
+/// `secret` keeps working. The labels are made up.
 #[test]
 fn a_member_named_by_account_has_the_managed_secret_claude_account() {
     let parsed = parse_config(
@@ -435,19 +435,19 @@ fn a_member_named_by_account_has_the_managed_secret_claude_account() {
             owned("claude-token-b", "claude-token-b", "claude-opus-5-5", None),
         ]
     );
-    assert_eq!(parsed[0].managed_secrets(), vec!["claude-acct0".to_owned()]);
     assert_eq!(
         parsed[0].secret_names(),
         vec!["claude-acct0".to_owned(), "claude-token-b".to_owned()]
     );
 
-    // The route names the member's account beside its secret, and whether the provider manages it.
+    // The route names the member's account beside its secret; it says nothing of managed, which
+    // the secret's managed_by holds (weft.secrets.Secrets).
     let shown = read_route(&providers(&json!(parsed_entries(&parsed)), Vec::new()), &[]);
     let row = row(&shown, "claude");
     assert_eq!(row["members"][0]["account"], json!("acct0"), "{row}");
-    assert_eq!(row["members"][0]["managed"], json!(true), "{row}");
+    assert_eq!(row["members"][0].get("managed"), None, "{row}");
     assert_eq!(row["members"][2]["account"], Value::Null, "{row}");
-    assert_eq!(row["members"][2]["managed"], json!(false), "{row}");
+    assert_eq!(row["members"][2].get("managed"), None, "{row}");
 }
 
 /// The entries of `parsed` as JSON again, for [`providers`].
