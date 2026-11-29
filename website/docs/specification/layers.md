@@ -1,6 +1,6 @@
 ---
 title: Layers
-description: weft's 29 domains sit in 10 layers of weft's own files over the vendored layer ess/cloud/; a file refers only to its own or a lower layer, a vendored file to no file of weft's own, and the gate holds that rule.
+description: weft's 30 domains sit in 10 layers of weft's own files over the vendored layer ess/cloud/; a file refers only to its own or a lower layer, a vendored file to no file of weft's own, and the gate holds that rule.
 ---
 
 weft's own domain files sit in 10 layers, one directory each under `ess/`. Below them sits the
@@ -101,6 +101,7 @@ flowchart TB
     cloud.inventory["inventory"]
     cloud.limits["limits"]
     cloud.observability["observability"]
+    cloud.providers["providers"]
     cloud.resources["resources"]
     cloud.scheduling["scheduling"]
     cloud.scope["scope"]
@@ -139,6 +140,7 @@ flowchart TB
   cloud.claims --> cloud.inventory
   cloud.claims --> cloud.resources
   cloud.claims --> cloud.scope
+  cloud.credentials --> cloud.providers
   cloud.deployments --> cloud.architecture
   cloud.deployments --> cloud.artifacts
   cloud.deployments --> cloud.scope
@@ -160,6 +162,7 @@ flowchart TB
   cloud.scheduling --> cloud.scope
   cloud.scheduling --> cloud.workloads
   cloud.secrets --> cloud.scope
+  cloud.services --> cloud.providers
   cloud.services --> cloud.scope
   cloud.topology --> cloud.infrastructure
   cloud.workloads --> cloud.artifacts
@@ -206,7 +209,7 @@ flowchart TB
 | cloud | `cloud.architecture` | `cloud.artifacts`, `cloud.edge`, `cloud.infrastructure`, `cloud.inventory`, `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.artifacts` | `cloud.scope` |
 | cloud | `cloud.claims` | `cloud.infrastructure`, `cloud.inventory`, `cloud.resources`, `cloud.scope` |
-| cloud | `cloud.credentials` | none |
+| cloud | `cloud.credentials` | `cloud.providers` |
 | cloud | `cloud.deployments` | `cloud.architecture`, `cloud.artifacts`, `cloud.scope` |
 | cloud | `cloud.edge` | `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.identity` | `cloud.infrastructure`, `cloud.scope`, `cloud.workloads` |
@@ -214,11 +217,12 @@ flowchart TB
 | cloud | `cloud.inventory` | `cloud.infrastructure` |
 | cloud | `cloud.limits` | `cloud.scope` |
 | cloud | `cloud.observability` | `cloud.identity`, `cloud.infrastructure`, `cloud.resources`, `cloud.scope` |
+| cloud | `cloud.providers` | none |
 | cloud | `cloud.resources` | `cloud.infrastructure`, `cloud.scope` |
 | cloud | `cloud.scheduling` | `cloud.infrastructure`, `cloud.inventory`, `cloud.scope`, `cloud.workloads` |
 | cloud | `cloud.scope` | none |
 | cloud | `cloud.secrets` | `cloud.scope` |
-| cloud | `cloud.services` | `cloud.scope` |
+| cloud | `cloud.services` | `cloud.providers`, `cloud.scope` |
 | cloud | `cloud.shared` | none |
 | cloud | `cloud.topology` | `cloud.infrastructure` |
 | cloud | `cloud.workloads` | `cloud.artifacts`, `cloud.infrastructure`, `cloud.inventory`, `cloud.resources`, `cloud.scope` |

@@ -29,6 +29,7 @@ domains:
   - weft.nodes
   - weft.identity
   - weft.secrets
+  - weft.providers
   - weft.observability
   - weft.node
   - weft.edge

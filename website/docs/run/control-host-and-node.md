@@ -118,6 +118,12 @@ registers the providers listed in the file that `--providers` names:
 is optional for Runpod. The control host reads the file again every second, and a provider removed
 from it is `Retired`.
 
+The control host calls a provider, and the model gateway the address its `--provider` names, over
+`http://` or `https://`. An `https://` server is verified against the host's root certificates
+(`SSL_CERT_FILE` and `SSL_CERT_DIR` when set, else the system's store). A certificate that does not
+verify is refused before the request, and its key, is sent: the provider is `Failing` with the
+reason `unreachable`, and the gateway answers `provider_failed`.
+
 A secret resolves only from the secret store, in the scope `--secret-scope` names
 ([Secrets](#secrets)). While any of its secrets is missing, a provider stays `Registered` with the
 reason `secret-missing`, and the control host never calls it; each Claude member shows its own
@@ -399,12 +405,28 @@ weft's binding for `model-gateway-host` is
 | `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
 
 cloudspec gives the component `credential-pool` a level step that binds each `Pending` session
-(`PendingSessions` to `BindSession`, every second). `credential-pool` does not run it. It prints
-the refusal on its standard error when it starts (`refused step_loop_deferred`, with the step's
-form, component, view, command, actor and period). The gateway binds each session itself, as
-before. The control host runs the level step of the component `control`: on each tick it refuses
-every open scale request of a node pool whose machine the provider could not make, with the
-provider's reason.
+(`PendingSessions` to `BindSession`, every second). `credential-pool` does not run it. When it
+starts it writes the record of the refused step on its standard error, one JSON line in
+cloudspec's format `cloudspec-step-refusal/1`:
+
+```json
+{"format":"cloudspec-step-refusal/1","component":"credential-pool","view":"weft.credentials.PendingSessions","command":"weft.credentials.BindSession","actor":"weft.actors.Instance","every":"PT1S","reason":"step_loop_deferred"}
+```
+
+The pool has no status endpoint, so standard error is the only place of the record. The gateway
+binds each session itself, as before. The control host runs the level step of the component
+`control`: on each tick it refuses every open scale-up of a node pool whose machine the provider
+could not make, with the provider's reason. A scale-down makes no machine and is not refused.
+
+A member of the pool is `Active`, `Rejected` or `Retired`. When the provider answers `401` or `403`
+for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
+`unauthorized`, or `expired` or `revoked` when the provider's message says so). The member is
+`Rejected` with the reason and the time and takes no new session, its session ends with
+`ended_reason` `credential_rejected`, and the gateway calls the provider again with another member.
+Once the member's secret is replaced, `ReinstateMember` makes it `Active` again; `RetireMember`
+removes it for good. `GET /views/Capacity` on the pool gives one row per model over its `Active`
+members, and the console's model gateway page shows it with each member's state and each session's
+`ended_reason`.
 
 The ports on `127.0.0.1`:
 

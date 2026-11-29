@@ -17,6 +17,7 @@ specification:
   - cloud/6-platform/secrets.yaml
   - cloud/6-platform/observability.yaml
   - cloud/6-platform/limits.yaml
+  - cloud/6-platform/providers.yaml
   - cloud/7-edge/edge.yaml
   - cloud/8-services/services.yaml
   - cloud/8-services/credentials.yaml

@@ -6,6 +6,7 @@ mod cloudspec_goldens;
 mod cloudspec_snippet;
 mod cloudspec_submit;
 mod host_paths;
+mod https;
 mod job_run;
 mod machine_failure;
 mod model_gateway_host;
@@ -25,6 +26,7 @@ mod release_live;
 mod release_steps;
 mod secret_store;
 mod single_rules;
+mod step_refusal;
 mod workload_inputs;
 
 mod trivial {

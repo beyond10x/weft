@@ -1,4 +1,4 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 74a1185, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec a910c53, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
@@ -620,8 +620,9 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
 /// The `workstation` golden (cloudspec 08fb5d0, `story:cloudspec-goldens-ports`) is submitted,
 /// planned, made `Ready` and applied. Its coverage refuses every workload part as a whole
 /// (services and agents) and the volume `tree`, and names the fields that need a runtime port
-/// weft's target does not serve (`port_not_served`: `images`, `secret-store`, `volumes`,
-/// `managed-services`), each inside one of those parts. The apply defines no workload and adds no
+/// weft's target does not serve (`port_not_served`: `images`, `secret-store`, `volumes`), each
+/// inside one of those parts, and since cloudspec a910c53 the gateway's need on `model_endpoint`
+/// whose player the binding does not name (`contract_unbound`). The apply defines no workload and adds no
 /// release step, so none of these fields reaches a workload, and the release stays `Planned`. The
 /// coverage maps the border entry `border.operator`, so `operator` is the one component, on the
 /// border, with no workload.
@@ -650,7 +651,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(sources.len(), 1, "{sources:?}");
     assert_eq!(
         sources[0].data.source_digest.0,
-        "sha256:6450fb9f88afbb5206c8f8facef5b8f1af7df29f444916e69812efe3970efac8"
+        "sha256:00b517c5e367b21366a2d1d2b40ebc152d626a19c8bd6554f2e8e7a1974b025a"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentWorkloadStorage::list(&ports), Vec::new());

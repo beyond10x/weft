@@ -1212,6 +1212,12 @@
             "status": "refused"
           },
           {
+            "note": "model_endpoint route frontier: no part provides it and no binding names its player (needs.model_endpoint.frontier.engine), a built-in service of the runtime or an engine",
+            "object": "parts.gateway.needs[0]",
+            "rule": "contract_unbound",
+            "status": "refused"
+          },
+          {
             "note": "an external part: never deployed (model)",
             "object": "parts.model",
             "status": "mapped"
@@ -1409,13 +1415,6 @@
             "note": "part core field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
             "object": "parts.core.secrets",
             "port": "secret-store",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part gateway field needs needs the runtime port managed-services (C8), which generate weft does not serve",
-            "object": "parts.gateway.needs",
-            "port": "managed-services",
             "rule": "port_not_served",
             "status": "refused"
           }

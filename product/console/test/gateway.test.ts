@@ -13,9 +13,9 @@ import { createServer as createViteServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE } from '../build/bundle.ts';
 import { SERVICE_PATHS, SERVICES_CONFIG_ID, injectServices, proxyToService, servicesFromEnv } from '../build/services.ts';
-import { capacity, curlRequest, epochText, memberStatus, parseServices, routeOf, rowsOf, sessionStatus } from '../src/hosts/gateway-data.ts';
-import type { Member, Session } from '../src/hosts/gateway-data.ts';
-import { GATEWAY_MODELS, POOL_MEMBERS, POOL_SESSIONS, startGatewayStub, startPoolStub } from '../e2e/gateway-stub.ts';
+import { capacity, capacityOfView, curlRequest, epochText, memberStatus, parseServices, routeOf, rowsOf, sessionStatus } from '../src/hosts/gateway-data.ts';
+import type { CapacityViewRow, Member, Session } from '../src/hosts/gateway-data.ts';
+import { GATEWAY_MODELS, POOL_CAPACITY, POOL_MEMBERS, POOL_SESSIONS, startGatewayStub, startPoolStub } from '../e2e/gateway-stub.ts';
 import type { ServiceStub } from '../e2e/gateway-stub.ts';
 import { closedPort } from '../e2e/live-stub.ts';
 
@@ -44,6 +44,34 @@ describe('what the page computes', () => {
     expect(capacity([], NOW)).toEqual([]);
   });
 
+  it('capacity from the pool\'s view Capacity (cloudspec a910c53), with the exhausted Active members counted from Members', () => {
+    const view: CapacityViewRow[] = [
+      { model: 'y@2', members_active: 1, live: 0, cap: 1, free: 1, remaining: 7, next_reset: null },
+      { model: 'x@1', members_active: 2, live: 3, cap: 6, free: 3, remaining: 500, next_reset: NOW + HOUR },
+    ];
+    const members = [
+      member({ member_id: 'a', model: 'x@1', remaining: 500 }),
+      member({ member_id: 'b', model: 'x@1', remaining: 0, resets_at: NOW + HOUR }),
+      // A rejected member is in no row of the view and counts as exhausted nowhere.
+      member({ member_id: 'r', model: 'x@1', remaining: 0, state: 'Rejected', rejected_reason: 'unauthorized' }),
+    ];
+    expect(capacityOfView(view, members, NOW)).toEqual([
+      { model: 'x@1', members: 2, live: 3, cap: 6, free: 3, remaining: 500, next_reset: NOW + HOUR, exhausted: 1 },
+      { model: 'y@2', members: 1, live: 0, cap: 1, free: 1, remaining: 7, next_reset: null, exhausted: 0 },
+    ]);
+    expect(capacityOfView(view, undefined, NOW).map((r) => r.exhausted)).toEqual([0, 0]);
+    // Computed for an older pool, a member that is not Active counts in no row; one without a state is Active.
+    expect(capacity(members, NOW)).toEqual([{ model: 'x@1', members: 2, live: 0, cap: 4, free: 4, remaining: 500, next_reset: NOW + HOUR, exhausted: 1 }]);
+    expect(capacity([member({ state: 'Retired' })], NOW)).toEqual([]);
+  });
+
+  it('a rejected member shows its reason, a retired one is retired', () => {
+    expect(memberStatus(member({ state: 'Rejected', rejected_reason: 'expired', rejected_at: NOW }), NOW)).toEqual({ label: 'Rejected: expired', tone: 'danger' });
+    expect(memberStatus(member({ state: 'Rejected' }), NOW)).toEqual({ label: 'Rejected', tone: 'danger' });
+    expect(memberStatus(member({ state: 'Retired', rejected_reason: 'revoked' }), NOW)).toEqual({ label: 'Retired', tone: 'neutral' });
+    expect(memberStatus(member({ state: 'Active' }), NOW)).toEqual({ label: 'Available', tone: 'success' });
+  });
+
   it('a member with no tokens left is exhausted until its reset; a full one is full', () => {
     expect(memberStatus(member({ remaining: 0, resets_at: 4070912400 }), NOW)).toEqual({ label: 'Exhausted until 2099-01-01 01:00 UTC', tone: 'danger' });
     expect(memberStatus(member({ remaining: -5, resets_at: NOW + HOUR }), NOW).label).toMatch(/^Exhausted until /);
@@ -59,8 +87,10 @@ describe('what the page computes', () => {
     expect(sessionStatus(session({ state: 'Bound' }))).toEqual({ label: 'Bound', tone: 'success' });
     expect(sessionStatus(session({ state: 'Held', member_id: null, held_until: NOW + HOUR }))).toEqual({ label: 'Held', tone: 'warning' });
     expect(sessionStatus(session({ state: 'Pending' }))).toEqual({ label: 'Pending', tone: 'info' });
-    // The reason cloudspec adds later wins over the guess.
+    // The pool's ended_reason (cloudspec a910c53) wins over the guess.
     expect(sessionStatus(session({ state: 'Ended', tokens_spent: 27, ended_reason: 'expired' })).label).toBe('Expired');
+    expect(sessionStatus(session({ state: 'Ended', tokens_spent: null, ended_reason: 'ended' })).label).toBe('Ended');
+    expect(sessionStatus(session({ state: 'Ended', tokens_spent: 0, invocations_spent: 0, ended_reason: 'credential_rejected' }))).toEqual({ label: 'Credential rejected', tone: 'danger' });
   });
 
   it('the route of a model: the upstream the gateway names, else local when no member of the pool serves it', () => {
@@ -152,7 +182,8 @@ describe('the servers of the consoles', () => {
       expect(gateway.seen.at(-1)).toEqual({ method: 'GET', path: '/models' });
       expect(await (await fetch(`${at}/pool/views/Members`)).json()).toEqual(POOL_MEMBERS);
       expect(await (await fetch(`${at}/pool/views/Sessions`)).json()).toEqual(POOL_SESSIONS);
-      expect(pool.seen.at(-1)).toEqual({ method: 'GET', path: '/views/Sessions' });
+      expect(await (await fetch(`${at}/pool/views/Capacity`)).json()).toEqual(POOL_CAPACITY);
+      expect(pool.seen.at(-1)).toEqual({ method: 'GET', path: '/views/Capacity' });
     });
 
     it('refuses every other method with 405 and sends nothing on: the console never changes the pool', async () => {

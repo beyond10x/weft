@@ -23,6 +23,7 @@
 pub mod claude;
 pub mod http;
 pub mod runpod;
+pub mod tls;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -31,6 +32,7 @@ use std::sync::Arc;
 use serde_json::{json, Map, Value};
 
 pub use http::{HttpAnswer, HttpClient, HttpRequest, PlainHttp, TransportError};
+pub use tls::Tls;
 
 /// The reason of a provider that was never checked.
 pub const UNCHECKED: &str = "unchecked";
@@ -232,9 +234,10 @@ pub struct Listing {
 pub enum Failure {
     /// The provider refused the secret (`401`, `403`, or its own word for it).
     CredentialRefused,
-    /// The provider did not answer.
+    /// The provider did not answer, or its `https://` certificate does not verify.
     Unreachable,
-    /// The provider's address uses a scheme this build's client does not speak (`https`).
+    /// The provider's address uses a scheme this build's client does not speak (neither `http` nor
+    /// `https`).
     TransportUnsupported,
     /// The provider answered something the adapter does not read.
     UnexpectedAnswer,
