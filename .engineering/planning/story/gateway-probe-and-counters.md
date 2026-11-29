@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:gateway-probe-and-counters
 kind: story
-status: active
+status: implemented
 title: The gateway answers a probe and counts its requests by route and status; the console shows both
 relations:
 - decomposes: epic:model-gateway
@@ -21,10 +21,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:01:50Z", actor: "human:operator", revision: 8}
 - {from: "proposed", to: "active", at: "2026-11-29T11:01:50Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T14:02:12Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

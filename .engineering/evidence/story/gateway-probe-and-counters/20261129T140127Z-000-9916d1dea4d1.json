@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T14:01:27Z",
+  "actor": "human:operator",
+  "artifact": "story:gateway-probe-and-counters",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#68, merged 7c0223a; main Gate run 46268699609 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46268699609"
+  }
+}

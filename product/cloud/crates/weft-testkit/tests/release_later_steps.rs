@@ -35,23 +35,39 @@ use crate::single_rules::Checks;
 /// The pool the `process` golden places its scope `node` on.
 const POOL: &str = "build";
 
-/// A new, empty directory of this test process under `CARGO_TARGET_TMPDIR`, named by the process
-/// identity in base 36 so the unix socket below it stays short enough (`sun_path` holds 108
-/// bytes): the deploying user's runtime directory, which the golden puts agentd's socket under.
-fn short_dir() -> PathBuf {
-    let mut pid = std::process::id();
-    let mut name = String::new();
-    loop {
-        name.insert(0, char::from_digit(pid % 36, 36).expect("a base-36 digit"));
-        pid /= 36;
-        if pid == 0 {
-            break;
+/// A new, empty directory of this test process outside the checkout, under `$XDG_RUNTIME_DIR`
+/// (else the system's temporary directory), named by the process identity in base 36, so the unix
+/// socket below it stays within the 108 bytes of `sun_path` however long the checkout's path is:
+/// the deploying user's runtime directory, which the golden puts agentd's socket under. It is
+/// removed when dropped, also on a panic.
+struct ShortDir(PathBuf);
+
+impl ShortDir {
+    fn new() -> Self {
+        let mut pid = std::process::id();
+        let mut name = String::new();
+        loop {
+            name.insert(0, char::from_digit(pid % 36, 36).expect("a base-36 digit"));
+            pid /= 36;
+            if pid == 0 {
+                break;
+            }
         }
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|base| base.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let path = base.join(format!("weft-rls-{name}"));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("the directory is made");
+        Self(path)
     }
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("the directory is made");
-    path
+}
+
+impl Drop for ShortDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The ports of the golden's parts, served by this test process under a directory of the test:
@@ -232,8 +248,8 @@ fn release_steps(w: &World, release_id: &str) -> Vec<StepRow> {
 /// 2 h and kill scope `Mixed`.
 #[test]
 fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_but_the_apply() {
-    let dir = short_dir();
-    let served = Served::open(&dir);
+    let dir = ShortDir::new();
+    let served = Served::open(&dir.0);
     let w = World::new();
     let created = operator(
         &w.client,
@@ -274,7 +290,7 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
 
     let answer = w.process.apply(
         &w.client,
-        &process_golden_on(&w.name_of(&node), &dir, served.tcp_port),
+        &process_golden_on(&w.name_of(&node), &dir.0, served.tcp_port),
     );
     assert_eq!(answer.status, 202, "{}", answer.body);
     let release_id = answer.body["release_id"]
@@ -284,7 +300,7 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
     // Each process the stub starts is this test process, which serves the planned ports.
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     stub.serve_as(std::process::id());
-    let report = dir.join("report.jsonl");
+    let report = dir.0.join("report.jsonl");
     // agentd's ready check runs `agentd status` through the node's exec port.
     let checks = Checks::passing("agentd");
     follow_with(&w, &node, stub, checks, &report);
