@@ -40,6 +40,7 @@
 #           8. The stub model provider (model-provider-stub) as unit weft-local-provider on
 #              127.0.0.1:$provider_port, the provider a binding of the local weft names. No part
 #              of an architecture: cloudspec's model-gateway-host names the provider as external.
+#              Port 8402 is left to the part local-models, which an apply starts.
 #   down    Stops the four units and keeps the state directory. The parts an apply started are
 #           host processes of the substrate daemon and end with it.
 #   status  Prints each unit's state, the control host's address and the nodes of
@@ -49,12 +50,17 @@
 #           (Taskfile.yml), such as architectures/model-gateway-host.yaml; <binding> a binding
 #           file, such as deploy/local/model-gateway-host.binding.yaml. Needs the four units
 #           (up first) and jq.
+#           0. When the binding or a file of its stem names @OLLAMA@ (the local model runtime
+#              Ollama), before anything else: the path of ollama on PATH (command -v), else it
+#              refuses (exit 1); the model store, $OLLAMA_MODELS or else $HOME/.ollama/models, a
+#              directory, else it refuses. No model is pulled.
 #           1. cloudspec at CLOUDSPEC_REV: fetched from $CLOUDSPEC_URL (one commit) into the state
 #              directory's cloudspec/src, its CLI built there in one slot job and fetched back,
 #              kept as cloudspec/<rev>/cloudspec.
 #           2. The binding and every file beside it of the same name stem (<stem>.binding.yaml,
 #              <stem>.*) are copied into the state directory's apply/, with each
-#              @WEFT_LOCAL_DIR@ replaced by the state directory.
+#              @WEFT_LOCAL_DIR@ replaced by the state directory, @OLLAMA@ by the path of step 0,
+#              @OLLAMA_MODELS@ by the model store and @HOME@ by $HOME.
 #           3. The architecture with every scope placed on a host placed on node local-1
 #              instead: weft resolves a host placement by the node's identity, so the copy names
 #              that identity. It is written beside the architecture in that checkout, as
@@ -76,9 +82,8 @@
 #              by name: a part the coverage refuses, a refused apply, an instance that failed or
 #              was declared unschedulable. A part that did neither within $part_limit s is
 #              printed as not started.
-#           8. When the architecture is model-gateway-host: one invoke through the gateway on
-#              127.0.0.1:8400 (GET /models, then POST /invoke with its first model) and its
-#              answer.
+#           8. When the architecture is model-gateway-host: GET /models of the gateway on
+#              127.0.0.1:8400, then one POST /invoke with each model it lists, and each answer.
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
@@ -152,7 +157,7 @@ runtime=$XDG_RUNTIME_DIR/weft-local
 socket=$runtime/sock
 units="weft-local-substrate weft-local-control weft-local-agent weft-local-provider"
 operator='X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}'
-provider_port=8402
+provider_port=8403
 programs="weft weft-agent credential-pool model-gateway model-provider-stub"
 cloudspec_url=${CLOUDSPEC_URL:-https://github.com/beyond10x/cloudspec}
 part_limit=120
@@ -689,7 +694,31 @@ part_state() {
   echo "waiting ${state:-unknown}"
 }
 
+# Step 0 of apply: when a file of the binding's stem names @OLLAMA@, the path of ollama on PATH in
+# $ollama and the model store in $ollama_models; refuses when either is missing. Neither is
+# committed in a binding: each host has its own.
+local_runtime() {
+  ollama= ollama_models=
+  for f in "$bdir/$stem".*; do
+    [ -f "$f" ] && grep -q '@OLLAMA@' "$f" && ollama=wanted
+  done
+  [ -n "$ollama" ] || return 0
+  ollama=$(command -v ollama 2> /dev/null) || ollama=
+  case $ollama in
+    /*) ;;
+    *) fail "the binding $base runs the local model runtime Ollama (@OLLAMA@) and no ollama is on PATH: install Ollama, or put its directory on PATH" ;;
+  esac
+  ollama_models=${OLLAMA_MODELS:-$HOME/.ollama/models}
+  [ -d "$ollama_models" ] ||
+    fail "the model store of Ollama, $ollama_models (OLLAMA_MODELS, else \$HOME/.ollama/models), is no directory; apply pulls no model"
+}
+
 apply() {
+  bdir=$(cd "$(dirname "$binding")" && pwd)
+  base=$(basename "$binding")
+  stem=${base%.binding.yaml}
+  [ "$stem" != "$base" ] || stem=${base%.*}
+  local_runtime
   all_active || fail "the local weft does not run (units: $(for u in $units; do printf '%s ' "$u=$(unit_state "$u")"; done)): run tools/local-weft.sh up first"
   command -v jq > /dev/null 2>&1 || fail "apply needs jq"
   [ -f "$dir/node.env" ] || fail "no $dir/node.env: run tools/local-weft.sh up"
@@ -705,15 +734,14 @@ apply() {
   work=$dir/apply
   mkdir -p "$work"
   chmod 700 "$work"
-  bdir=$(cd "$(dirname "$binding")" && pwd)
-  base=$(basename "$binding")
-  stem=${base%.binding.yaml}
-  [ "$stem" != "$base" ] || stem=${base%.*}
   for f in "$bdir/$stem".*; do
     [ -f "$f" ] || continue
-    sed "s|@WEFT_LOCAL_DIR@|$dir|g" "$f" > "$work/$(basename "$f")" || fail "could not copy $f"
+    sed -e "s|@WEFT_LOCAL_DIR@|$dir|g" -e "s|@OLLAMA@|$ollama|g" \
+      -e "s|@OLLAMA_MODELS@|$ollama_models|g" -e "s|@HOME@|$HOME|g" "$f" > "$work/$(basename "$f")" ||
+      fail "could not copy $f"
     say "copied $(basename "$f") to $work"
   done
+  [ -z "$ollama" ] || say "the local model runtime: $ollama serve, model store $ollama_models"
   filled=$work/$base
 
   name=$(basename "$architecture" .yaml)
@@ -856,8 +884,9 @@ wait_parts() {
   done
 }
 
-# One invoke through the gateway on 127.0.0.1:8400, with the first model of its list. The GET
-# carries Content-Length: 0: the gateway reads a request without one to its end.
+# One invoke through the gateway on 127.0.0.1:8400 with each model of its list, a local one and
+# a remote one alike. The GET carries Content-Length: 0. A local model's first answer loads the
+# model, so each invoke may take up to 150 s; the binding gives the gateway 120 s.
 invoke() {
   gateway=http://127.0.0.1:8400
   i=0
@@ -867,16 +896,25 @@ invoke() {
     sleep 1
   done
   echo "GET $gateway/models: $models"
-  model=$(json '.models[0].name // empty' "$models")
-  model_version=$(json '.models[0].version // empty' "$models")
-  [ -n "$model" ] || { echo "invoke: the gateway lists no model"; return 1; }
-  body="{\"model\": \"$model\", \"version\": \"$model_version\", \"input\": \"hello from the local weft\"}"
-  echo "POST $gateway/invoke $body"
-  answer=$(curl -sS --max-time 30 -X POST "$gateway/invoke" -H 'Content-Type: application/json' \
-    -d "$body" -w '\n%{http_code}' 2>&1) || { echo "invoke: no answer: $answer"; return 1; }
-  status_code=$(printf '%s\n' "$answer" | tail -n 1)
-  echo "answer $status_code: $(printf '%s\n' "$answer" | sed '$d')"
-  [ "$status_code" = 200 ]
+  listed=$(json '.models[] | "\(.name)@\(.version)"' "$models")
+  [ -n "$listed" ] || { echo "invoke: the gateway lists no model"; return 1; }
+  invoked=0
+  for entry in $listed; do
+    model=${entry%@*}
+    model_version=${entry##*@}
+    body="{\"model\": \"$model\", \"version\": \"$model_version\", \"input\": \"Say hello to the local weft in one short sentence.\"}"
+    echo "POST $gateway/invoke $body"
+    answer=$(curl -sS --max-time 150 -X POST "$gateway/invoke" -H 'Content-Type: application/json' \
+      -d "$body" -w '\n%{http_code}' 2>&1) || {
+      echo "invoke: no answer: $answer"
+      invoked=1
+      continue
+    }
+    status_code=$(printf '%s\n' "$answer" | tail -n 1)
+    echo "answer $status_code: $(printf '%s\n' "$answer" | sed '$d')"
+    [ "$status_code" = 200 ] || invoked=1
+  done
+  return "$invoked"
 }
 
 case $action in

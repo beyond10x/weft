@@ -8,26 +8,35 @@
 # answer. apply: without its two arguments, with one, with a third, with an architecture that is
 # no path in cloudspec's tree (absolute, or leaving it by ..), and with a binding that does not
 # exist exit 2 with the usage; with both arguments and no unit running it exits 1 and says to run
-# up first. No case calls systemd-run, slot, cargo or git, sends a request or makes the state
-# directory. deploy/local/: the binding of model-gateway-host names its architecture, gives
-# gateway and pool their programs under the placeholder of the state directory, the pool its
-# members file and the gateway the stub provider on loopback, and holds no home directory; the
-# members file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. No
-# network, under a second.
+# up first; with no ollama on PATH, or a model store that is no directory, it exits 1 before it
+# looks at a unit and names what is missing. No case calls systemd-run, slot, cargo, git or
+# ollama, sends a request or makes the state directory. deploy/local/: the binding of
+# model-gateway-host names its architecture, gives gateway and pool their programs under the
+# placeholder of the state directory, the pool its members file, the gateway the stub provider on
+# 8403 and the local model runtime on 8402 with the local model qwen2.5, and local-models Ollama
+# by placeholder with its environment file, and holds no home directory; the environment file sets
+# Ollama's listen address on loopback 8402, its model store and HOME by placeholder; the members
+# file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. No network, under
+# a second.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 script=$root/tools/local-weft.sh
 binding=deploy/local/model-gateway-host.binding.yaml
 members=deploy/local/model-gateway-host.members.json
+env_file=deploy/local/model-gateway-host.local-models.env
 architecture=architectures/model-gateway-host.yaml
 fx=$root/target/test-local-weft
 fail=0
 cases=0
 
 rm -rf "$fx"
-mkdir -p "$fx/bin"
-for tool in systemctl systemd-run slot cargo curl ss git; do
+mkdir -p "$fx/bin" "$fx/models" "$fx/bare"
+# A PATH with no ollama: the tools the script runs before step 0 of apply, and nothing else.
+for tool in dirname basename id grep cat sed; do
+  ln -s "$(command -v "$tool")" "$fx/bare/$tool"
+done
+for tool in systemctl systemd-run slot cargo curl ss git ollama; do
   cat > "$fx/bin/$tool" << EOF
 #!/bin/sh
 echo "$tool \$*" >> '$fx/calls'
@@ -47,8 +56,8 @@ run() {
   name=$1 want=$2
   shift 2
   cases=$((cases + 1))
-  (cd "$root" && PATH="$fx/bin:$PATH" WEFT_LOCAL_DIR="$fx/state" WEFT_LOCAL_PORT="$port" \
-    "$script" "$@") > "$fx/out" 2> "$fx/err"
+  (cd "$root" && PATH="$path" WEFT_LOCAL_DIR="$fx/state" WEFT_LOCAL_PORT="$port" \
+    OLLAMA_MODELS="$store" "$script" "$@") > "$fx/out" 2> "$fx/err"
   code=$?
   out=$(cat "$fx/out")
   err=$(cat "$fx/err")
@@ -79,6 +88,8 @@ if [ ! -x "$script" ]; then
   exit 1
 fi
 
+path=$fx/bin:$PATH
+store=$fx/models
 port=7480
 run "no argument" 2 && has "no argument" "usage: tools/local-weft.sh up|down|status" "$err"
 run "unknown argument" 2 frobnicate && {
@@ -122,9 +133,23 @@ run "apply with nothing running" 1 apply "$architecture" "$binding" && {
   has "apply with nothing running" "tools/local-weft.sh up" "$err"
   lacks "apply with nothing running" "usage:" "$err"
 }
+path=$fx/bare
+run "apply with no ollama on PATH" 1 apply "$architecture" "$binding" && {
+  has "apply with no ollama on PATH" "no ollama is on PATH" "$err"
+  lacks "apply with no ollama on PATH" "tools/local-weft.sh up" "$err"
+  lacks "apply with no ollama on PATH" "usage:" "$err"
+}
+path=$fx/bin:$PATH
+store=$fx/no-such-store
+run "apply with no model store" 1 apply "$architecture" "$binding" && {
+  has "apply with no model store" "$fx/no-such-store" "$err"
+  has "apply with no model store" "pulls no model" "$err"
+  lacks "apply with no model store" "tools/local-weft.sh up" "$err"
+}
+store=$fx/models
 
 cases=$((cases + 1))
-for tool in systemd-run slot cargo git; do
+for tool in systemd-run slot cargo git ollama; do
   if grep -q "^$tool " "$fx/calls"; then
     echo "FAIL: a case called $tool: $(grep "^$tool " "$fx/calls" | head -n 1)"
     fail=1
@@ -143,22 +168,32 @@ fi
 
 # The binding and the members file of model-gateway-host.
 cases=$((cases + 1))
-if [ ! -f "$root/$binding" ] || [ ! -f "$root/$members" ]; then
-  echo "FAIL: $binding or $members is missing"
+if [ ! -f "$root/$binding" ] || [ ! -f "$root/$members" ] || [ ! -f "$root/$env_file" ]; then
+  echo "FAIL: $binding, $members or $env_file is missing"
   fail=1
 else
   b=$(cat "$root/$binding")
   m=$(cat "$root/$members")
+  e=$(cat "$root/$env_file")
   has "the binding" "architecture: model-gateway-host" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/model-gateway" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/credential-pool" "$b"
   has "the binding" "--members, '@WEFT_LOCAL_DIR@/apply/model-gateway-host.members.json'" "$b"
-  has "the binding" "--provider, 'http://127.0.0.1:8402'" "$b"
+  has "the binding" "--provider, 'http://127.0.0.1:8403'" "$b"
+  has "the binding" "--local, 'http://127.0.0.1:8402', --local-models, 'qwen2.5@1.5b=qwen2.5:1.5b', --timeout-ms, '120000'" "$b"
   has "the binding" "--pool, 'http://127.0.0.1:8401'" "$b"
   has "the binding" "--listen, '127.0.0.1:8400'" "$b"
   has "the binding" "--listen, '127.0.0.1:8401'" "$b"
+  has "the binding" "command: ['@OLLAMA@', serve]" "$b"
+  has "the binding" "environment_files: ['@WEFT_LOCAL_DIR@/apply/model-gateway-host.local-models.env']" "$b"
   lacks "the binding" "/home/" "$b"
   lacks "the binding" "/usr/bin/true" "$b"
+  has "the environment file" "OLLAMA_HOST=127.0.0.1:8402" "$e"
+  has "the environment file" "OLLAMA_MODELS=@OLLAMA_MODELS@" "$e"
+  has "the environment file" "HOME=@HOME@" "$e"
+  lacks "the environment file" "/home/" "$e"
+  grep -q '^provider_port=8403$' "$script" ||
+    { echo "FAIL: the stub provider's port: $script sets no provider_port=8403"; fail=1; }
   has "the members file" '"secret": "MODEL_CREDENTIAL_A"' "$m"
   has "the members file" '"secret": "MODEL_CREDENTIAL_B"' "$m"
   lacks "the members file" "placeholder" "$m"
