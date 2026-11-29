@@ -149,17 +149,24 @@ and a live start needs the owner's word.
 
 | Call | Mutation |
 |---|---|
-| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000 [--max-model-len <n>] [--gpu-memory-utilization <f>]", env: [{key: "MODEL_NAME", value: "<model>"}, {key: "VLLM_API_KEY", value: "<key>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId costPerHr machine { gpuDisplayName } }` |
+| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000 [--max-model-len <n>] [--gpu-memory-utilization <f>]", env: [{key: "MODEL_NAME", value: "<model>"}, {key: "HF_HOME", value: "/workspace/huggingface"}, {key: "VLLM_API_KEY", value: "<key>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId costPerHr machine { gpuDisplayName } }` |
 | Stop | `podStop(input: {podId}) { id desiredStatus }`: frees the GPU and keeps the volume. |
 | Remove | `podTerminate(input: {podId})`: answers no fields. |
 | List | `query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }`: read-only. |
 
 A start request names `gpu_type_id` (a machine type's id) and `model`, both required. It may also
-name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50), `container_disk_gb` (20),
+name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (80), `container_disk_gb` (20),
 `max_model_len` (a positive whole number) and `gpu_memory_utilization` (above 0, at most 1); the
 last two become vLLM's arguments of the same name, and without them vLLM uses its own defaults.
 The model is a Hugging Face repository or a path in the pod. It goes into the start command, so a
 space, a quote or a control character in it is refused.
+
+Every pod's environment sets `HF_HOME` to `/workspace/huggingface`, under the volume, so vLLM keeps
+the downloaded model on the volume and not on the container disk (`story:runpod-model-on-volume`).
+Runpod resets the container disk when a pod stops and keeps the volume, so a resume after a stop
+reads the model from the volume. The default volume of 80 GB holds the weights of
+`Qwen/Qwen3.8-27B-FP8` (about 30 GB) with room for a second download; the container disk keeps its
+default of 20 GB.
 
 The pod's vLLM server takes an API key: `start_pod_with_key` writes it as the pod's environment
 variable `VLLM_API_KEY`, which vLLM's OpenAI server reads when no `--api-key` argument is given,

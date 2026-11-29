@@ -235,6 +235,59 @@ fn start_sends_one_secure_deploy_with_the_vllm_arguments_and_the_key_in_env() {
     assert!(!mutation.contains(RUNPOD_KEY), "{mutation}");
 }
 
+/// `story:runpod-model-on-volume` acceptance 1: a `start` without `--volume-gb` or
+/// `--container-disk-gb` sends the default volume of 80 GB at `/workspace` (room for the 27B FP8
+/// preset's weights and a second download), the default container disk of 20 GB, and points the
+/// Hugging Face cache (`HF_HOME`) under the volume, so the model survives a stop.
+#[test]
+fn start_keeps_the_model_on_the_default_volume() {
+    let stub = Stub::start();
+    let keys = Keys::new();
+    let output = weft(
+        &[
+            "start",
+            "--base-url",
+            &stub.url,
+            "--key-file",
+            &keys.runpod(),
+            "--vllm-key-file",
+            &keys.vllm(),
+            "--gpu",
+            "NVIDIA RTX A6000",
+            "--model",
+            MODEL,
+        ],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_no_key(&output);
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "one request: {seen:?}");
+    let mutation = &seen[0].query;
+    for part in [
+        "{key: \"HF_HOME\", value: \"/workspace/huggingface\"}",
+        "volumeInGb: 80,",
+        "containerDiskInGb: 20,",
+        "volumeMountPath: \"/workspace\"",
+    ] {
+        assert!(mutation.contains(part), "lacks `{part}`: {mutation}");
+    }
+    assert_eq!(mutation.matches("HF_HOME").count(), 1, "{mutation}");
+    use weft_platform::providers::runpod;
+    for named in [
+        format!("--volume-gb <n, default {}>", runpod::DEFAULT_VOLUME_GB),
+        format!(
+            "--container-disk-gb <n, default {}>",
+            runpod::DEFAULT_CONTAINER_DISK_GB
+        ),
+    ] {
+        assert!(
+            weft_bin::runpod::USAGE.contains(&named),
+            "the usage lacks `{named}`"
+        );
+    }
+}
+
 /// Acceptance 1: `pods` sends the query of the account's pods and prints one row each: id, name,
 /// GPU, GPU count, status, cost per hour and whether it runs on the secure cloud. The key comes
 /// from standard input.

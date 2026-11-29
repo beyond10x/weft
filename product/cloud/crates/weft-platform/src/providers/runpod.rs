@@ -26,7 +26,10 @@
 //! `--gpu-memory-utilization` when given ([`PodSpec::docker_args`]) and an API key as the
 //! environment variable [`API_KEY_ENV`], which vLLM's server reads when `--api-key` is not given;
 //! the key is not in `dockerArgs`. A pod of `settings.pods` may name the secret of that key
-//! (`key_secret`), which the gateway sends to the pod as its bearer.
+//! (`key_secret`), which the gateway sends to the pod as its bearer. Every pod keeps its model on
+//! its volume (`story:runpod-model-on-volume`): the deploy sets [`MODEL_CACHE_ENV`] to
+//! [`MODEL_CACHE`], under [`VOLUME_MOUNT`], and the default volume ([`DEFAULT_VOLUME_GB`]) holds
+//! a model of about 30 GB with room for a second.
 //!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
@@ -50,7 +53,9 @@
 //! started to check either. [`PODS`] answered on 2026-11-29 with the fields it names; that the
 //! deploy's answer carries the same `costPerHr` and `machine { gpuDisplayName }` of a pod is
 //! inferred from it, not checked, and that the image's vLLM reads [`API_KEY_ENV`] follows vLLM's
-//! documentation and source, not a started pod.
+//! documentation and source, not a started pod; that it downloads the model under
+//! [`MODEL_CACHE_ENV`] follows Hugging Face's documentation of that variable, also not a started
+//! pod.
 
 use std::sync::Arc;
 
@@ -104,6 +109,21 @@ pub const PODS: &str = "query { myself { pods { id name desiredStatus gpuCount c
 
 /// Where the pod's volume is mounted.
 pub const VOLUME_MOUNT: &str = "/workspace";
+
+/// The environment variable of the Hugging Face cache, where vLLM downloads the model
+/// (`story:runpod-model-on-volume`).
+pub const MODEL_CACHE_ENV: &str = "HF_HOME";
+
+/// The Hugging Face cache of every pod, under [`VOLUME_MOUNT`]: Runpod resets the container disk
+/// when a pod stops and keeps the volume, so a resume reads the model from here.
+pub const MODEL_CACHE: &str = "/workspace/huggingface";
+
+/// The volume of a start request that names none, in GB: the weights of `Qwen/Qwen3.8-27B-FP8`
+/// (about 30 GB) with room for a second download.
+pub const DEFAULT_VOLUME_GB: u64 = 80;
+
+/// The container disk of a start request that names none, in GB. The model is on the volume.
+pub const DEFAULT_CONTAINER_DISK_GB: u64 = 20;
 
 /// The settings of a Runpod entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -569,8 +589,9 @@ pub struct PodSpec {
 
 impl PodSpec {
     /// The pod a start request (a JSON object) names: `gpu_type_id` and `model` (required),
-    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default 50),
-    /// `container_disk_gb` (default 20), `max_model_len` and `gpu_memory_utilization` (default:
+    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default
+    /// [`DEFAULT_VOLUME_GB`]), `container_disk_gb` (default [`DEFAULT_CONTAINER_DISK_GB`]),
+    /// `max_model_len` and `gpu_memory_utilization` (default:
     /// vLLM's own). `cloud_type` may be given only as `"SECURE"`, and then means what its absence
     /// means.
     ///
@@ -621,8 +642,8 @@ impl PodSpec {
                 gpu_type_id: text("gpu_type_id", None)?,
                 gpu_count: number("gpu_count", 1)?,
                 model: text("model", None)?,
-                volume_gb: number("volume_gb", 50)?,
-                container_disk_gb: number("container_disk_gb", 20)?,
+                volume_gb: number("volume_gb", DEFAULT_VOLUME_GB)?,
+                container_disk_gb: number("container_disk_gb", DEFAULT_CONTAINER_DISK_GB)?,
                 max_model_len: match object.get("max_model_len") {
                     None | Some(Value::Null) => None,
                     Some(value) => {
@@ -910,7 +931,8 @@ impl Runpod {
 
     /// The `podFindAndDeployOnDemand` mutation that starts `spec` with the entry's image: on
     /// [`CLOUD_TYPE`], the model as `MODEL_NAME` and as the first argument of `vllm serve`
-    /// ([`PodSpec::docker_args`]), port [`MODEL_PORT`] exposed over HTTP, the volume at
+    /// ([`PodSpec::docker_args`]), the Hugging Face cache [`MODEL_CACHE`] on the volume as
+    /// [`MODEL_CACHE_ENV`], port [`MODEL_PORT`] exposed over HTTP, the volume at
     /// [`VOLUME_MOUNT`]; no API key.
     pub fn deploy_mutation(&self, spec: &PodSpec) -> String {
         self.deploy_text(spec, None)
@@ -920,9 +942,11 @@ impl Runpod {
     /// when given. The text holds the key: it is sent and never kept or shown.
     fn deploy_text(&self, spec: &PodSpec, api_key: Option<&Secret>) -> String {
         let mut env = format!(
-            "{{key: {}, value: {}}}",
+            "{{key: {}, value: {}}}, {{key: {}, value: {}}}",
             literal(MODEL_ENV),
-            literal(&spec.model)
+            literal(&spec.model),
+            literal(MODEL_CACHE_ENV),
+            literal(MODEL_CACHE)
         );
         if let Some(key) = api_key {
             env.push_str(&format!(
