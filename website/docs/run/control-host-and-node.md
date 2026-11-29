@@ -147,6 +147,40 @@ pods on its secure cloud only, and no command of the control host starts one yet
 which Runpod states no count or memory is listed with `null` for it. The control host reads the
 file again every second, and a provider removed from it is `Retired`.
 
+A Runpod entry may also name `pods` and `scale_down`. The model gateway reads them; weft never
+creates a pod:
+
+```yaml
+- name: runpod
+  adapter: runpod
+  contributes: [machines]
+  secret: runpod-api-key
+  settings:
+    pods:
+      - {id: abc123xyz, model: Qwen/Qwen2.5-7B-Instruct@1}
+    scale_down: {enabled: true, idle_seconds: 900, resume_seconds: 300}
+```
+
+- `pods`: each a Runpod pod id and the model it serves, `<name>@<version>`. The gateway routes the
+  model to the pod's OpenAI-compatible API, `https://<id>-8000.proxy.runpod.net/v1` unless the pod
+  names a `base_url`, and calls it with `<name>` as the model. The model is listed and counted as
+  a `hosted` route. `gpu_count` (default 1) is what a resume asks for.
+- `scale_down`: `enabled` (default `false`), `idle_seconds` (a positive whole number, required when
+  enabled) and `resume_seconds` (default 300). With it enabled, the gateway stops a pod (`podStop`;
+  never terminated, so its volume stays) after `idle_seconds` with no request. A request for a
+  stopped pod resumes it (`podResume`, once for every request that waits) and waits for the pod to
+  answer, at most `resume_seconds`; past that it answers `503` with the error `pod_starting`. The
+  gateway reads each pod's state once when it starts, and a pod that reads `EXITED` is resumed by
+  its first request. A request that finds its pod down (no connection, or the proxy's answer for a
+  pod that does not run) is resumed the same way instead of failing. Each stop and resume is one
+  line on the gateway's standard error (`pod_stopped`, `pod_resumed`) with the pod, the model, the
+  reason and the idle seconds. The gateway reads the Runpod key from its environment variable of
+  `secret` (`RUNPOD_API_KEY` for `runpod-api-key`).
+- Without `scale_down`, or with `enabled: false`, the gateway never stops or resumes a pod.
+
+The input of `podResume`, the query of a pod's state and the proxy address follow Runpod's
+documentation and were not checked against a live pod.
+
 The control host calls a provider, and the model gateway the address its `--provider` names, over
 `http://` or `https://`. An `https://` server is verified against the host's root certificates
 (`SSL_CERT_FILE` and `SSL_CERT_DIR` when set, else the system's store). A certificate that does not

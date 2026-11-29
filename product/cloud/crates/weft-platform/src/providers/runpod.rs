@@ -17,11 +17,17 @@
 //! `podTerminate`. Every pod runs on Runpod's secure cloud: a [`PodSpec`] has no cloud type, the
 //! deploy always writes [`CLOUD_TYPE`], a request or a setting that names another cloud type is
 //! refused ([`StartError::CloudTypeRefused`]), and [`secure_only`] checks the mutation text once
-//! more before it is sent. Nothing here is called by the gateway or the control host yet.
+//! more before it is sent. Neither the gateway nor the control host calls `start_pod` or
+//! `terminate_pod`.
+//!
+//! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
+//! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
+//! idle pod with [`Runpod::stop_pod`] and resumes it on a request with [`Runpod::resume_pod`]
+//! (`podResume`, whose input is unverified). It never creates or removes a pod.
 //!
 //! The settings are `base_url` (default [`DEFAULT_BASE_URL`]; tests point it at a stub on
-//! loopback) and `image` (default [`DEFAULT_IMAGE`]), the image a pod serves its model with. The
-//! adapter is called only once the provider's secret resolved.
+//! loopback), `image` (default [`DEFAULT_IMAGE`]), the image a pod serves its model with, `pods`
+//! and `scale_down`. The adapter is called only once the provider's secret resolved.
 //!
 //! The pod mutations follow Runpod's public GraphQL documentation (the pages "Manage Pods" and
 //! "Configurations" of its GraphQL SDK, read 2026-11-29). Verified there: the mutation names, the
@@ -87,6 +93,10 @@ pub struct Settings {
     pub base_url: String,
     /// The image a pod serves its model with.
     pub image: String,
+    /// The pods the operator named, each with the model the gateway routes to it.
+    pub pods: Vec<PodRoute>,
+    /// Whether and when the gateway stops an idle pod and resumes it on a request.
+    pub scale_down: ScaleDown,
 }
 
 impl Default for Settings {
@@ -94,6 +104,260 @@ impl Default for Settings {
         Self {
             base_url: DEFAULT_BASE_URL.to_owned(),
             image: DEFAULT_IMAGE.to_owned(),
+            pods: Vec::new(),
+            scale_down: ScaleDown::default(),
+        }
+    }
+}
+
+/// The seconds a request waits for a resumed pod when `scale_down` names none.
+pub const DEFAULT_RESUME_SECONDS: u64 = 300;
+
+/// One pod the operator named (`settings.pods`): its id, the model the gateway routes to it, and
+/// where its OpenAI-compatible endpoint is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PodRoute {
+    /// Runpod's id of the pod.
+    pub id: String,
+    /// The model it serves, `<name>@<version>`.
+    pub model: String,
+    /// Its endpoint's base URL, when the entry names one; else [`PodRoute::endpoint`] is Runpod's
+    /// proxy.
+    pub base_url: Option<String>,
+    /// The GPUs a resume asks for (default 1).
+    pub gpu_count: u64,
+}
+
+impl PodRoute {
+    /// The base URL of the pod's OpenAI-compatible API: `base_url`, else Runpod's proxy of
+    /// [`MODEL_PORT`], `https://<pod id>-8000.proxy.runpod.net/v1`.
+    pub fn endpoint(&self) -> String {
+        self.base_url
+            .clone()
+            .unwrap_or_else(|| format!("https://{}-{MODEL_PORT}.proxy.runpod.net/v1", self.id))
+    }
+
+    /// The model's `<name>`, the name the pod's server knows it by.
+    pub fn name(&self) -> &str {
+        self.model
+            .rsplit_once('@')
+            .map_or(self.model.as_str(), |(name, _)| name)
+    }
+}
+
+/// The keys a pod of `settings.pods` may have.
+const POD_ROUTE_KEYS: [&str; 4] = ["id", "model", "base_url", "gpu_count"];
+
+/// The keys of `settings.scale_down`.
+const SCALE_DOWN_KEYS: [&str; 3] = ["enabled", "idle_seconds", "resume_seconds"];
+
+/// Whether `url` is an `http://` or `https://` URL.
+fn http_url(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// Whether `id` is a pod id: letters, digits, `-` and `_`, not empty.
+fn pod_id_text(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The pods of `settings.pods` of entry `entry`.
+///
+/// # Errors
+///
+/// A value that is not a list of objects, a key not in [`POD_ROUTE_KEYS`], an id that is not a pod
+/// id, a model that is not `<name>@<version>` (both parts non-empty, no space, quote or control
+/// character), a `base_url` that is not `http://` or `https://`, a `gpu_count` that is not a
+/// positive whole number, or an id or model an earlier pod names.
+fn read_pods(entry: usize, value: &Value) -> Result<Vec<PodRoute>, ConfigError> {
+    let list = value.as_array().ok_or_else(|| {
+        ConfigError::field(
+            entry,
+            "settings.pods",
+            "a list of pods {id, model, base_url, gpu_count}",
+        )
+    })?;
+    let mut pods: Vec<PodRoute> = Vec::with_capacity(list.len());
+    for (index, pod) in list.iter().enumerate() {
+        let at = |key: &str| format!("settings.pods[{index}].{key}");
+        let object = pod.as_object().ok_or_else(|| {
+            ConfigError::field(
+                entry,
+                format!("settings.pods[{index}]"),
+                "an object {id, model, base_url, gpu_count}",
+            )
+        })?;
+        if let Some(key) = object
+            .keys()
+            .find(|key| !POD_ROUTE_KEYS.contains(&key.as_str()))
+        {
+            return Err(ConfigError::field(
+                entry,
+                at(key),
+                "not a field of a pod (id, model, base_url, gpu_count)",
+            ));
+        }
+        let id = object
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| pod_id_text(id))
+            .ok_or_else(|| {
+                ConfigError::field(
+                    entry,
+                    at("id"),
+                    "required, a pod id of letters, digits, - and _",
+                )
+            })?
+            .to_owned();
+        let model = object
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|model| {
+                model.chars().all(plain)
+                    && model
+                        .rsplit_once('@')
+                        .is_some_and(|(name, version)| !name.is_empty() && !version.is_empty())
+            })
+            .ok_or_else(|| {
+                ConfigError::field(
+                    entry,
+                    at("model"),
+                    "required, <name>@<version> without spaces, quotes or control characters",
+                )
+            })?
+            .to_owned();
+        let base_url = match object.get("base_url") {
+            None | Some(Value::Null) => None,
+            Some(url) => Some(
+                url.as_str()
+                    .filter(|url| http_url(url))
+                    .ok_or_else(|| {
+                        ConfigError::field(entry, at("base_url"), "an http:// or https:// URL")
+                    })?
+                    .to_owned(),
+            ),
+        };
+        let gpu_count = match object.get("gpu_count") {
+            None => 1,
+            Some(count) => count.as_u64().filter(|count| *count > 0).ok_or_else(|| {
+                ConfigError::field(entry, at("gpu_count"), "a positive whole number")
+            })?,
+        };
+        if pods.iter().any(|earlier| earlier.id == id) {
+            return Err(ConfigError::field(
+                entry,
+                at("id"),
+                format!("`{id}` names an earlier pod too"),
+            ));
+        }
+        if pods.iter().any(|earlier| earlier.model == model) {
+            return Err(ConfigError::field(
+                entry,
+                at("model"),
+                format!("`{model}` is served by an earlier pod"),
+            ));
+        }
+        pods.push(PodRoute {
+            id,
+            model,
+            base_url,
+            gpu_count,
+        });
+    }
+    Ok(pods)
+}
+
+impl ScaleDown {
+    /// `settings.scale_down` of entry `entry`.
+    ///
+    /// # Errors
+    ///
+    /// A value that is not an object, a key not in [`SCALE_DOWN_KEYS`], an `enabled` that is not a
+    /// boolean, an `idle_seconds` or `resume_seconds` that is not a positive whole number, or
+    /// `enabled: true` without `idle_seconds`.
+    fn read(entry: usize, value: &Value) -> Result<Self, ConfigError> {
+        let object = value.as_object().ok_or_else(|| {
+            ConfigError::field(
+                entry,
+                "settings.scale_down",
+                "an object {enabled, idle_seconds, resume_seconds}",
+            )
+        })?;
+        let mut read = Self::default();
+        let seconds = |key: &str, value: &Value| {
+            value
+                .as_u64()
+                .filter(|seconds| *seconds > 0)
+                .ok_or_else(|| {
+                    ConfigError::field(
+                        entry,
+                        format!("settings.scale_down.{key}"),
+                        "a positive whole number of seconds",
+                    )
+                })
+        };
+        for (key, value) in object {
+            match key.as_str() {
+                "enabled" => {
+                    read.enabled = value.as_bool().ok_or_else(|| {
+                        ConfigError::field(entry, "settings.scale_down.enabled", "true or false")
+                    })?;
+                }
+                "idle_seconds" => read.idle_seconds = Some(seconds(key, value)?),
+                "resume_seconds" => read.resume_seconds = seconds(key, value)?,
+                other => {
+                    return Err(ConfigError::field(
+                        entry,
+                        format!("settings.scale_down.{other}"),
+                        format!(
+                            "not a setting of scale_down ({})",
+                            SCALE_DOWN_KEYS.join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+        if read.enabled && read.idle_seconds.is_none() {
+            return Err(ConfigError::field(
+                entry,
+                "settings.scale_down.idle_seconds",
+                "required when enabled: the seconds without a request before a pod is stopped",
+            ));
+        }
+        Ok(read)
+    }
+
+    /// The idle time and the resume wait, when enabled; `None` when the gateway never stops or
+    /// resumes a pod.
+    pub fn active(&self) -> Option<(u64, u64)> {
+        match (self.enabled, self.idle_seconds) {
+            (true, Some(idle)) => Some((idle, self.resume_seconds)),
+            _ => None,
+        }
+    }
+}
+
+/// When the gateway stops an idle pod (`settings.scale_down`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScaleDown {
+    /// Whether the gateway stops and resumes pods at all (default false).
+    pub enabled: bool,
+    /// The seconds without a request after which a pod is stopped; required when enabled.
+    pub idle_seconds: Option<u64>,
+    /// The seconds a request waits for a resumed pod to answer (default
+    /// [`DEFAULT_RESUME_SECONDS`]).
+    pub resume_seconds: u64,
+}
+
+impl Default for ScaleDown {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            idle_seconds: None,
+            resume_seconds: DEFAULT_RESUME_SECONDS,
         }
     }
 }
@@ -103,13 +367,17 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// A key other than `base_url`, `image` and `cloud_type`, a `base_url` that is not an
-    /// `http://` or `https://` URL, an `image` that is empty or holds a space, a quote or a
-    /// control character, or a `cloud_type` other than `SECURE`.
+    /// A key other than `base_url`, `image`, `cloud_type`, `pods` and `scale_down`, a `base_url`
+    /// that is not an `http://` or `https://` URL, an `image` that is empty or holds a space, a
+    /// quote or a control character, a `cloud_type` other than `SECURE`, a pod [`read_pods`]
+    /// refuses, or a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
+    /// `idle_seconds` among them).
     pub fn read(entry: usize, settings: &Map<String, Value>) -> Result<Self, ConfigError> {
         let mut read = Self::default();
         for (key, value) in settings {
             match key.as_str() {
+                "pods" => read.pods = read_pods(entry, value)?,
+                "scale_down" => read.scale_down = ScaleDown::read(entry, value)?,
                 "image" => {
                     read.image = value
                         .as_str()
@@ -134,7 +402,7 @@ impl Settings {
                 "base_url" => {
                     read.base_url = value
                         .as_str()
-                        .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
+                        .filter(|url| http_url(url))
                         .ok_or_else(|| {
                             ConfigError::field(
                                 entry,
@@ -148,7 +416,7 @@ impl Settings {
                     return Err(ConfigError::field(
                         entry,
                         format!("settings.{other}"),
-                        "not a setting of runpod (base_url, image, cloud_type)",
+                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down)",
                     ));
                 }
             }
@@ -553,6 +821,68 @@ impl Runpod {
         );
         let data = self.query(&mutation, secret).map_err(StartError::Failed)?;
         pod(&data["podStop"])
+    }
+
+    /// The read-only query of the pod `id`'s state: `pod(input: {podId})` answering
+    /// `id desiredStatus`.
+    ///
+    /// Unverified: the query's name, its input and the field follow Runpod's GraphQL documentation
+    /// only; no live pod was read to check them. This is the one place that writes it.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Invalid`] for an id that is not a pod id.
+    pub fn status_query(id: &str) -> Result<String, StartError> {
+        Ok(format!(
+            "query {{ pod(input: {{podId: {}}}) {{ id desiredStatus }} }}",
+            pod_id(id)?
+        ))
+    }
+
+    /// The pod `id` as Runpod reads it ([`Runpod::status_query`]): its `desiredStatus`, such as
+    /// `RUNNING` or `EXITED`. Changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Invalid`] before any call; [`StartError::Failed`] for a call that failed or
+    /// an answer without the pod's id.
+    pub fn pod_status(&self, id: &str, secret: &Secret) -> Result<Pod, StartError> {
+        let query = Self::status_query(id)?;
+        let data = self.query(&query, secret).map_err(StartError::Failed)?;
+        pod(&data["pod"])
+    }
+
+    /// The `podResume` mutation that starts the stopped pod `id` again on `gpu_count` GPUs.
+    ///
+    /// Unverified: Runpod's GraphQL documentation shows `podResume(input: {podId, gpuCount})`
+    /// answering `id desiredStatus`; no live pod was resumed to check the input or the answer.
+    /// This is the one place that writes it.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Invalid`] for an id that is not a pod id or a GPU count of 0.
+    pub fn resume_mutation(id: &str, gpu_count: u64) -> Result<String, StartError> {
+        if gpu_count == 0 {
+            return Err(StartError::invalid("gpu_count", "at least 1"));
+        }
+        Ok(format!(
+            "mutation {{ podResume(input: {{podId: {}, gpuCount: {gpu_count}}}) {{ id desiredStatus }} }}",
+            pod_id(id)?
+        ))
+    }
+
+    /// Resumes the stopped pod `id` on `gpu_count` GPUs (`podResume`, [`Runpod::resume_mutation`]):
+    /// the pod and its volume exist already; nothing is created. A running pod costs money again.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError::Invalid`] before any call, from [`Runpod::resume_mutation`];
+    /// [`StartError::Failed`] for a call that failed or an answer without the pod's id (Runpod
+    /// answers an error when the pod's machine has no free GPU).
+    pub fn resume_pod(&self, id: &str, gpu_count: u64, secret: &Secret) -> Result<Pod, StartError> {
+        let mutation = Self::resume_mutation(id, gpu_count)?;
+        let data = self.query(&mutation, secret).map_err(StartError::Failed)?;
+        pod(&data["podResume"])
     }
 
     /// Removes the pod `id` and its volume (`podTerminate`, which answers no fields).
