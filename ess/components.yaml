@@ -464,11 +464,11 @@ components:
         - weft.infrastructure.ProvisionNode
         - weft.infrastructure.ProvisionPoolNode
         - weft.infrastructure.RecordNodeObservation
-        # cloudspec 00cddb2 (story:infra-machine-failed-placement). OPEN (ESS 0.99.18): cloudspec
-        # wants a binding from NodeMachineFailed to weft.scheduling.RecordScaleRefused for each
-        # Requested scale-up of the node's pool, `detail` from the event's `reason`; a binding's
-        # mapping reads only its event, which names no scale request. Until then weft-control
-        # refuses them by hand (weft-impl/src/bindings/node_machine_failed_refuses_scale.rs).
+        # cloudspec 00cddb2 (story:infra-machine-failed-placement); cloudspec 74a1185
+        # (story:level-steps): the command keeps the provider's reason on the pool
+        # (NodePool.machine_failure, cleared by JoinNode), and the level step of component control
+        # refuses each open scale request of such a pool (scheduling.ScaleRequestsOfFailedPools ->
+        # scheduling.RecordScaleRefused -> ControlPlane, in the block at the top of `bindings:`).
         - weft.infrastructure.RecordNodeMachineFailed
         - weft.infrastructure.RemoveNode
         - weft.infrastructure.RequestNodePoolScaleDown
@@ -1283,6 +1283,14 @@ bindings:
   #   (identity) identity.RequestedKeyRotations   -> identity.RotateSigningKey     -> ControlPlane
   #             (rotation_ends_at: the issuer's clock plus the row's document_ttl_seconds; the
   #             operator's RequestKeyRotation carries no time, hardening pass 5)
+  #   (scale)  scheduling.ScaleRequestsOfFailedPools -> scheduling.RecordScaleRefused -> ControlPlane
+  #             (cloudspec 74a1185, story:level-steps: the step of component control, `every:
+  #             PT5S`, run by weft-controllers scale_refusal on each tick; `reason` from the row)
+  #
+  # The level step of cloudspec's component credential-pool (credentials.PendingSessions ->
+  # credentials.BindSession -> Instance, `every: PT1S`) is not weft-control's: no component of
+  # weft owns weft.credentials, and the part `pool` of model-gateway-host runs no level step. weft
+  # refuses it by name (step_loop_deferred; weft-testkit credential_pool, REFUSED_STEPS).
   #
   # Stamped time (hardening pass 5, tools/check-stamped-time.sh): an input of type
   # weft.shared.StampedAt is weft-control's clock. A step above stamps it from the actor's clock;

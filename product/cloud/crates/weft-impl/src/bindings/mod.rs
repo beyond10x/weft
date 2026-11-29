@@ -69,11 +69,12 @@
 //! - [`edge_backend_ready`], [`edge_backend_restore`], [`edge_backend_restarting`] and
 //!   [`edge_backend_exited`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
-//!   (E2);
-//! - [`node_machine_failed_refuses_scale`]: not a binding of `ess/components.yaml`; cloudspec
-//!   00cddb2 wants `NodeMachineFailed` -> `RecordScaleRefused` for each open scale-up of the
-//!   node's pool and leaves it OPEN until ess 0.99.18 (a binding's mapping reads only its
-//!   event, and the event names no scale request). It reads the rows ([`attempt_ports`]).
+//!   (E2).
+//!
+//! The scale refusal of a pool whose machine failed was a hand-run binding here
+//! (`node-machine-failed-refuses-scale`) until cloudspec 74a1185 wrote it as a level step of
+//! component `control`; `weft-controllers` runs that step (`scale_refusal`). An event a state file
+//! still holds for the old binding stays held and is not answered ([`Runner::held_events`]).
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -96,7 +97,6 @@ pub mod job_start_on_submit;
 pub mod job_task_instances;
 pub mod job_task_succeeded_on_exit;
 pub mod node_close_endpoint_on_release;
-pub mod node_machine_failed_refuses_scale;
 pub mod node_stop_processes_on_release;
 pub mod r1_create_replica;
 pub mod r1_rollout_submit_job;
@@ -162,7 +162,6 @@ pub const ENTRIES: &[&Entry] = &[
     &telemetry_retire_series_on_eviction::ENTRY,
     &node_stop_processes_on_release::ENTRY,
     &node_close_endpoint_on_release::ENTRY,
-    &node_machine_failed_refuses_scale::ENTRY,
     &edge_backend_ready::ENTRY,
     &edge_backend_restore::ENTRY,
     &edge_backend_restarting::ENTRY,

@@ -28,7 +28,8 @@
 //! qualify; the session is bound to the first by fewest live sessions, then most remaining quota,
 //! then member id. When none qualifies the session is held until the earliest `resets_at` of a
 //! member of the model (ordered by `resets_at`, then member id). Binding records the input's
-//! `used_at` on the session and does not count it as live: the caller sends `CountSession`, as the
+//! `used_at` on the session, which is optional since cloudspec 74a1185 (absent or `null`: the
+//! session has none), and does not count it as live: the caller sends `CountSession`, as the
 //! domain has it.
 //!
 //! A bound session ends (cloudspec 25a0a68, unit session-end). `EndSession {session_id, member_id,
@@ -37,8 +38,13 @@
 //! and the member's `live` falls by 1 and its `remaining` by `tokens_spent` (the domain sets
 //! `subject.remaining - input.tokens_spent`, with no floor). `ExpireSession {session_id,
 //! member_id}` is refused `not_bound` the same way, then `not_idle` while the session's `used_at`
-//! is less than 30 minutes before `now`; otherwise the session moves to `Ended` and the member's
-//! `live` falls by 1, its `remaining` unchanged.
+//! is less than 30 minutes before `now`, or the session has no `used_at` (its bind instant is
+//! unknown, cloudspec 74a1185); otherwise the session moves to `Ended` and the member's `live`
+//! falls by 1, its `remaining` unchanged.
+//!
+//! cloudspec 74a1185 gives component `credential-pool` a level step (`PendingSessions` ->
+//! `BindSession` every `PT1S`). The pool runs no level step and refuses it by name on its
+//! standard error before it listens ([`REFUSED_STEPS`]).
 
 use std::collections::BTreeMap;
 use std::io;
@@ -192,6 +198,48 @@ const UNKNOWN_COMMAND: Refused = Refused {
     code: "unknown_command",
 };
 
+/// A level step of cloudspec's component `credential-pool` (`blocks/components.yaml`, format
+/// `ess/38`) that the pool does not run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefusedStep {
+    /// The step's form.
+    pub form: &'static str,
+    /// The component that declares it.
+    pub component: &'static str,
+    /// The view whose rows it acts on.
+    pub view: &'static str,
+    /// The command it runs once per row.
+    pub command: &'static str,
+    /// The actor it runs the command as.
+    pub actor: &'static str,
+    /// The polling period the blocks name.
+    pub every: &'static str,
+}
+
+impl RefusedStep {
+    /// The refusal by name, as the ESS generators of 0.99.18 refuse a step: `step_loop_deferred`,
+    /// with its form, component, view, command, actor and period.
+    pub fn refusal(&self) -> String {
+        format!(
+            "refused step_loop_deferred: form {}, component {}, view {}, command {}, actor {}, every {}",
+            self.form, self.component, self.view, self.command, self.actor, self.every
+        )
+    }
+}
+
+/// The level steps of `credential-pool` the pool refuses, each printed on its standard error
+/// before it listens (cloudspec 74a1185, `story:level-steps`: a runtime runs each step or refuses
+/// it by name). The pool runs no step: a `Pending` session stays `Pending` until a caller sends
+/// `BindSession`, as the gateway does.
+pub const REFUSED_STEPS: &[RefusedStep] = &[RefusedStep {
+    form: "level",
+    component: "credential-pool",
+    view: "weft.credentials.PendingSessions",
+    command: "weft.credentials.BindSession",
+    actor: "weft.actors.Instance",
+    every: "PT1S",
+}];
+
 /// The pool's state: its members and sessions by id.
 #[derive(Debug, Default)]
 pub struct Pool {
@@ -282,7 +330,7 @@ impl Pool {
     fn bind_session(&mut self, input: &Value, now: i64) -> Result<Value, Refused> {
         let session_id = text(input, "session_id")?;
         let model = text(input, "model")?;
-        let used_at = int(input, "used_at")?;
+        let used_at = optional_int(input, "used_at")?;
         let session = self.sessions.get_mut(&session_id).ok_or(UNKNOWN_SESSION)?;
         if session.state != SessionState::Pending {
             return Err(NOT_PENDING);
@@ -302,7 +350,7 @@ impl Pool {
             Some(member) => {
                 session.state = SessionState::Bound;
                 session.member_id = Some(member.member_id.clone());
-                session.used_at = Some(used_at);
+                session.used_at = used_at;
                 Ok(answer("bound", session.row()))
             }
             None => {
@@ -355,7 +403,7 @@ impl Pool {
         if expire
             && session
                 .used_at
-                .is_some_and(|used_at| used_at > now - IDLE_LIMIT_SECONDS)
+                .is_none_or(|used_at| used_at > now - IDLE_LIMIT_SECONDS)
         {
             return Err(NOT_IDLE);
         }
@@ -382,6 +430,15 @@ fn text(input: &Value, field: &str) -> Result<String, Refused> {
 
 fn int(input: &Value, field: &str) -> Result<i64, Refused> {
     input[field].as_i64().ok_or(BAD_INPUT)
+}
+
+/// An optional count: absent or `null` is `None`; any other value that is not an integer does
+/// not read.
+fn optional_int(input: &Value, field: &str) -> Result<Option<i64>, Refused> {
+    match &input[field] {
+        Value::Null => Ok(None),
+        value => value.as_i64().map(Some).ok_or(BAD_INPUT),
+    }
 }
 
 /// The pool's clock: seconds since the Unix epoch.
@@ -447,6 +504,9 @@ pub fn run(args: &[String]) -> io::Result<()> {
     let mut state = Pool::default();
     if let Some(path) = members {
         load_members(&mut state, &path)?;
+    }
+    for step in REFUSED_STEPS {
+        eprintln!("credential-pool: {}", step.refusal());
     }
     let pool = Mutex::new(state);
     let address = http_json::serve(&listen, move |request| route(&pool, request))?;

@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/0b54f0ce0d7a8bffbe449024e24e35d399806b35/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/74a11855f116806a55bf8cade68f75a597fabf0a/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -94,7 +94,7 @@ weft kills the whole group. A check other than a `ready` check of kind `exec` is
 the rule `port_not_served`, which names the port, such as `images` or `secret-store`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/0b54f0ce0d7a8bffbe449024e24e35d399806b35/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/74a11855f116806a55bf8cade68f75a597fabf0a/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -104,7 +104,7 @@ exits 1 and still writes the file.
 holds six submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `0b54f0c`, which writes `cloudspec-architecture/2`.
+`CLOUDSPEC_REV` are at cloudspec `74a1185`, which writes `cloudspec-architecture/2`.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
@@ -148,7 +148,11 @@ scope.
    strategy replaces the release so; `Rolling` and `BlueGreen` do not wait for the new instances
    yet. For each `snippet` or `process` part the coverage does not refuse, in key order, it adds:
    - a component named after the part, or reuses an existing one of that name;
-   - one workload (`weft.workloads.DefineWorkload`);
+   - one workload (`weft.workloads.DefineWorkload`) with the identity
+     `<scope>/<formation>/<environment>/<part>`. A `Defined` workload of the scope that already
+     holds that identity refuses it: `409` `identity-held` (`weft.workloads.IdentityHeld`), and
+     nothing is defined. The earlier release's workloads are retired before the new ones are
+     defined, so a changed submission does not meet this refusal;
    - its assignment to the plan's revision and environment;
    - a rollout step with 1 replica.
 

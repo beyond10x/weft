@@ -519,7 +519,7 @@ commands:
           via: input.claim_id
           predicate:
             any:
-              - volume_id != input.volume_id
+              - all: [defined(volume_id), volume_id != input.volume_id]
               - all: [defined(volume_id), not defined(input.volume_id)]
         error: weft.claims.ClaimMismatch
       # The devices are weft.inventory.Device rows, a fact in weft, but this stays external: ESS
@@ -597,7 +597,7 @@ commands:
             all:
               - claim_id == subject.claim_id
               - any:
-                  - volume_id != subject.volume_id
+                  - all: [defined(volume_id), volume_id != subject.volume_id]
                   - all: [defined(volume_id), not defined(subject.volume_id)]
           exists: true
         error: weft.claims.ClaimMismatch
@@ -715,6 +715,7 @@ commands:
           entity: weft.claims.Binding
           where:
             all:
+              - defined(volume_id)
               - volume_id == subject.volume_id
               - state == Active
           exists: true
@@ -791,7 +792,7 @@ commands:
             binding_id: input.binding_id
         affects:
           - entity: weft.claims.Claim
-            where: binding_id == input.binding_id
+            where: {all: [defined(binding_id), binding_id == input.binding_id]}
             moves: weft.claims.Claim.unbind
             sets:
               binding_id: {cleared: true}
@@ -896,6 +897,7 @@ commands:
           entity: weft.claims.Claim
           where:
             all:
+              - defined(volume_id)
               - volume_id == input.volume_id
               - state != Released
           exists: true
@@ -905,6 +907,7 @@ commands:
           entity: weft.claims.Binding
           where:
             all:
+              - defined(volume_id)
               - volume_id == input.volume_id
               - state == Active
           exists: true
@@ -952,6 +955,7 @@ commands:
           entity: weft.claims.Claim
           where:
             all:
+              - defined(filesystem_id)
               - filesystem_id == input.filesystem_id
               - state != Released
           exists: true
@@ -1000,6 +1004,7 @@ commands:
           entity: weft.claims.Claim
           where:
             all:
+              - defined(bucket_id)
               - bucket_id == input.bucket_id
               - state != Released
           exists: true

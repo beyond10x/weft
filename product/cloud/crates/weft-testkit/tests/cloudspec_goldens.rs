@@ -1,8 +1,8 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 0b54f0c, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 74a1185, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
-//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 0b54f0c,
+//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 74a1185,
 //! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`, `story:binding-environment`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
@@ -665,7 +665,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(releases[0].state, ReleaseState::Planned, "{releases:?}");
 }
 
-/// The `model-gateway-host` golden (cloudspec 0b54f0c, binding `model-gateway-host-a`) is
+/// The `model-gateway-host` golden (cloudspec 74a1185, binding `model-gateway-host-a`) is
 /// submitted, planned, made `Ready` and applied. Its three process parts become three `Daemon`
 /// workloads of package kind `Process`, isolation `None`, run as the deploying user on host
 /// `workstation`, each with one `Main` process running the command the binding names, the

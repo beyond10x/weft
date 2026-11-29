@@ -5,7 +5,7 @@
     "The domain model": [
       {"file": "ess/system.yaml"},
       {"file": "ess/ess-inputs.yaml"},
-      {"command": "sed -n 's/^requires: //p' ess/ess-inputs.yaml", "expect": "ess 0.99.2"},
+      {"command": "sed -n 's/^requires: //p' ess/ess-inputs.yaml", "expect": "ess 0.99.18"},
       {"command": "awk '/^  spec:$/{f=1;next} /^  [a-z-]+:$/{f=0} f&&/^      - ess specify validate --path ess --strict-requires$/{ok=1} END{exit !ok}' Taskfile.yml"},
       {"command": "awk '/^  check:$/{f=1;next} /^  [a-z-]+:$/{f=0} f&&/^      - task: spec$/{ok=1} END{exit !ok}' Taskfile.yml"}
     ],

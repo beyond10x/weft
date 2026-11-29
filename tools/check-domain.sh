@@ -71,7 +71,7 @@ awk '/^[a-z_]+:/ { on = ($1 == "conversions:") } on' "$root/ess/components.yaml"
 
 printf 'format: ess/37\nsystem: weft\nversion: v1\nsummary: Check of %s with weft.shared and the vendored files.\ndomains:%s\n' \
   "$name" "$domains" > "$dir/system.yaml"
-printf 'format: ess-inputs/2\nrequires: ess 0.99.2\nspecification:\n  - system.yaml%s\nscenarios: []\n' \
+printf 'format: ess-inputs/2\nrequires: ess 0.99.18\nspecification:\n  - system.yaml%s\nscenarios: []\n' \
   "$listed" > "$dir/ess-inputs.yaml"
 
 ess specify validate --path "$dir" --strict-requires

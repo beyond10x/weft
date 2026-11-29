@@ -191,6 +191,11 @@ entities:
       # The number of nodes the pool is asked to hold; scale requests move it within the bounds.
       - name: desired_size
         type: Integer
+      # story:level-steps: the reason the provider gave when it last could not make a machine of
+      # the pool (RecordNodeMachineFailed), until a machine of the pool joins (JoinNode). A higher
+      # block refuses the open scale requests of a pool that has one.
+      - name: machine_failure
+        type: Optional<String>
     relations:
       - name: cluster
         kind: references
@@ -1210,6 +1215,12 @@ commands:
         instance: node_id
         sets:
           join_token_used: true
+        # story:level-steps: a machine of the pool was made, so the pool's failure is over.
+        affects:
+          - entity: weft.infrastructure.NodePool
+            where: node_pool_id == subject.node_pool_id
+            sets:
+              machine_failure: {cleared: true}
         emits: [weft.infrastructure.NodeJoined]
         payload:
           weft.infrastructure.NodeJoined:
@@ -1385,6 +1396,13 @@ commands:
       - name: machine-failed
         moves: weft.infrastructure.Node.fail_machine
         instance: node_id
+        # story:level-steps: the pool keeps the reason, which the scale refusal of a higher block
+        # reads.
+        affects:
+          - entity: weft.infrastructure.NodePool
+            where: node_pool_id == subject.node_pool_id
+            sets:
+              machine_failure: input.reason
         emits: [weft.infrastructure.NodeMachineFailed]
         payload:
           weft.infrastructure.NodeMachineFailed:
@@ -1499,6 +1517,7 @@ views:
       - {name: min_size, type: Integer}
       - {name: max_size, type: Integer}
       - {name: desired_size, type: Integer}
+      - {name: machine_failure, type: Optional<String>}
       - {name: state, type: weft.infrastructure.NodePool.State}
 
   # Sketch line 462 ("drain idle nodes"), hardening pass 4: gap view of the level step that
