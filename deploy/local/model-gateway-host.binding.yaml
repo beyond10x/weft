@@ -1,0 +1,7 @@
+binding: model-gateway-host-local
+architecture: model-gateway-host
+programs:
+  gateway:
+    command: ['@WEFT_LOCAL_DIR@/bin/model-gateway', --listen, '127.0.0.1:8400', --pool, 'http://127.0.0.1:8401', --provider, 'http://127.0.0.1:8402']
+  pool:
+    command: ['@WEFT_LOCAL_DIR@/bin/credential-pool', --listen, '127.0.0.1:8401', --members, '@WEFT_LOCAL_DIR@/apply/model-gateway-host.members.json']

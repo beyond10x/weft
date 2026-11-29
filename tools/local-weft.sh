@@ -1,17 +1,21 @@
 #!/bin/sh
-# One local weft on this machine: a substrate daemon, the control host and one node agent, each a
-# transient unit of the user's systemd manager, so they outlive the shell that started them.
+# One local weft on this machine: a substrate daemon, the control host, one node agent and a stub
+# model provider, each a transient unit of the user's systemd manager, so they outlive the shell
+# that started them; and the apply of a cloudspec architecture with a binding onto it.
 #
 # Usage: tools/local-weft.sh up|down|status
+#        tools/local-weft.sh apply <architecture> <binding>
 #
-#   up      1. Exits 0 when the three units already run, after the gpu class of step 6.
+#   up      1. Exits 0 when the four units already run, after the gpu class of step 6.
 #           2. Stops what is left of an earlier run and fails when anything else listens on the
 #              port.
-#           3. Builds the test build of the control host (weft-bin, feature test-callers) and the
-#              node agent in one slot job, the generated code first (tools/test-setup.d/
+#           3. Builds the test build of the control host (weft-bin, feature test-callers), the
+#              node agent and the programs of weft-testkit (credential-pool, model-gateway,
+#              model-provider-stub) in one slot job, the generated code first (tools/test-setup.d/
 #              10-generated.sh, a cache hit when target/generated is current); the job fetches
-#              both binaries back from a build node. It copies them into the state directory, so
-#              the units do not depend on this checkout.
+#              the five binaries back from a build node. It copies them into the state
+#              directory's bin/, so the units and the parts an apply starts do not depend on this
+#              checkout.
 #           4. The substrate daemon of release $version (from PATH when it answers that version,
 #              else the release archive checked against the SHA-256 below), as unit
 #              weft-local-substrate with Delegate=yes, as tools/test-setup.d/20-substrate.sh
@@ -33,23 +37,68 @@
 #              socket and --host-processes on the daemon's cgroup root, as this user. A restart on
 #              a node that joined before answers token-used and goes on. Ready at its first
 #              opened hello in agent.jsonl.
-#   down    Stops the three units and keeps the state directory.
+#           8. The stub model provider (model-provider-stub) as unit weft-local-provider on
+#              127.0.0.1:$provider_port, the provider a binding of the local weft names. No part
+#              of an architecture: cloudspec's model-gateway-host names the provider as external.
+#   down    Stops the four units and keeps the state directory. The parts an apply started are
+#           host processes of the substrate daemon and end with it.
 #   status  Prints each unit's state, the control host's address and the nodes of
-#           GET /weft/views/Nodes. Exits 0 when the three units run and the control host
+#           GET /weft/views/Nodes. Exits 0 when the four units run and the control host
 #           answers, else 3.
+#   apply   <architecture> is a path in cloudspec's tree at weft's pinned CLOUDSPEC_REV
+#           (Taskfile.yml), such as architectures/model-gateway-host.yaml; <binding> a binding
+#           file, such as deploy/local/model-gateway-host.binding.yaml. Needs the four units
+#           (up first) and jq.
+#           1. cloudspec at CLOUDSPEC_REV: fetched from $CLOUDSPEC_URL (one commit) into the state
+#              directory's cloudspec/src, its CLI built there in one slot job and fetched back,
+#              kept as cloudspec/<rev>/cloudspec.
+#           2. The binding and every file beside it of the same name stem (<stem>.binding.yaml,
+#              <stem>.*) are copied into the state directory's apply/, with each
+#              @WEFT_LOCAL_DIR@ replaced by the state directory.
+#           3. The architecture with every scope placed on a host placed on node local-1
+#              instead: weft resolves a host placement by the node's identity, so the copy names
+#              that identity. It is written beside the architecture in that checkout, as
+#              <name>.weft-local.yaml, so the contracts it names are found.
+#           4. cloudspec generate weft --from <that copy> --binding <the copied binding>: the
+#              submission in apply/. Exit 1 (the coverage refuses an object) goes on.
+#           5. Once (tenant.env): CreateDefaultCluster (min_isolation None, zone z1),
+#              CreateTenant, CreateAccount, RecordAccountScope, GrantTopQuota (cpu 64); then in
+#              the account: CreateFormation, PinFormation to the cluster, CreateEnvironment, the
+#              process artifact, the runtime process (isolation None), the resource class egress.
+#              Each identity is written to tenant.env as it is made, and a step whose identity is
+#              there is not sent again.
+#           6. POST /cloudspec/submissions?formation_id=..., PlanFromSource, RecordPlanResult as
+#              the ReleaseController, POST /cloudspec/plans/<plan>/apply. Not when a release of
+#              the formation that is Applying, Live or Planned runs a source of the same digest:
+#              its parts are read from its steps, since a second apply of the same file defines
+#              each workload again.
+#           7. Prints each workload part as started (its instance runs on the node) or refused,
+#              by name: a part the coverage refuses, a refused apply, an instance that failed or
+#              was declared unschedulable. A part that did neither within $part_limit s is
+#              printed as not started.
+#           8. When the architecture is model-gateway-host: one invoke through the gateway on
+#              127.0.0.1:8400 (GET /models, then POST /invoke with its first model) and its
+#              answer.
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
-# WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480). The daemon's socket is in
-# $XDG_RUNTIME_DIR/weft-local/. A bad argument exits 2, a failed step 1.
+# WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
+# remote cloudspec is fetched from (default https://github.com/beyond10x/cloudspec). The daemon's
+# socket is in $XDG_RUNTIME_DIR/weft-local/. A bad argument exits 2, a failed step 1; apply exits
+# 1 when a part did not start or the invoke failed.
 set -u
 LC_ALL=C
 export LC_ALL
 
 usage() {
   echo "usage: tools/local-weft.sh up|down|status"
-  echo "  up      build, start the substrate daemon, the control host and a node agent as user units"
+  echo "       tools/local-weft.sh apply <architecture> <binding>"
+  echo "  up      build, start the substrate daemon, the control host, a node agent and a stub"
+  echo "          model provider as user units"
   echo "  down    stop the units, keep the state"
   echo "  status  print the units, the control host's address and its nodes"
+  echo "  apply   generate the submission of <architecture> (a path in cloudspec's tree at the"
+  echo "          pinned CLOUDSPEC_REV) with <binding>, submit, plan and apply it, print each part"
+  echo "          as started or refused"
 }
 bad() {
   echo "local-weft: $*" >&2
@@ -62,9 +111,24 @@ fail() {
   exit 1
 }
 
-[ $# -eq 1 ] || bad "expected one argument, got $#"
+[ $# -ge 1 ] || bad "expected an argument, got none"
 case $1 in
-  up | down | status) action=$1 ;;
+  up | down | status)
+    [ $# -eq 1 ] || bad "$1 takes no argument, got $(($# - 1))"
+    action=$1
+    ;;
+  apply)
+    [ $# -eq 3 ] || bad "apply takes two arguments, apply <architecture> <binding>, got $(($# - 1))"
+    action=apply
+    architecture=$2
+    binding=$3
+    case $architecture in
+      '' | /* | .. | ../* | */.. | */../*)
+        bad "the architecture '$architecture' is not a path in cloudspec's tree (relative, without ..)"
+        ;;
+    esac
+    [ -f "$binding" ] || bad "the binding '$binding' is not a file"
+    ;;
   help | -h | --help)
     usage
     exit 0
@@ -86,8 +150,12 @@ DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/
 export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 runtime=$XDG_RUNTIME_DIR/weft-local
 socket=$runtime/sock
-units="weft-local-substrate weft-local-control weft-local-agent"
+units="weft-local-substrate weft-local-control weft-local-agent weft-local-provider"
 operator='X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}'
+provider_port=8402
+programs="weft weft-agent credential-pool model-gateway model-provider-stub"
+cloudspec_url=${CLOUDSPEC_URL:-https://github.com/beyond10x/cloudspec}
+part_limit=120
 
 version=0.29.0
 asset=substrate-daemon-$version-x86_64-unknown-linux-musl
@@ -107,7 +175,7 @@ all_active() {
 }
 
 stop_units() {
-  for u in weft-local-agent weft-local-control weft-local-substrate; do
+  for u in weft-local-provider weft-local-agent weft-local-control weft-local-substrate; do
     systemctl --user stop "$u.service" > /dev/null 2>&1 || true
     systemctl --user reset-failed "$u.service" > /dev/null 2>&1 || true
   done
@@ -189,21 +257,23 @@ down() {
 }
 
 build() {
-  say "building weft (test-callers) and weft-agent"
-  steps='tools/test-setup.d/10-generated.sh && cargo build -p weft-bin --features test-callers && cargo build -p weft-agent'
+  say "building weft (test-callers), weft-agent and the programs of weft-testkit"
+  steps='tools/test-setup.d/10-generated.sh && cargo build -p weft-bin --features test-callers && cargo build -p weft-agent && cargo build -p weft-testkit --bins'
   if command -v slot > /dev/null 2>&1; then
-    (cd "$root" && slot --timeout 30m --fetch target/debug/weft --fetch target/debug/weft-agent \
-      sh -c "$steps") || fail "the build failed"
+    fetches=
+    for bin in $programs; do fetches="$fetches --fetch target/debug/$bin"; done
+    # shellcheck disable=SC2086 # one word per --fetch and path: no path holds a blank
+    (cd "$root" && slot --timeout 30m $fetches sh -c "$steps") || fail "the build failed"
   else
     (cd "$root" && sh -c "$steps") || fail "the build failed"
   fi
   mkdir -p "$dir/bin"
-  for bin in weft weft-agent; do
+  for bin in $programs; do
     [ -x "$root/target/debug/$bin" ] || fail "no $root/target/debug/$bin after the build"
     install -m 0755 "$root/target/debug/$bin" "$dir/bin/$bin.new"
     mv -f "$dir/bin/$bin.new" "$dir/bin/$bin"
   done
-  say "copied weft and weft-agent to $dir/bin"
+  say "copied $programs to $dir/bin"
 }
 
 substrate_daemon() {
@@ -298,7 +368,7 @@ start_control() {
     mv "$dir/weft.db" "$aside"
     say "the operator steps of $dir/weft.db did not finish; moved it to $aside"
   fi
-  [ -f "$dir/weft.db" ] || rm -f "$dir/node.env"
+  [ -f "$dir/weft.db" ] || rm -f "$dir/node.env" "$dir/tenant.env"
   systemd-run --user --quiet --collect --unit weft-local-control \
     -- "$dir/bin/weft" --state "$dir/weft.db" --placement Hosts --log "$dir/weft.log" \
     --listen 127.0.0.1 --port "$port" ||
@@ -371,6 +441,26 @@ start_agent() {
   say "the node agent of $node_id opened its session"
 }
 
+listens() { [ -n "$(ss -Hltn "sport = :$1" 2> /dev/null)" ]; }
+
+start_provider() {
+  listens "$provider_port" &&
+    fail "something listens on port $provider_port already, where the stub provider listens"
+  systemd-run --user --quiet --collect --unit weft-local-provider \
+    -- "$dir/bin/model-provider-stub" --listen "127.0.0.1:$provider_port" ||
+    fail "systemd-run could not start the stub provider"
+  i=0
+  until listens "$provider_port"; do
+    i=$((i + 1))
+    if [ "$i" -gt $((wait_limit * 10)) ] || [ "$(unit_state weft-local-provider)" != active ]; then
+      journal weft-local-provider
+      fail "the stub provider does not listen on 127.0.0.1:$provider_port (unit $(unit_state weft-local-provider))"
+    fi
+    sleep 0.1
+  done
+  say "the stub provider listens on 127.0.0.1:$provider_port"
+}
+
 up() {
   if all_active; then
     say "already running at $url"
@@ -379,7 +469,7 @@ up() {
     exit 0
   fi
   stop_units
-  if [ -n "$(ss -Hltn "sport = :$port" 2> /dev/null)" ]; then
+  if listens "$port"; then
     fail "something listens on port $port already: set WEFT_LOCAL_PORT to a free port"
   fi
   for tool in systemd-run systemctl curl ss sha256sum /usr/bin/bwrap /usr/bin/socat; do
@@ -393,11 +483,405 @@ up() {
   operator_steps
   define_gpu_class
   start_agent
+  start_provider
   status
+}
+
+# --- apply -----------------------------------------------------------------------------------
+
+# The CLI of cloudspec at weft's pinned revision: $cloudspec, and its checkout $cloudspec_src at
+# that revision.
+cloudspec_cli() {
+  rev=$(sed -n 's/^  CLOUDSPEC_REV: \([0-9a-f]\{40\}\)$/\1/p' "$root/Taskfile.yml")
+  [ -n "$rev" ] || fail "$root/Taskfile.yml names no CLOUDSPEC_REV of 40 hex digits"
+  cloudspec_src=$dir/cloudspec/src
+  cloudspec=$dir/cloudspec/$rev/cloudspec
+  [ -d "$cloudspec_src/.git" ] || { mkdir -p "$cloudspec_src" && git -C "$cloudspec_src" init -q; } ||
+    fail "could not make the checkout $cloudspec_src"
+  if [ "$(git -C "$cloudspec_src" rev-parse -q --verify HEAD 2> /dev/null)" != "$rev" ]; then
+    if ! git -C "$cloudspec_src" cat-file -e "$rev^{commit}" 2> /dev/null; then
+      say "fetching cloudspec $rev from $cloudspec_url"
+      git -C "$cloudspec_src" fetch -q --depth 1 "$cloudspec_url" "$rev" ||
+        fail "could not fetch $cloudspec_url at $rev"
+    fi
+    git -C "$cloudspec_src" checkout -q --detach "$rev" || fail "could not check out cloudspec $rev"
+  fi
+  [ -x "$cloudspec" ] && return 0
+  say "building the cloudspec CLI at $rev"
+  if command -v slot > /dev/null 2>&1; then
+    (cd "$cloudspec_src" && slot --timeout 30m --fetch target/debug/cloudspec \
+      cargo build -p cloudspec --bin cloudspec --locked) || fail "the build of cloudspec failed"
+  else
+    (cd "$cloudspec_src" && cargo build -p cloudspec --bin cloudspec --locked) ||
+      fail "the build of cloudspec failed"
+  fi
+  [ -x "$cloudspec_src/target/debug/cloudspec" ] ||
+    fail "no $cloudspec_src/target/debug/cloudspec after the build"
+  mkdir -p "$(dirname "$cloudspec")"
+  install -m 0755 "$cloudspec_src/target/debug/cloudspec" "$cloudspec"
+}
+
+# json <filter> <text>: jq's raw output of the filter over the text, empty when it does not read.
+json() { printf '%s' "$2" | jq -r "$1" 2> /dev/null; }
+
+# The member $1 of the first published payload of the answer $2, else of its response.
+published() {
+  json "[(.published // [])[].payload[\"$1\"]?, .response[\"$1\"]?] | map(select(. != null)) | first // empty" "$2"
+}
+
+# send <actor> <caller> <Command> <input> <outcome>[|<outcome>...]: the command as the actor
+# with the caller attributes (a JSON object); fails unless it answers one of the outcomes. The
+# answer in $answer, its outcome in $outcome.
+send() {
+  answer=$(curl -sS --max-time 20 -X POST "$url/weft/commands/$3" \
+    -H 'Content-Type: application/json' \
+    -H "X-Weft-Caller: {\"actor\": \"$1\", \"caller\": $2}" -d "$4" 2>&1) ||
+    fail "$3: the control host did not answer: $answer"
+  outcome=$(json '.outcome // empty' "$answer")
+  case "|$5|" in
+    *"|$outcome|"*) [ -n "$outcome" ] && say "$3: $outcome" && return 0 ;;
+  esac
+  fail "$3: expected outcome $5, the control host answered: $answer"
+}
+
+# post_as <actor> <caller> <path> <body file>: the bytes of the file to the path; the body in
+# $answer, the status in $code.
+post_as() {
+  answer=$(curl -sS --max-time 30 -X POST "$url$3" -H 'Content-Type: application/json' \
+    -H "X-Weft-Caller: {\"actor\": \"$1\", \"caller\": $2}" --data-binary "@$4" \
+    -w '\n%{http_code}' 2>&1) || fail "POST $3: the control host did not answer: $answer"
+  code=$(printf '%s\n' "$answer" | tail -n 1)
+  answer=$(printf '%s\n' "$answer" | sed '$d')
+}
+
+tenant_file() { echo "$dir/tenant.env"; }
+have() { sed -n "s/^$1=//p" "$(tenant_file)" 2> /dev/null | tail -n 1; }
+keep() {
+  (umask 077 && printf '%s=%s\n' "$1" "$2" >> "$(tenant_file)")
+}
+
+# The tenant, account, scope and quota steps and the formation steps, each once: tenant.env.
+tenant_steps() {
+  cloud_id=$(sed -n 's/^cloud_id=//p' "$dir/node.env")
+  [ -n "$cloud_id" ] || fail "$dir/node.env names no cloud_id: run tools/local-weft.sh up"
+  none='{}'
+  [ -z "$(have egress_class)" ] || say "the tenant and formation steps ran before ($(tenant_file))"
+  if [ -z "$(have cluster_id)" ]; then
+    send weft.actors.ClusterOperator "$none" CreateDefaultCluster \
+      "{\"cloud_id\": \"$cloud_id\", \"name\": \"default\", \"min_isolation\": \"None\", \"zones\": [\"z1\"]}" created
+    keep cluster_id "$(published cluster_id "$answer")"
+  fi
+  if [ -z "$(have tenant_id)" ]; then
+    send weft.actors.ClusterOperator "$none" CreateTenant '{"name": "local"}' created
+    keep tenant_id "$(published tenant_id "$answer")"
+  fi
+  tenant_id=$(have tenant_id)
+  if [ -z "$(have account_id)" ]; then
+    send weft.actors.TenantOwner "{\"tenant_id\": \"$tenant_id\"}" CreateAccount \
+      "{\"tenant_id\": \"$tenant_id\", \"name\": \"local\"}" created
+    keep account_id "$(published account_id "$answer")"
+  fi
+  account_id=$(have account_id)
+  if [ -z "$(have scope_id)" ]; then
+    scopes=$(curl -fsS --max-time 10 "$url/weft/views/Scopes") || fail "the Scopes view does not answer"
+    scope_id=$(json ".rows[] | select(.name == \"$account_id\" and .state == \"Open\") | .scope_id" "$scopes" | head -n 1)
+    [ -n "$scope_id" ] || fail "no open scope named $account_id (account-opens-scope): $scopes"
+    send weft.actors.ControlPlane "$none" RecordAccountScope \
+      "{\"account_id\": \"$account_id\", \"scope_id\": \"$scope_id\"}" recorded
+    keep scope_id "$scope_id"
+  fi
+  scope_id=$(have scope_id)
+  if [ -z "$(have quota_id)" ]; then
+    send weft.actors.ClusterOperator "$none" GrantTopQuota \
+      "{\"account_id\": \"$account_id\", \"resource_class\": \"cpu\", \"limit\": 64}" granted
+    keep quota_id "$(published quota_id "$answer")"
+  fi
+  [ -n "$(have principal_id)" ] || keep principal_id "$(cat /proc/sys/kernel/random/uuid)"
+  caller="{\"tenant_id\": \"$tenant_id\", \"account_id\": \"$account_id\", \"scope_id\": \"$scope_id\", \"principal_id\": \"$(have principal_id)\"}"
+  if [ -z "$(have formation_id)" ]; then
+    send weft.actors.AccountAdmin "$caller" CreateFormation \
+      "{\"scope_id\": \"$scope_id\", \"name\": \"local\", \"zones\": [\"z1\"], \"parity\": [], \"journeys\": []}" created
+    keep formation_id "$(published formation_id "$answer")"
+  fi
+  formation_id=$(have formation_id)
+  if [ -z "$(have pinned)" ]; then
+    send weft.actors.AccountAdmin "$caller" PinFormation \
+      "{\"scope_id\": \"$scope_id\", \"cluster_id\": \"$(have cluster_id)\", \"formation_id\": \"$formation_id\"}" pinned
+    keep pinned "$(have cluster_id)"
+  fi
+  if [ -z "$(have environment_id)" ]; then
+    send weft.actors.AccountAdmin "$caller" CreateEnvironment \
+      "{\"formation_id\": \"$formation_id\", \"scope_id\": \"$scope_id\", \"name\": \"local\", \"protected\": false}" created
+    keep environment_id "$(published environment_id "$answer")"
+  fi
+  environment_id=$(have environment_id)
+  if [ -z "$(have artifact)" ]; then
+    send weft.actors.Deployer "$caller" RegisterArtifact \
+      "{\"artifact_digest\": \"sha256:weft-skeleton-process\", \"scope_id\": \"$scope_id\", \"kind\": \"Process\", \"size_bytes\": 1, \"signature\": \"sig\", \"signer_key_id\": \"k1\", \"built_from\": null}" registered
+    keep artifact sha256:weft-skeleton-process
+  fi
+  if [ -z "$(have runtime_id)" ]; then
+    send weft.actors.ClusterOperator "$none" RegisterRuntime \
+      '{"name": "process", "version": "1", "package_kinds": ["Process"], "minimum_isolation": "None"}' registered
+    keep runtime_id "$(published runtime_id "$answer")"
+  fi
+  if [ -z "$(have egress_class)" ]; then
+    send weft.actors.ClusterOperator "$none" DefineResourceClass \
+      '{"class_name": "egress", "category": "Network", "unit": "Count", "divisible": false, "sharing": ["Exclusive"], "scope": "Cluster", "lifetime": "Independent"}' 'defined|exists'
+    keep egress_class egress
+  fi
+}
+
+# place <architecture> <placed> <node>: the architecture with every scope placed on a host,
+# in the form {host: <name>} or a block placement: with a host: line, placed on the node; the
+# names it replaced, one per line, in $placed.hosts.
+place() {
+  awk -v node="$3" -v hosts="$2.hosts" '
+    function value(s) { sub(/^[[:space:]]*host:[[:space:]]*/, "", s); gsub(/["'\''[:space:]]/, "", s); return s }
+    /^[[:space:]]*placement:[[:space:]]*\{/ && match($0, /host:[[:space:]]*[^,}]+/) {
+      print value(substr($0, RSTART, RLENGTH)) > hosts
+      print substr($0, 1, RSTART - 1) "host: " node substr($0, RSTART + RLENGTH)
+      next
+    }
+    /^[[:space:]]*placement:[[:space:]]*$/ { block = 1; match($0, /^[[:space:]]*/); indent = RLENGTH; print; next }
+    block {
+      match($0, /^[[:space:]]*/)
+      if ($0 !~ /^[[:space:]]*$/ && RLENGTH <= indent) block = 0
+      else if ($0 ~ /^[[:space:]]*host:/) {
+        print value($0) > hosts
+        print substr($0, 1, RLENGTH) "host: " node
+        next
+      }
+    }
+    { print }
+  ' "$1" > "$2" || fail "could not write $2"
+  touch "$2.hosts"
+}
+
+# The state of the instances of a part's workload, one word: started, refused <why>, or waiting
+# <state>. Started: an instance Running on a node. Refused: a Failed instance, or its scheduling
+# request declared unschedulable.
+part_state() {
+  ids=$(curl -fsS --max-time 10 "$url/weft/views/InstanceList?workload_id=$1" 2> /dev/null |
+    jq -r '.rows[].instance_id' 2> /dev/null)
+  [ -n "$ids" ] || { echo "waiting no-instance"; return 0; }
+  all=$(curl -fsS --max-time 10 "$url/weft/views/Instances" 2> /dev/null) || {
+    echo "waiting no-answer"
+    return 0
+  }
+  requests=$(curl -fsS --max-time 10 "$url/weft/views/SchedulingRequests" 2> /dev/null) || requests='{"rows": []}'
+  for id in $ids; do
+    row=$(json ".rows[] | select(.instance_id == \"$id\")" "$all")
+    state=$(json '.state // empty' "$row")
+    case $state in
+      Running)
+        echo "started $id $(json '.node_id // empty' "$row") $(json '.health // empty' "$row")"
+        return 0
+        ;;
+      Failed)
+        echo "refused instance $id Failed"
+        return 0
+        ;;
+    esac
+    why=$(json ".rows[] | select(.instance_id == \"$id\") | select(.unschedulable_reason != null) | \"\(.unschedulable_reason) \(.unschedulable_detail // \"\")\"" "$requests" | head -n 1)
+    [ -z "$why" ] || { echo "refused unschedulable: $why"; return 0; }
+  done
+  echo "waiting ${state:-unknown}"
+}
+
+apply() {
+  all_active || fail "the local weft does not run (units: $(for u in $units; do printf '%s ' "$u=$(unit_state "$u")"; done)): run tools/local-weft.sh up first"
+  command -v jq > /dev/null 2>&1 || fail "apply needs jq"
+  [ -f "$dir/node.env" ] || fail "no $dir/node.env: run tools/local-weft.sh up"
+  node_id=$(sed -n 's/^node_id=//p' "$dir/node.env")
+  nodes=$(curl -fsS --max-time 10 "$url/weft/views/Nodes") || fail "the Nodes view does not answer"
+  node_name=$(json ".rows[] | select(.node_id == \"$node_id\") | .name" "$nodes")
+  [ -n "$node_name" ] || fail "the control host holds no node $node_id: $nodes"
+
+  cloudspec_cli
+  arch=$cloudspec_src/$architecture
+  [ -f "$arch" ] || fail "cloudspec $rev has no file $architecture"
+
+  work=$dir/apply
+  mkdir -p "$work"
+  chmod 700 "$work"
+  bdir=$(cd "$(dirname "$binding")" && pwd)
+  base=$(basename "$binding")
+  stem=${base%.binding.yaml}
+  [ "$stem" != "$base" ] || stem=${base%.*}
+  for f in "$bdir/$stem".*; do
+    [ -f "$f" ] || continue
+    sed "s|@WEFT_LOCAL_DIR@|$dir|g" "$f" > "$work/$(basename "$f")" || fail "could not copy $f"
+    say "copied $(basename "$f") to $work"
+  done
+  filled=$work/$base
+
+  name=$(basename "$architecture" .yaml)
+  placed=$(dirname "$arch")/$name.weft-local.yaml
+  place "$arch" "$placed" "$node_id"
+  while IFS= read -r host; do
+    say "the architecture places a scope on host $host: placed on node $node_name ($node_id)"
+  done < "$placed.hosts"
+  rm -f "$placed.hosts"
+
+  submission=$work/$name.submission.json
+  rm -f "$submission"
+  (cd "$cloudspec_src" && "$cloudspec" generate weft --from "$placed" --binding "$filled" \
+    --out "$submission") > "$work/generate.log" 2>&1
+  generated=$?
+  [ -f "$submission" ] && [ "$generated" -le 1 ] || {
+    cat "$work/generate.log" >&2
+    fail "cloudspec generate weft exited $generated and wrote no submission"
+  }
+  say "cloudspec generate weft --from $architecture --binding $base: exit $generated, $(sha256sum "$submission" | cut -d' ' -f1)"
+  submitted=$(cat "$submission")
+  parts=$(json '.architecture.parts | to_entries[] | select(.value.kind == "process" or .value.kind == "snippet") | .key' "$submitted" | sort)
+  [ -n "$parts" ] || fail "the architecture $architecture has no process or snippet part"
+
+  tenant_steps
+  digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
+  if applied_before "$digest"; then
+    say "applied before: release $release_id ($release_state) of source $source_id runs this submission; not submitted again"
+  else
+    submit_and_apply
+  fi
+
+  code=0
+  pending=
+  for part in $parts; do
+    workload=$(json ".parts[] | select(.part == \"$part\") | .workload_id" "$applied")
+    if [ -z "$workload" ]; then
+      rule=$(json ".coverage.steps[-1].entries[] | select(.object == \"parts.$part\") | \"\(.rule // .note // .status)\"" "$submitted")
+      echo "part $part: refused (coverage: ${rule:-not applied})"
+      code=1
+    else
+      pending="$pending $part=$workload"
+    fi
+  done
+  wait_parts
+
+  if [ "$name" = model-gateway-host ]; then
+    invoke || code=1
+  fi
+  return "$code"
+}
+
+# applied_before <source digest>: a release of the formation that is Applying, Live or Planned
+# runs the source of that digest: $release_id, $release_state, $source_id, and in $applied its
+# parts with their workloads, from its steps, as the apply answers them. Another apply of the
+# same file would define each workload a second time.
+applied_before() {
+  sources=$(curl -fsS --max-time 10 "$url/weft/views/DeploymentSources?scope_id=$scope_id") || return 1
+  plans=$(curl -fsS --max-time 10 "$url/weft/views/Plans?environment_id=$environment_id") || return 1
+  releases=$(curl -fsS --max-time 10 "$url/weft/views/Releases?environment_id=$environment_id") || return 1
+  found=$(printf '%s\n%s\n%s\n' "$sources" "$plans" "$releases" | jq -rs --arg d "$1" --arg f "$formation_id" '
+    ([.[0].rows[] | select(.source_digest == $d and .formation_id == $f) | .source_id]) as $s
+    | ([.[1].rows[] | select(.source_id as $id | $s | any(.[]; . == $id)) | {plan_id, source_id}]) as $p
+    | [.[2].rows[] | select(.state == "Applying" or .state == "Live" or .state == "Planned")
+       | . as $r | ($p[] | select(.plan_id == $r.plan_id)) as $q
+       | "\($r.release_id) \($r.state) \($q.source_id)"] | last // empty' 2> /dev/null)
+  [ -n "$found" ] || return 1
+  set -- $found
+  release_id=$1 release_state=$2 source_id=$3
+  steps=$(curl -fsS --max-time 10 "$url/weft/views/ReleaseSteps?release_id=$release_id") || return 1
+  applied=$(json "{release_id: \"$release_id\", parts: [.rows[] | {part: .component, workload_id}]}" "$steps")
+}
+
+# The submission's source, plan, its result and the apply: the apply's answer in $applied. A
+# refused apply prints each part refused with the refusal and fails.
+submit_and_apply() {
+  deployer=weft.actors.Deployer
+  post_as "$deployer" "$caller" "/cloudspec/submissions?formation_id=$formation_id" "$submission"
+  [ "$code" = 202 ] || fail "the submission was refused, $code: $answer"
+  source_id=$(published source_id "$answer")
+  say "submitted: source $source_id"
+  send "$deployer" "$caller" PlanFromSource \
+    "{\"source_id\": \"$source_id\", \"scope_id\": \"$scope_id\", \"environment_id\": \"$environment_id\"}" planned
+  plan_id=$(published plan_id "$answer")
+  added=$(printf '%s\n' "$parts" | jq -R . | jq -s -c .)
+  send weft.actors.ReleaseController "$caller" RecordPlanResult \
+    "{\"plan_id\": \"$plan_id\", \"live_release_id\": null, \"diff\": {\"added\": $added, \"changed\": [], \"removed\": []}, \"simulation\": {\"reachability\": [], \"violations\": []}}" passed
+  printf '{"strategy": "Replace"}' > "$work/apply.json"
+  post_as "$deployer" "$caller" "/cloudspec/plans/$plan_id/apply" "$work/apply.json"
+  applied=$answer
+  if [ "$code" != 202 ]; then
+    why=$(json '.refusal // .outcome // .error // empty' "$applied")
+    for part in $parts; do
+      echo "part $part: refused (apply $code ${why:-$applied})"
+    done
+    fail "the apply was refused, $code: $applied"
+  fi
+  say "applied: release $(json '.release_id' "$applied")"
+}
+
+# Waits for each part=workload of $pending until it started or was refused, and prints it; a
+# part that did neither within $part_limit s is printed as not started. Sets $code to 1 when a
+# part did not start.
+wait_parts() {
+  i=0
+  while [ -n "$pending" ]; do
+    left=
+    for entry in $pending; do
+      part=${entry%%=*}
+      workload=${entry#*=}
+      set -- $(part_state "$workload")
+      case $1 in
+        started)
+          echo "part $part: started on node $node_name (instance $2, health ${4:-unknown})"
+          ;;
+        refused)
+          shift
+          echo "part $part: refused ($*)"
+          code=1
+          ;;
+        *)
+          left="$left $entry"
+          ;;
+      esac
+    done
+    pending=$left
+    [ -n "$pending" ] || break
+    i=$((i + 1))
+    if [ "$i" -gt "$part_limit" ]; then
+      for entry in $pending; do
+        part=${entry%%=*}
+        set -- $(part_state "${entry#*=}")
+        shift
+        echo "part $part: not started within ${part_limit}s ($*)"
+      done
+      code=1
+      break
+    fi
+    sleep 1
+  done
+}
+
+# One invoke through the gateway on 127.0.0.1:8400, with the first model of its list. The GET
+# carries Content-Length: 0: the gateway reads a request without one to its end.
+invoke() {
+  gateway=http://127.0.0.1:8400
+  i=0
+  until models=$(curl -fsS --max-time 5 -H 'Content-Length: 0' "$gateway/models" 2> /dev/null); do
+    i=$((i + 1))
+    [ "$i" -le "$wait_limit" ] || { echo "invoke: the gateway does not answer GET $gateway/models"; return 1; }
+    sleep 1
+  done
+  echo "GET $gateway/models: $models"
+  model=$(json '.models[0].name // empty' "$models")
+  model_version=$(json '.models[0].version // empty' "$models")
+  [ -n "$model" ] || { echo "invoke: the gateway lists no model"; return 1; }
+  body="{\"model\": \"$model\", \"version\": \"$model_version\", \"input\": \"hello from the local weft\"}"
+  echo "POST $gateway/invoke $body"
+  answer=$(curl -sS --max-time 30 -X POST "$gateway/invoke" -H 'Content-Type: application/json' \
+    -d "$body" -w '\n%{http_code}' 2>&1) || { echo "invoke: no answer: $answer"; return 1; }
+  status_code=$(printf '%s\n' "$answer" | tail -n 1)
+  echo "answer $status_code: $(printf '%s\n' "$answer" | sed '$d')"
+  [ "$status_code" = 200 ]
 }
 
 case $action in
   up) up ;;
   down) down ;;
   status) status ;;
+  apply) apply ;;
 esac
