@@ -1351,7 +1351,7 @@ mod definitions {
         use weft_types::primitives::Uuid;
         use weft_types::shared::{
             AccountId, ArtifactDigest, ClusterId, ComponentId, ComponentWorkloadId, EnvironmentId,
-            FormationId, FormationRevisionId, RuntimeId, ScopeId, WorkloadId,
+            FormationId, FormationRevisionId, RuntimeId, ScopeId, WorkloadId, WorkloadIdentity,
         };
         use weft_types::workloads::obligations::CreateInstanceBehavior;
 
@@ -1624,6 +1624,25 @@ mod definitions {
                     environment_id: &self.ids.environment_id,
                     runtime_id: &self.ids.runtime_id,
                 })
+            }
+
+            /// [`World::workload_request`] for the component `component`, with the identity of
+            /// that component (`<scope>/<formation>/<environment>/<component>`): a further workload
+            /// beside the definitions' own, whose identity a `Defined` workload of the scope holds
+            /// (`identity-held`, cloudspec 74a1185).
+            fn workload_request_for(&self, component: &str) -> Value {
+                let request = self.workload_request();
+                let identity = format!(
+                    "{}/{}/{}/{component}",
+                    self.scope(),
+                    self.ids.formation_id,
+                    self.ids.environment_id
+                );
+                with(
+                    &with(&request, "/component", json!(component)),
+                    "/identity",
+                    json!(identity),
+                )
             }
 
             /// `RegisterArtifact` of `digest` of `kind` by the account `account_id` with
@@ -2268,7 +2287,14 @@ mod definitions {
                     workloads,
                 );
             };
-            let base = w.workload_request();
+            // The world's workload holds the identity of `held`; every other case names an
+            // identity of its own, so only `identity-held` reads the held one (cloudspec 74a1185).
+            let held = w.workload_request();
+            let named = |input: &Value, suffix: &str| {
+                let identity = input["identity"].as_str().expect("an identity");
+                with(input, "/identity", json!(format!("{identity}-{suffix}")))
+            };
+            let base = named(&held, "guards");
             let check = json!({
                 "role": "Ready", "kind": "Tcp", "port": 8080, "path": null, "command": null,
                 "service": null, "initial_delay_seconds": 0, "period_seconds": 10,
@@ -2410,6 +2436,20 @@ mod definitions {
                 "below-runtime-isolation",
             );
 
+            // The identity a Defined workload of the scope holds: after the predicates on the
+            // runtime, ahead of the artifact branches (cloudspec 74a1185).
+            refuses(
+                &w.caller,
+                with(&held, "/runtime_id", json!(microvm)),
+                "below-runtime-isolation",
+            );
+            refuses(&w.caller, held.clone(), "identity-held");
+            refuses(
+                &w.caller,
+                with(&held, "/artifact_digest", json!("sha256:none")),
+                "identity-held",
+            );
+
             // The artifact, decided from the artifacts domain's rows.
             refuses(
                 &w.caller,
@@ -2462,7 +2502,7 @@ mod definitions {
                 steps::DEPLOYER,
                 &w.caller,
                 DEFINE_WORKLOAD,
-                &checked,
+                &named(&checked, "checked"),
                 "defined",
             );
             let id = WorkloadId(Uuid(published(&body, "workload_id")));
@@ -2483,7 +2523,10 @@ mod definitions {
                 steps::DEPLOYER,
                 &w.caller,
                 DEFINE_WORKLOAD,
-                &with(&as_deployer, "/runtime_id", json!(unsandboxed_runtime)),
+                &named(
+                    &with(&as_deployer, "/runtime_id", json!(unsandboxed_runtime)),
+                    "unsandboxed",
+                ),
                 "defined",
             );
             let id = WorkloadId(Uuid(published(&body, "workload_id")));
@@ -2494,6 +2537,93 @@ mod definitions {
                 Some(weft_types::workloads::RunAs {
                     user: "deployer".to_owned()
                 })
+            );
+        }
+
+        /// cloudspec 74a1185 (`story:workload-identity-unique`; weft story cloudspec-pin-74a1185,
+        /// acceptance 3, and story define-workload-duplicate, outcome 1): a `DefineWorkload` whose
+        /// identity a `Defined` workload of the same scope holds answers `identity-held`
+        /// (`409`, `weft.workloads.IdentityHeld`), publishes nothing and writes no row. Another
+        /// identity of the scope, and the same identity in another scope, are defined; once the
+        /// holder is retired the identity is defined again.
+        #[test]
+        fn define_workload_of_an_identity_a_defined_workload_of_the_scope_holds_answers_identity_held_and_writes_nothing(
+        ) {
+            let w = World::new();
+            let held = w.workload_request();
+            let rows = |ports: &Ports| format!("{:?}", WorkloadStorage::list(ports));
+            let before = rows(&w.ports());
+            let answer = w
+                .client
+                .command(
+                    DEFINE_WORKLOAD,
+                    steps::DEPLOYER,
+                    w.caller.clone(),
+                    held.clone(),
+                )
+                .expect("the control host answers");
+            assert_eq!(
+                (
+                    answer.status,
+                    &answer.body["outcome"],
+                    &answer.body["error"],
+                    &answer.body["published"]
+                ),
+                (
+                    409,
+                    &json!("identity-held"),
+                    &json!("weft.workloads.IdentityHeld"),
+                    &json!([])
+                ),
+                "{}",
+                answer.body
+            );
+            assert_eq!(rows(&w.ports()), before, "identity-held wrote a row");
+
+            w.accepts(
+                steps::DEPLOYER,
+                &w.caller,
+                DEFINE_WORKLOAD,
+                &w.workload_request_for("next"),
+                "defined",
+            );
+            // A Defined workload of `globex`'s scope that holds an identity does not hold it in
+            // `acme`'s scope.
+            let elsewhere = w.workload_request_for("elsewhere");
+            let mut ports = w.ports();
+            let mut row =
+                WorkloadStorage::get(&ports, &WorkloadId(Uuid(w.ids.workload_id.clone())))
+                    .expect("the workload row");
+            row.data.workload_id = WorkloadId(Uuid(mint()));
+            row.data.scope_id = ScopeId(Uuid(w.other_scope.clone()));
+            row.data.identity = WorkloadIdentity(
+                elsewhere["identity"]
+                    .as_str()
+                    .expect("an identity")
+                    .to_owned(),
+            );
+            WorkloadStorage::put(&mut ports, row);
+            w.accepts(
+                steps::DEPLOYER,
+                &w.caller,
+                DEFINE_WORKLOAD,
+                &elsewhere,
+                "defined",
+            );
+
+            w.accepts(
+                steps::DEPLOYER,
+                &w.caller,
+                "weft.workloads.RetireWorkload",
+                &json!({"workload_id": w.ids.workload_id}),
+                "retired",
+            );
+            w.accepts(
+                steps::DEPLOYER,
+                &w.caller,
+                DEFINE_WORKLOAD,
+                &held,
+                "defined",
             );
         }
 
@@ -2518,11 +2648,8 @@ mod definitions {
             // A second component of the definitions' formation and a workload for it, not
             // assigned yet.
             let component = w.component(&w.ids.formation_id, "second");
-            let workload = steps::define_workload(
-                &w.client,
-                &w.caller,
-                with(&w.workload_request(), "/component", json!("second")),
-            );
+            let workload =
+                steps::define_workload(&w.client, &w.caller, w.workload_request_for("second"));
             let base = json!({
                 "formation_id": w.ids.formation_id,
                 "scope_id": w.scope(),
@@ -2675,11 +2802,8 @@ mod definitions {
                 );
             };
             w.component(&w.ids.formation_id, "second");
-            let second = steps::define_workload(
-                &w.client,
-                &w.caller,
-                with(&w.workload_request(), "/component", json!("second")),
-            );
+            let second =
+                steps::define_workload(&w.client, &w.caller, w.workload_request_for("second"));
             let base = input::define_service(&second, w.scope());
             let bounds = |min: i64, max: i64, replicas: i64| {
                 with(
@@ -2809,7 +2933,7 @@ mod definitions {
         #[test]
         fn define_workload_answers_over_quota_before_defined_from_one_instance_s_claims() {
             let w = World::new();
-            let base = w.workload_request();
+            let base = w.workload_request_for("quota");
             set_limit(&w, 0);
             w.refuses(
                 steps::DEPLOYER,
@@ -2945,7 +3069,7 @@ mod definitions {
                     "value": {"parallelism": 1, "gang": false, "max_retries": 0, "backoff": "PT1S"},
                 });
                 let mismatched = with(
-                    &with(&w.workload_request(), "/component", json!("mismatched")),
+                    &w.workload_request_for("mismatched"),
                     "/settings",
                     job_settings,
                 );
@@ -2978,7 +3102,7 @@ mod definitions {
                 let w = World::new();
                 w.component(&w.ids.formation_id, "strong");
                 let request = with(
-                    &with(&w.workload_request(), "/component", json!("strong")),
+                    &w.workload_request_for("strong"),
                     "/isolation",
                     json!("MicroVm"),
                 );
@@ -3046,11 +3170,8 @@ mod definitions {
             fn define_service_writes_and_publishes_the_values_sent() {
                 let w = World::new();
                 w.component(&w.ids.formation_id, "sleeper");
-                let workload = steps::define_workload(
-                    &w.client,
-                    &w.caller,
-                    with(&w.workload_request(), "/component", json!("sleeper")),
-                );
+                let workload =
+                    steps::define_workload(&w.client, &w.caller, w.workload_request_for("sleeper"));
                 let base = steps::input::define_service(&workload, w.scope());
                 let request = with(
                     &with(

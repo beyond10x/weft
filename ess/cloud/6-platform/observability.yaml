@@ -684,7 +684,7 @@ commands:
       - name: retention-out-of-bounds
         when: {any: [retention_days < 1, retention_days > 365]}
         error: weft.observability.RetentionOutOfBounds
-      # Two guards: `process == input.process` is unknown when both are absent, so the one Events
+      # Two guards: `process == input.process` holds for no stream without a process, so the one Events
       # stream of an instance needs its own selector, or a second one would open.
       - name: already-open
         when_related:
@@ -694,6 +694,7 @@ commands:
               - defined(instance_id)
               - instance_id == input.instance_id
               - kind == input.kind
+              - defined(process)
               - process == input.process
               - state == Open
           count: {gte: 1}
@@ -958,6 +959,7 @@ commands:
           entity: weft.observability.TelemetryPolicy
           where:
             all:
+              - defined(logs_sink_id)
               - logs_sink_id == input.telemetry_sink_id
               - state == Active
           count: {gte: 1}
@@ -967,6 +969,7 @@ commands:
           entity: weft.observability.TelemetryPolicy
           where:
             all:
+              - defined(metrics_sink_id)
               - metrics_sink_id == input.telemetry_sink_id
               - state == Active
           count: {gte: 1}
@@ -976,6 +979,7 @@ commands:
           entity: weft.observability.TelemetryPolicy
           where:
             all:
+              - defined(traces_sink_id)
               - traces_sink_id == input.telemetry_sink_id
               - state == Active
           count: {gte: 1}
@@ -1241,7 +1245,7 @@ commands:
       - name: foreign-series
         when_related:
           via: input.metric_series_id
-          predicate: scope_id != input.scope_id
+          predicate: {all: [defined(scope_id), scope_id != input.scope_id]}
         error: weft.observability.UnknownSeries
       # hardening pass 1 disclosure (CreateAlertRule notification_target_id): another account's
       # target answers like a missing one, before its state is read.

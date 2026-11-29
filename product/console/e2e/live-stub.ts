@@ -31,7 +31,7 @@ export const RECORDED: Record<string, Row[]> = {
     { node_id: LIVE_NODE_B, cloud_id: LIVE_CLOUD, name: 'live-node-b', zone: 'live-zone', node_pool_id: LIVE_POOL, role: 'Worker', join_token_expires_at: '2026-11-29T10:00:00Z', join_token_used: true, isolation_facts: facts, observed_at: '2026-11-29T09:00:05Z', state: 'Cordoned' },
   ],
   'weft.infrastructure.NodePools': [
-    { node_pool_id: LIVE_POOL, cloud_id: LIVE_CLOUD, name: 'live-pool', zones: ['live-zone'], autoscaled: false, instance_families: [], arch: 'Amd64', limits: null, taints: [], machine_type: 'live-16x64', image: 'live-image-1', min_size: 1, max_size: 4, desired_size: 2, state: 'Active' },
+    { node_pool_id: LIVE_POOL, cloud_id: LIVE_CLOUD, name: 'live-pool', zones: ['live-zone'], autoscaled: false, instance_families: [], arch: 'Amd64', limits: null, taints: [], machine_type: 'live-16x64', image: 'live-image-1', min_size: 1, max_size: 4, desired_size: 2, machine_failure: null, state: 'Active' },
   ],
   'weft.inventory.NodeDevices': [
     { device_id: '8d5a0b4c-2e9f-4a67-9cbd-3f4a5b6c7d89', node_id: LIVE_NODE, class_name: 'gpu-live', hardware_id: 'pci-live:01:00.0', vendor: 'vendor-live', model: 'accel-live', memory_bytes: 25769803776, driver_version: '1.0', parent_device_id: null, interconnect_id: null, state: 'Free' },

@@ -29,7 +29,7 @@ a silent session. The agent dials plain HTTP.
 ## Build
 
 You need the Rust toolchain pinned in `rust-toolchain.toml` and `ess` at the version
-`ess/ess-inputs.yaml` requires (0.99.2). [Getting started](../getting-started.md#what-you-need)
+`ess/ess-inputs.yaml` requires (0.99.18). [Getting started](../getting-started.md#what-you-need)
 lists both. The control host's crates are generated from the specification, so generate them
 first:
 
@@ -328,6 +328,14 @@ weft's binding for `model-gateway-host` is
 | `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
 | `local-models` | `ollama`, found on `PATH` | `serve`, with `OLLAMA_HOST`, `OLLAMA_MODELS` and `HOME` from the binding's environment map |
 | `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
+
+cloudspec gives the component `credential-pool` a level step that binds each `Pending` session
+(`PendingSessions` to `BindSession`, every second). `credential-pool` does not run it. It prints
+the refusal on its standard error when it starts (`refused step_loop_deferred`, with the step's
+form, component, view, command, actor and period). The gateway binds each session itself, as
+before. The control host runs the level step of the component `control`: on each tick it refuses
+every open scale request of a node pool whose machine the provider could not make, with the
+provider's reason.
 
 The ports on `127.0.0.1`:
 

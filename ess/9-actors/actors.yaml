@@ -1079,6 +1079,11 @@ actors:
       # machine the provider could not make, and refuses the node's open scale request itself
       # (ess/components.yaml, weft-control).
       - weft.infrastructure.RecordNodeMachineFailed
+      # cloudspec 74a1185 (story:level-steps): the level step of component control, which
+      # weft-control runs (weft-controllers, scale_refusal): the gap view of the open scale
+      # requests of a pool whose machine failed, and the refusal it sends for each row.
+      - weft.scheduling.ScaleRequestsOfFailedPools
+      - weft.scheduling.RecordScaleRefused
       # claims
       - weft.claims.ReleaseBinding
       # scheduling

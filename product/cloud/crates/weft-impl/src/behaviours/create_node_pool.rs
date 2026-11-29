@@ -71,6 +71,7 @@ impl CreateNodePoolBehavior for Ports {
                     min_size: input.min_size,
                     max_size: input.max_size,
                     desired_size: input.min_size,
+                    machine_failure: None,
                 },
             },
         );

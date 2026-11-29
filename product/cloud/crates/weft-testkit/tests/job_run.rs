@@ -461,11 +461,14 @@ impl World {
             environment_id: &defs.environment_id,
             runtime_id: &defs.runtime_id,
         };
-        let job = steps::define_workload(
-            host.client(),
-            &steps::path_caller(&path),
-            job_workload(of, 1),
-        );
+        // The Job beside the Service names an identity of its own: the Service's workload holds
+        // `.../site` (identity-held, cloudspec 74a1185).
+        let mut job_input = job_workload(of, 1);
+        job_input["identity"] = json!(format!(
+            "{}/{}/{}/job",
+            path.scope_id, defs.formation_id, defs.environment_id
+        ));
+        let job = steps::define_workload(host.client(), &steps::path_caller(&path), job_input);
         Self {
             path,
             service: defs.workload_id,

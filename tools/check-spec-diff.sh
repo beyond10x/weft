@@ -38,6 +38,14 @@ git archive "$base" ess | tar -x -C "$work/base" || {
   echo "check-spec-diff: cannot read ess/ at $base" >&2
   exit 2
 }
+# The release's ess/ is read by the ess the working tree requires: ess refuses a specification
+# that requires another release (ess 0.99.18 refuses one that requires 0.99.2), so the copy names
+# the release of ess/ess-inputs.yaml.
+want="$(sed -n 's/^requires:[[:space:]]*//p' ess/ess-inputs.yaml | head -n 1)"
+if [ -n "$want" ]; then
+  sed "s/^requires:.*/requires: $want/" "$work/base/ess/ess-inputs.yaml" > "$work/base/inputs.yaml"
+  mv "$work/base/inputs.yaml" "$work/base/ess/ess-inputs.yaml"
+fi
 
 if [ "$mode" = --negative ]; then
   cp -r "$work/base/ess" "$work/planted"
