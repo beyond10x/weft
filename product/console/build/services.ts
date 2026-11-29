@@ -4,8 +4,10 @@
 // dev, and `npm run preview`, which is e2e/server.mjs) forwards `/gateway/…` and `/pool/…` to
 // them without the prefix, so the browser calls only its own origin, and puts a config element
 // into each page with the proxied path and the address to show (src/hosts/gateway-data.ts reads
-// it). The proxy forwards GET and HEAD only: the console reads and never changes the pool or
-// invokes a model. Without either variable nothing changes. Node runs this file directly
+// it). The proxy forwards GET and HEAD, and one POST: to the gateway's `/probe` (story
+// gateway-probe-and-counters), which invokes a model with the gateway's fixed short input. Any
+// other method or path is 405 and nothing is sent: the console never changes the pool and invokes
+// a model only through the probe. Without either variable nothing changes. Node runs this file directly
 // (e2e/server.mjs imports it), so it uses only syntax Node can strip.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -67,14 +69,23 @@ export function serviceFor(services: Services, path: string | undefined): Servic
   return Object.values(services).find((s) => s && path?.startsWith(s.path));
 }
 
-/** Forwards one GET or HEAD to the service without its prefix; 405 for any other method, nothing sent. */
+/** The one path of a service a POST is forwarded to: the gateway's probe. */
+export const PROBE_PATH = '/probe';
+
+/**
+ * Forwards one GET or HEAD, or a POST to the gateway's `/probe` (exactly that path, no query), to
+ * the service without its prefix; 405 for anything else, nothing sent.
+ */
 export function proxyToService(req: IncomingMessage, res: ServerResponse, service: Service): void {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { allow: 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' });
-    res.end(`The console reads the ${service.name} and sends it no ${req.method}.`);
+  const rest = (req.url ?? '/').slice(service.path.length - 1);
+  const probe = service.name === 'gateway' && rest === PROBE_PATH;
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !(probe && req.method === 'POST')) {
+    res.writeHead(405, { allow: probe ? 'GET, HEAD, POST' : 'GET, HEAD', 'content-type': 'text/plain; charset=utf-8' });
+    res.end(probe
+      ? `The console sends the gateway's probe a POST, no ${req.method}.`
+      : `The console reads the ${service.name} and sends it no ${req.method}${service.name === 'gateway' ? ` but a POST to ${service.path}${PROBE_PATH.slice(1)}` : ''}.`);
     return;
   }
-  const rest = (req.url ?? '/').slice(service.path.length - 1);
   forward(req, res, service.url, rest, `The ${service.name} at ${addressOf(service)}`);
 }
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:state-upgrade-and-restart
 kind: story
-status: active
+status: implemented
 title: A state file survives an added optional field; instances leave Running after the substrate restarts
 relations:
 - decomposes: epic:model-gateway
@@ -24,10 +24,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T11:18:49Z", actor: "human:operator", revision: 10}
 - {from: "proposed", to: "active", at: "2026-11-29T11:18:49Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T13:16:47Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found (local weft, 2026-11-29)
 

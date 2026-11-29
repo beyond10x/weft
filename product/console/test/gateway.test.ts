@@ -13,9 +13,9 @@ import { createServer as createViteServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE } from '../build/bundle.ts';
 import { SERVICE_PATHS, SERVICES_CONFIG_ID, injectServices, proxyToService, servicesFromEnv } from '../build/services.ts';
-import { capacity, capacityOfView, curlRequest, epochText, memberStatus, parseServices, routeOf, rowsOf, sessionStatus } from '../src/hosts/gateway-data.ts';
+import { STATS_FIELDS, capacity, capacityOfView, clockText, curlRequest, epochText, memberStatus, minuteRows, parseServices, probeBody, probeText, routeOf, rowsOf, sessionStatus, statsOf } from '../src/hosts/gateway-data.ts';
 import type { CapacityViewRow, Member, Session } from '../src/hosts/gateway-data.ts';
-import { GATEWAY_MODELS, POOL_CAPACITY, POOL_MEMBERS, POOL_SESSIONS, startGatewayStub, startPoolStub } from '../e2e/gateway-stub.ts';
+import { GATEWAY_MODELS, GATEWAY_PROBES, GATEWAY_STATS, POOL_CAPACITY, POOL_MEMBERS, POOL_SESSIONS, STATS_MINUTE, startGatewayStub, startPoolStub } from '../e2e/gateway-stub.ts';
 import type { ServiceStub } from '../e2e/gateway-stub.ts';
 import { closedPort } from '../e2e/live-stub.ts';
 
@@ -116,6 +116,35 @@ describe('what the page computes', () => {
     expect(epochText(null)).toBe('—');
   });
 
+  it('the counters of GET /stats: the minutes with a request, newest first, per route and status class', () => {
+    const stats = statsOf(GATEWAY_STATS)!;
+    expect(stats).toBeDefined();
+    expect(stats.windowMinutes).toBe(15);
+    expect([stats.inFlight, stats.queued, stats.p50, stats.p95]).toEqual([1, 0, 412, 1830]);
+    expect(minuteRows(stats)).toEqual([
+      { minute: STATS_MINUTE, route: 'hosted', '2xx': 2, '4xx': 0, '429': 1, '5xx': 0, total: 3 },
+      { minute: STATS_MINUTE, route: 'local', '2xx': 1, '4xx': 0, '429': 0, '5xx': 0, total: 1 },
+      { minute: STATS_MINUTE - 180, route: 'hosted', '2xx': 0, '4xx': 0, '429': 0, '5xx': 1, total: 1 },
+    ]);
+    expect(stats.recent.map((r) => [r.status, r.route, r.member])).toEqual([[429, 'hosted', 'rec-member-9'], [200, 'local', null], [200, 'hosted', 'rec-member-9'], [200, 'hosted', 'rec-member-9'], [504, 'hosted', 'rec-member-9']]);
+    // The field names are those of the gateway's GET /stats, kept in one place.
+    expect(Object.values(STATS_FIELDS).sort()).toEqual(Object.keys(GATEWAY_STATS).sort());
+    // No time to first byte before the first request; a body that is no counters is none.
+    expect(statsOf({ ...GATEWAY_STATS, ttfb_ms_p50: null, ttfb_ms_p95: null, recent: [] })!.p50).toBeNull();
+    expect(statsOf({ error: 'not_found' })).toBeUndefined();
+    expect(statsOf(null)).toBeUndefined();
+  });
+
+  it('a probe: its status, route, member and duration in one line, the refusal when it failed', () => {
+    expect(probeText(GATEWAY_PROBES['rec-hosted-large@7'])).toBe('200 · Provider through the pool · member rec-member-9 · 389 ms');
+    expect(probeText(GATEWAY_PROBES['rec-local-chat@3'])).toBe('200 · Local runtime · 1,205 ms');
+    expect(probeText({ model: 'x@1', status: 404, refusal: 'model_unknown', attempts: 0, ttfb_ms: 1, duration_ms: 1 })).toBe('404 model_unknown · no route · 1 ms');
+    expect(probeText({ status: 502, error: 'pool_failed' })).toBe('502 pool_failed · no route');
+    expect(probeBody({ name: 'rec-hosted-large', version: '7' })).toBe('{"model":"rec-hosted-large","version":"7"}');
+    expect(clockText(STATS_MINUTE + 42)).toBe('08:00:42 UTC');
+    expect(clockText(null)).toBe('—');
+  });
+
   it('rows: the pool answers a JSON list, a view of the control host {"rows": [...]}', () => {
     expect(rowsOf([{ a: 1 }])).toEqual([{ a: 1 }]);
     expect(rowsOf({ rows: [{ a: 2 }] })).toEqual([{ a: 2 }]);
@@ -195,6 +224,24 @@ describe('the servers of the consoles', () => {
       expect(invoke.status).toBe(405);
       expect(pool.seen.length).toBe(before);
       expect(gateway.seen.some((s) => s.method !== 'GET')).toBe(false);
+    });
+
+    it('forwards a POST to /gateway/probe with its body, the only POST it forwards; any other method there is 405', async () => {
+      const res = await fetch(`${at}/gateway/probe`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"model":"rec-hosted-large","version":"7"}' });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(GATEWAY_PROBES['rec-hosted-large@7']);
+      expect(gateway.seen.at(-1)).toEqual({ method: 'POST', path: '/probe', body: '{"model":"rec-hosted-large","version":"7"}' });
+      const before = gateway.seen.length;
+      for (const [method, path] of [['PUT', '/gateway/probe'], ['DELETE', '/gateway/probe'], ['POST', '/gateway/probe/x'], ['POST', '/gateway/probe?x=1'], ['POST', '/gateway/invoke'], ['POST', '/gateway/stats'], ['POST', '/pool/probe']]) {
+        const refused = await fetch(`${at}${path}`, { method, body: '{}' });
+        expect(refused.status, `${method} ${path}`).toBe(405);
+      }
+      const put = await fetch(`${at}/gateway/probe`, { method: 'PUT', body: '{}' });
+      expect(put.headers.get('allow')).toBe('GET, HEAD, POST');
+      const other = await fetch(`${at}/gateway/invoke`, { method: 'POST', body: '{}' });
+      expect(other.headers.get('allow')).toBe('GET, HEAD');
+      expect(gateway.seen.length).toBe(before);
+      expect(await (await fetch(`${at}/gateway/stats`)).json()).toEqual(GATEWAY_STATS);
     });
 
     it('answers 502, marked unreachable, with the address when the service cannot be reached', async () => {

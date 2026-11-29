@@ -25,6 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use weft_testkit::http_json;
 use weft_testkit::local_runtime_stub::LocalStub;
+use weft_testkit::model_gateway;
 use weft_testkit::provider_stub::Stub;
 use weft_testkit::TempDir;
 
@@ -205,6 +206,20 @@ impl Host {
             "/invoke",
             &json!({"model": model, "version": version, "input": input}),
         )
+    }
+
+    fn probe(&self, model: &str, version: &str) -> (u16, Value) {
+        post(
+            &self.gateway.url(),
+            "/probe",
+            &json!({"model": model, "version": version}),
+        )
+    }
+
+    fn stats(&self) -> Value {
+        let (status, stats) = get(&self.gateway.url(), "/stats");
+        assert_eq!(status, 200, "stats: {stats}");
+        stats
     }
 
     fn session(&self, session_id: &str) -> Value {
@@ -742,6 +757,348 @@ fn a_model_whose_every_member_is_refused_answers_limit_exceeded() {
         (&json!("Held"), &Value::Null),
         "{held}"
     );
+}
+
+/// `story:gateway-probe-and-counters`, Acceptance 1: `POST /probe` sends the gateway's one fixed
+/// short input ([`model_gateway::PROBE_INPUT`]) through the route of the model and answers the route,
+/// the status, the time to first byte, the member bound (hosted) and the duration. A local model is
+/// probed at the local runtime with no member; a hosted one through the pool, bound to its member.
+/// A model nothing serves answers `404` with the route absent; a body without a version `400`.
+#[test]
+fn a_probe_answers_the_route_the_status_and_the_member_of_a_local_and_a_hosted_model() {
+    let resets = now() + 3600;
+    let host = Host::start(
+        &[member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 500, resets)],
+        Duration::ZERO,
+        &["--local-models", "local-chat@1=chat-small-1"],
+    );
+    let input_tokens = model_gateway::PROBE_INPUT.len();
+
+    let (status, local) = host.probe("local-chat", "1");
+    assert_eq!(status, 200, "probe: {local}");
+    assert_eq!(local["route"], "local", "{local}");
+    assert_eq!(local["status"], 200, "{local}");
+    assert_eq!(local["model"], "local-chat@1", "{local}");
+    assert_eq!(
+        local["input_tokens"], input_tokens,
+        "the fixed input: {local}"
+    );
+    assert!(local.get("member").is_none(), "no member locally: {local}");
+    assert!(local["ttfb_ms"].is_u64(), "{local}");
+    assert!(local["duration_ms"].is_u64(), "{local}");
+    assert_eq!(host.local.calls().len(), 1);
+    assert_eq!(host.local.calls()[0].model, "chat-small-1");
+
+    let (status, hosted) = host.probe("m", "1");
+    assert_eq!(status, 200, "probe: {hosted}");
+    assert_eq!(hosted["route"], "hosted", "{hosted}");
+    assert_eq!(hosted["status"], 200, "{hosted}");
+    assert_eq!(hosted["member"], "b", "{hosted}");
+    assert_eq!(hosted["attempts"], 1, "{hosted}");
+    assert_eq!(
+        hosted["input_tokens"], input_tokens,
+        "the fixed input: {hosted}"
+    );
+    assert!(hosted["ttfb_ms"].is_u64(), "{hosted}");
+    assert!(hosted["duration_ms"].is_u64(), "{hosted}");
+    assert_eq!(host.credentials_seen(), vec!["credential-value-b"]);
+    let b = host.member("b");
+    assert_eq!(b["live"], 0, "the probe's session ended: {b}");
+
+    let (status, unknown) = host.probe("nothing", "9");
+    assert_eq!(status, 404, "probe: {unknown}");
+    assert_eq!(unknown["status"], 404, "{unknown}");
+    assert_eq!(unknown["refusal"], "model_unknown", "{unknown}");
+    assert!(unknown.get("route").is_none(), "no route: {unknown}");
+    assert!(unknown.get("member").is_none(), "no member: {unknown}");
+
+    let (status, bad) = post(&host.gateway.url(), "/probe", &json!({"model": "m"}));
+    assert_eq!(status, 400, "probe: {bad}");
+    assert_eq!(bad["error"], "bad_request", "{bad}");
+
+    // The probe's input and output are not logged.
+    let log = std::fs::read_to_string(&host.gateway_log).expect("the gateway log reads");
+    assert!(!log.contains(model_gateway::PROBE_INPUT), "{log}");
+}
+
+/// The per-minute counts of the gateway's `GET /stats` for the route and the status class
+/// (`2xx`, `4xx`, `429`, `5xx`) of the current minute; the two minutes summed when the invokes
+/// crossed a minute's end between `before` and `after` (seconds since the epoch).
+fn counts_now(stats: &Value, route: &str, before: i64, after: i64) -> Value {
+    let minutes = stats["requests"].as_array().expect("requests is a list");
+    let newest = minutes.last().expect("a minute");
+    assert_eq!(newest["minute"], after - after % 60, "{stats}");
+    let span = usize::from(before / 60 != after / 60) + 1;
+    let mut counts = json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0});
+    for minute in &minutes[minutes.len() - span..] {
+        for class in ["2xx", "4xx", "429", "5xx"] {
+            let sum =
+                counts[class].as_u64().unwrap_or(0) + minute[route][class].as_u64().unwrap_or(0);
+            counts[class] = json!(sum);
+        }
+    }
+    counts
+}
+
+/// `story:gateway-probe-and-counters`, Acceptance 2: after three invokes of hosted models, two
+/// answered `200` and one `429` because the stub provider answered `429` for its member's
+/// credential ([`Stub::limiting`]), `GET /stats` counts 2 in `2xx` and 1 in `429` for the hosted
+/// route in the current minute and lists the three recent requests, newest first, with the time,
+/// route, member, model, status, attempts and duration. `GET /stats` and `GET /models` are not
+/// counted; nothing is in flight or queued after the answers.
+#[test]
+fn stats_count_the_requests_per_route_and_status_class_and_list_the_recent_ones() {
+    let resets = now() + 3600;
+    let host = Host::start_with(
+        &[
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, resets),
+            member("c", "MODEL_CREDENTIAL_C", "busy@1", 4, 900, resets),
+        ],
+        Stub::limiting(&["credential-value-c"]),
+        &[],
+    );
+    let empty = host.stats();
+    assert_eq!(empty["recent"], json!([]), "{empty}");
+    assert_eq!(empty["ttfb_ms_p50"], Value::Null, "{empty}");
+    let (status, _) = get(&host.gateway.url(), "/models");
+    assert_eq!(status, 200);
+
+    let before = now();
+    let (first, _) = host.invoke("m", "1", "hello there");
+    let (second, _) = host.invoke("m", "1", "hello again");
+    let (third, limited) = host.invoke("busy", "1", "hello busy");
+    let after = now();
+    assert_eq!((first, second, third), (200, 200, 429), "{limited}");
+    assert_eq!(limited["refusal"], "limit_exceeded", "{limited}");
+    let c = host.member("c");
+    assert_eq!(c["live"], 0, "the limited session ended: {c}");
+
+    let stats = host.stats();
+    assert_eq!(stats["window_minutes"], 15, "{stats}");
+    assert_eq!(
+        stats["requests"].as_array().map(Vec::len),
+        Some(15),
+        "{stats}"
+    );
+    assert_eq!(
+        counts_now(&stats, "hosted", before, after),
+        json!({"2xx": 2, "4xx": 0, "429": 1, "5xx": 0}),
+        "{stats}"
+    );
+    assert_eq!(
+        counts_now(&stats, "local", before, after),
+        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0}),
+        "{stats}"
+    );
+    assert_eq!(
+        stats["by_status_class"]["hosted"],
+        json!({"2xx": 2, "4xx": 0, "429": 1, "5xx": 0}),
+        "{stats}"
+    );
+    assert_eq!(
+        (&stats["in_flight"], &stats["queued"]),
+        (&json!(0), &json!(0)),
+        "{stats}"
+    );
+    let (p50, p95) = (stats["ttfb_ms_p50"].as_u64(), stats["ttfb_ms_p95"].as_u64());
+    assert!(p50.is_some() && p50 <= p95, "{stats}");
+
+    let recent = stats["recent"].as_array().expect("recent is a list");
+    assert_eq!(recent.len(), 3, "{stats}");
+    let row = |r: &Value| {
+        (
+            r["route"].clone(),
+            r["member"].clone(),
+            r["model"].clone(),
+            r["status"].clone(),
+            r["attempts"].clone(),
+        )
+    };
+    assert_eq!(
+        row(&recent[0]),
+        (
+            json!("hosted"),
+            json!("c"),
+            json!("busy@1"),
+            json!(429),
+            json!(1)
+        )
+    );
+    assert_eq!(
+        row(&recent[1]),
+        (
+            json!("hosted"),
+            json!("a"),
+            json!("m@1"),
+            json!(200),
+            json!(1)
+        )
+    );
+    assert_eq!(
+        row(&recent[2]),
+        (
+            json!("hosted"),
+            json!("a"),
+            json!("m@1"),
+            json!(200),
+            json!(1)
+        )
+    );
+    for r in recent {
+        let at = r["at"].as_i64().expect("at is seconds");
+        assert!((before..=after).contains(&at), "{r}");
+        assert!(r["duration_ms"].is_u64(), "{r}");
+    }
+}
+
+/// A request is in flight from its arrival at the gateway to its answer: `GET /stats` counts one
+/// while the stub provider holds an invoke, and none after it answered. The gateway has no queue:
+/// `queued` is 0 throughout.
+#[test]
+fn stats_count_a_request_in_flight_until_it_is_answered() {
+    let resets = now() + 3600;
+    let host = Host::start(
+        &[member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, resets)],
+        Duration::from_millis(500),
+        &[],
+    );
+    let url = host.gateway.url();
+    let call = std::thread::spawn(move || {
+        post(
+            &url,
+            "/invoke",
+            &json!({"model": "m", "version": "1", "input": "hi"}),
+        )
+        .0
+    });
+    let mut seen = Value::Null;
+    for _ in 0..40 {
+        seen = host.stats();
+        if seen["in_flight"] == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        (&seen["in_flight"], &seen["queued"]),
+        (&json!(1), &json!(0)),
+        "{seen}"
+    );
+    assert_eq!(call.join().expect("the invoke ends"), 200);
+    let stats = host.stats();
+    assert_eq!(
+        (&stats["in_flight"], &stats["queued"]),
+        (&json!(0), &json!(0)),
+        "{stats}"
+    );
+    let ttfb = stats["ttfb_ms_p50"].as_u64().expect("a sample");
+    assert!(
+        ttfb >= 500,
+        "the provider's delay is in the time to first byte: {stats}"
+    );
+}
+
+/// The counters of `GET /stats` (`model_gateway::Stats`) at a clock the test sets: a request older
+/// than the window of 15 minutes leaves the counts but stays in the last 50; `429` is its own class
+/// and not in `4xx`; a request without a route counts under `none`; the time to first byte p50 and
+/// p95 are the nearest ranks of the window's requests, `null` without any; the last 50 requests
+/// are kept, newest first; the fields are those of `stats_fields::ALL`.
+#[test]
+fn the_counters_keep_fifteen_minutes_per_route_and_status_class_and_the_last_fifty_requests() {
+    use weft_testkit::model_gateway::{stats_fields, Done, Route, Stats};
+    // 2026-11-29T08:00:30Z.
+    let now = 1_795_939_230;
+    let minute = now - now % 60;
+    let done = |at: i64, route: Option<Route>, status: u16, ms: u64| Done {
+        at,
+        route,
+        member: route
+            .filter(|r| *r == Route::Hosted)
+            .map(|_| "a".to_string()),
+        model: Some("m@1".to_string()),
+        status,
+        attempts: u32::from(route.is_some()),
+        ttfb_ms: ms,
+        duration_ms: ms,
+    };
+    let stats = Stats::new();
+    assert_eq!(stats.snapshot(now)["ttfb_ms_p50"], Value::Null);
+    stats.record(done(now - 16 * 60, Some(Route::Hosted), 200, 9000));
+    stats.record(done(now - 60, Some(Route::Hosted), 200, 10));
+    stats.record(done(now, Some(Route::Hosted), 429, 20));
+    stats.record(done(now, Some(Route::Hosted), 404, 30));
+    stats.record(done(now, Some(Route::Local), 504, 40));
+    stats.record(done(now, None, 400, 50));
+    let s = stats.snapshot(now);
+
+    let mut keys: Vec<&str> = s
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    let mut want = stats_fields::ALL.to_vec();
+    want.sort_unstable();
+    assert_eq!(keys, want);
+
+    let minutes = s["requests"].as_array().expect("a list");
+    assert_eq!(minutes.len(), 15);
+    assert_eq!(minutes[0]["minute"], minute - 14 * 60);
+    assert_eq!(minutes[14]["minute"], minute);
+    let zero = json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0});
+    assert_eq!(
+        minutes[14]["hosted"],
+        json!({"2xx": 0, "4xx": 1, "429": 1, "5xx": 0})
+    );
+    assert_eq!(
+        minutes[13]["hosted"],
+        json!({"2xx": 1, "4xx": 0, "429": 0, "5xx": 0})
+    );
+    assert_eq!(
+        minutes[14]["local"],
+        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 1})
+    );
+    assert_eq!(
+        minutes[14]["none"],
+        json!({"2xx": 0, "4xx": 1, "429": 0, "5xx": 0})
+    );
+    assert_eq!(minutes[0]["hosted"], zero);
+    assert_eq!(
+        s["by_status_class"]["hosted"],
+        json!({"2xx": 1, "4xx": 1, "429": 1, "5xx": 0})
+    );
+    assert_eq!(
+        s["by_status_class"]["local"],
+        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 1})
+    );
+    // Nearest rank over 10, 20, 30, 40, 50 ms: the 3rd and the 5th; the old 9000 ms is out.
+    assert_eq!(
+        (&s["ttfb_ms_p50"], &s["ttfb_ms_p95"]),
+        (&json!(30), &json!(50))
+    );
+    assert_eq!((&s["in_flight"], &s["queued"]), (&json!(0), &json!(0)));
+    let recent = s["recent"].as_array().expect("a list");
+    assert_eq!(recent.len(), 6);
+    assert_eq!(
+        recent[0],
+        json!({"at": now, "route": null, "member": null, "model": "m@1", "status": 400, "attempts": 0, "duration_ms": 50})
+    );
+    assert_eq!(recent[5]["duration_ms"], 9000);
+
+    for ms in 0..60 {
+        stats.record(done(now, Some(Route::Local), 200, ms));
+    }
+    let s = stats.snapshot(now);
+    let recent = s["recent"].as_array().expect("a list");
+    assert_eq!(recent.len(), 50);
+    assert_eq!(recent[0]["duration_ms"], 59);
+    assert_eq!(recent[49]["duration_ms"], 10);
+
+    let guard = stats.enter();
+    assert_eq!(stats.snapshot(now)["in_flight"], 1);
+    drop(guard);
+    assert_eq!(stats.snapshot(now)["in_flight"], 0);
 }
 
 /// The pool's member states and commands (cloudspec a910c53, `story:credential-member-state`),

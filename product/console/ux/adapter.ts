@@ -242,4 +242,16 @@ export const TASKS: Task[] = [
     ],
     truth: { route: 'model_gateway', text: 'curl -sS http://127.0.0.1:8400/invoke' },
   },
+  {
+    id: 'gateway-probe',
+    app: 'operator',
+    question: 'Send a test request to the hosted model assistant-large@2 and see its status, route and member',
+    start: 'overview',
+    steps: [
+      { role: 'link', name: 'Platform' },
+      { role: 'link', name: 'Model gateway' },
+      { role: 'button', name: 'Send test request to assistant-large@2' },
+    ],
+    truth: { route: 'model_gateway', text: '200 · Provider through the pool · member member-a · 640 ms' },
+  },
 ];
