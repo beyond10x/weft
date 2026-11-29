@@ -190,13 +190,16 @@ ends:
 ```shell-session
 $ tools/local-weft.sh up
 $ tools/local-weft.sh status
+$ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
 $ tools/local-weft.sh down
 ```
 
 `up`:
 
-1. Builds the test build of `weft` and `weft-agent`, the generated crates first, and copies both
-   binaries to the state directory. The units then do not depend on the checkout.
+1. Builds the test build of `weft` and `weft-agent`, the generated crates first, and the programs
+   of `weft-testkit`: `credential-pool`, `model-gateway` and `model-provider-stub`. It copies the
+   five binaries to `bin/` in the state directory. The units and the parts an apply starts then
+   do not depend on the checkout.
 2. Starts the substrate daemon 0.29.0 as the user unit `weft-local-substrate`, with
    `Delegate=yes`, as the scripts of [Start a substrate daemon](#start-a-substrate-daemon) do.
 3. Starts the control host as the user unit `weft-local-control` on `127.0.0.1`, placement
@@ -211,17 +214,79 @@ $ tools/local-weft.sh down
    run. The answer `exists` counts as done.
 6. Starts the node agent as the user unit `weft-local-agent`, as your user, with
    `--host-processes` on the daemon's cgroup root. It waits for the agent's first opened session.
+7. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8402`. It
+   answers like the one endpoint of the Anthropic Messages API the gateway calls, and calls no
+   model. It is no part of an architecture: cloudspec's `model-gateway-host` names the provider as
+   an external part, and a binding gives the gateway its address.
 
-A second `up` while the three units run says so and exits 0. `up` fails when another process
+A second `up` while the four units run says so and exits 0. `up` fails when another process
 listens on the port. `down` stops the units and keeps the state directory, so the next `up` runs
-the same cloud and node again. `status` prints each unit's state, the control host's address and
-the nodes of `GET /weft/views/Nodes`. It exits 0 when the three units run and the control host
+the same cloud and node again. The parts an apply started are host processes of the substrate
+daemon and end with it. `status` prints each unit's state, the control host's address and the
+nodes of `GET /weft/views/Nodes`. It exits 0 when the four units run and the control host
 answers, and 3 otherwise. A bad argument exits 2, a failed step 1.
 
 | Variable | Default | Means |
 |---|---|---|
-| `WEFT_LOCAL_DIR` | `$HOME/.local/state/weft-local` | The state directory: the binaries, `weft.db`, `weft.log`, `node.env`, `agent.jsonl` and the daemon's files under `substrate/`. |
+| `WEFT_LOCAL_DIR` | `$HOME/.local/state/weft-local` | The state directory: the binaries, `weft.db`, `weft.log`, `node.env`, `tenant.env`, `agent.jsonl`, the daemon's files under `substrate/`, the cloudspec checkout and CLI under `cloudspec/` and an apply's files under `apply/`. |
 | `WEFT_LOCAL_PORT` | `7480` | The control host's port on `127.0.0.1`. |
+| `CLOUDSPEC_URL` | `https://github.com/beyond10x/cloudspec` | The remote `apply` fetches cloudspec from. |
+
+### Apply an architecture
+
+`tools/local-weft.sh apply <architecture> <binding>` runs a cloudspec architecture on the local
+weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_REV` of
+`Taskfile.yml`. `<binding>` is a binding file. The four units must run.
+
+1. Fetches cloudspec at `CLOUDSPEC_REV` into `cloudspec/src` of the state directory and builds
+   its CLI there.
+2. Copies the binding, and each file beside it with the same name stem, into `apply/`. It replaces
+   each `@WEFT_LOCAL_DIR@` with the state directory, so a committed binding names no home
+   directory.
+3. Writes the architecture with each scope that is placed on a host placed on the local node
+   instead. weft resolves a host placement by the node's identity, and the local node has the
+   name `local-1` and a minted identity. The copy, `<name>.weft-local.yaml`, is written beside the
+   architecture, so the contracts it names are found.
+4. Runs `cloudspec generate weft --from <the copy> --binding <the copied binding>`
+   ([Submit a cloudspec architecture](cloudspec-submission.md)). An exit of 1, a coverage that
+   refuses objects, goes on.
+5. Sends the tenant and formation steps once, and writes each identity to `tenant.env`:
+   `CreateDefaultCluster`, `CreateTenant`, `CreateAccount`, `RecordAccountScope`, `GrantTopQuota`
+   (64 cpu), then `CreateFormation`, `PinFormation`, `CreateEnvironment`, the artifact of package
+   kind `Process`, the runtime `process` and the resource class `egress`.
+6. Submits, plans, records the plan's result and applies it. It skips this step when a release of
+   the formation that is `Applying`, `Live` or `Planned` already runs a source with the same
+   digest, and reads the parts from that release's steps. A second apply of the same file would
+   define each workload again.
+7. Prints each `process` or `snippet` part by name: `started` once its instance runs on the node,
+   or `refused` with the reason. The reason is the coverage's rule, the apply's refusal, a failed
+   instance or an unschedulable one. A part that does neither within 120 s is printed as
+   `not started`.
+8. For `model-gateway-host`, sends one invoke through the gateway on `127.0.0.1:8400` and prints
+   the answer: `GET /models`, then `POST /invoke` with the first model it lists. The gateway
+   reads a request without a `Content-Length` header until the connection ends, so the `GET`
+   sends `Content-Length: 0`.
+
+`apply` exits 0 when every part started and the invoke answered 200, and 1 otherwise.
+
+The cluster of the local weft has the minimum isolation `None`. A process part runs with isolation
+`None`, and `PlaceInstance` refuses it on a cluster with a stronger minimum
+(`below-cluster-container` for `Container`). The cloud keeps its policy
+`minimum_isolation: Container`, because no step of weft reads it when it places an instance.
+
+weft's binding for `model-gateway-host` is
+[`deploy/local/model-gateway-host.binding.yaml`](https://github.com/beyond10x/weft/blob/main/deploy/local/model-gateway-host.binding.yaml):
+
+| Part | Program | Arguments |
+|---|---|---|
+| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8402` |
+| `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
+
+The members file names two credentials of the model `stub-model@1` by their secrets,
+`MODEL_CREDENTIAL_A` and `MODEL_CREDENTIAL_B`, and holds no value. The architecture gives the
+gateway the environment file `${home}/.config/model-gateway/credentials.env`, which assigns both
+names. The node reads the file before the gateway starts, and a missing file fails the start. The
+stub provider checks only that a credential arrives.
 
 The daemon's socket is `$XDG_RUNTIME_DIR/weft-local/sock`. The units are transient: they do not
 start again after a reboot, and `up` starts them again. The unit names are fixed, so one user runs
