@@ -84,6 +84,9 @@
             "optional": true
           }
         ],
+        "environment": {
+          "MODELS_DIR": "/srv/example/models"
+        },
         "in": "workstation",
         "isolation": "none",
         "kind": "process",
@@ -175,7 +178,10 @@
           "/usr/bin/true",
           "--listen",
           "127.0.0.1:8402"
-        ]
+        ],
+        "environment": {
+          "MODELS_DIR": "/srv/example/models"
+        }
       },
       "pool": {
         "command": [
@@ -194,7 +200,7 @@
     "steps": [
       {
         "counts": {
-          "mapped": 23,
+          "mapped": 25,
           "mapped_with_loss": 0,
           "refused": 0
         },
@@ -285,6 +291,18 @@
             "to": "cloud.inventory.Device"
           },
           {
+            "note": "the text variables of a host process's environment (MODELS_DIR)",
+            "object": "parts.local-models.environment",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.environment"
+          },
+          {
+            "note": "given by the binding (programs.local-models.environment.MODELS_DIR)",
+            "object": "parts.local-models.environment.MODELS_DIR",
+            "source": "binding",
+            "status": "mapped"
+          },
+          {
             "note": "a program run on its scope's host (pool, workload kind process, shape daemon)",
             "object": "parts.pool",
             "status": "mapped",
@@ -341,7 +359,7 @@
           }
         ],
         "source": {
-          "digest": "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74",
+          "digest": "sha256:84a09c4d75c43ae2fa0de605a1b85728491cf0008c4967b106704fef235d6089",
           "format": "cloudspec-architecture/2"
         },
         "status": "mapped",
@@ -350,8 +368,8 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74",
-    "binding": "sha256:4581faee4f72962a5310c88a59f21d57d9aa4c0a499d4939001a519d566916ed"
+    "architecture": "sha256:84a09c4d75c43ae2fa0de605a1b85728491cf0008c4967b106704fef235d6089",
+    "binding": "sha256:e7d54c37b5ae7dfa9ff38ddd447520e480679c0a76b340f051087b9eef75a487"
   },
   "format": "cloudspec-weft-submission/1"
 }

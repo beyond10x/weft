@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T05:50:00Z",
+  "actor": "human:operator",
+  "artifact": "story:binding-environment",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec, 2026-11-29: binding environment map merged at 0b54f0c; drop the per-program env file once pinned; under the owner's goal model-gateway"
+  }
+}

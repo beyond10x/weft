@@ -5,6 +5,6 @@ programs:
     command: ['@WEFT_LOCAL_DIR@/bin/model-gateway', --listen, '127.0.0.1:8400', --pool, 'http://127.0.0.1:8401', --provider, 'http://127.0.0.1:8403', --local, 'http://127.0.0.1:8402', --local-models, 'qwen2.5@1.5b=qwen2.5:1.5b', --timeout-ms, '120000']
   local-models:
     command: ['@OLLAMA@', serve]
-    environment_files: ['@WEFT_LOCAL_DIR@/apply/model-gateway-host.local-models.env']
+    environment: {OLLAMA_HOST: '127.0.0.1:8402', OLLAMA_MODELS: '@OLLAMA_MODELS@', HOME: '@HOME@'}
   pool:
     command: ['@WEFT_LOCAL_DIR@/bin/credential-pool', --listen, '127.0.0.1:8401', --members, '@WEFT_LOCAL_DIR@/apply/model-gateway-host.members.json']

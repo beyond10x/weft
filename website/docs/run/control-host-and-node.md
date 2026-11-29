@@ -322,7 +322,7 @@ weft's binding for `model-gateway-host` is
 | Part | Program | Arguments |
 |---|---|---|
 | `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
-| `local-models` | `ollama`, found on `PATH` | `serve`, with the environment file `apply/model-gateway-host.local-models.env` |
+| `local-models` | `ollama`, found on `PATH` | `serve`, with `OLLAMA_HOST`, `OLLAMA_MODELS` and `HOME` from the binding's environment map |
 | `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
 
 The ports on `127.0.0.1`:
@@ -336,11 +336,11 @@ The ports on `127.0.0.1`:
 | 8403 | `model-provider-stub` | `up` |
 
 The local model runtime is Ollama. The binding names it by the placeholder `@OLLAMA@`, which
-`apply` replaces with the path of `ollama` on `PATH`. A part's environment reaches a host process
-only through environment files, so the environment file
-[`model-gateway-host.local-models.env`](https://github.com/beyond10x/weft/blob/main/deploy/local/model-gateway-host.local-models.env)
-sets `OLLAMA_HOST=127.0.0.1:8402`, `OLLAMA_MODELS` to the model store found in step 1, and `HOME`,
-which Ollama reads and a host process does not get otherwise. The gateway routes the model
+`apply` replaces with the path of `ollama` on `PATH`. The binding gives the part its environment
+in its map `programs.local-models.environment`: `OLLAMA_HOST=127.0.0.1:8402`, `OLLAMA_MODELS` as
+the placeholder `@OLLAMA_MODELS@`, which `apply` replaces with the model store found in step 1, and
+`HOME` as `@HOME@`, which Ollama reads and a host process does not get otherwise. cloudspec adds
+the map to the part's environment, and the node passes it to the process when it starts it. The gateway routes the model
 `qwen2.5@1.5b` to Ollama as `qwen2.5:1.5b`, at Ollama's OpenAI-compatible
 `POST /v1/chat/completions`, with no credential and no pool session; every other model goes to the
 stub provider through the pool. The model must be in the store already (`ollama pull
