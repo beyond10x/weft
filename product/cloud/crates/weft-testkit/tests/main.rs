@@ -30,6 +30,7 @@ mod secret_store;
 mod single_rules;
 mod state_upgrade;
 mod step_refusal;
+mod storage_unit_deletes;
 mod substrate_restart;
 mod workload_inputs;
 
