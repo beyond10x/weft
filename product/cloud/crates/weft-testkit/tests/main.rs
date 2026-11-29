@@ -27,8 +27,8 @@ mod release_live;
 mod release_steps;
 mod secret_store;
 mod single_rules;
-mod step_refusal;
 mod state_upgrade;
+mod step_refusal;
 mod substrate_restart;
 mod workload_inputs;
 
