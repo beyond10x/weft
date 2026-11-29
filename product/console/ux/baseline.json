@@ -29,6 +29,20 @@
         "tolerance": 0
       }
     },
+    "gateway-curl": {
+      "layout_shift": {
+        "value": 0.253,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 3,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 4,
+        "tolerance": 0
+      }
+    },
     "open-service": {
       "layout_shift": {
         "value": 0.471,
@@ -234,6 +248,16 @@
       }
     },
     "page.operator-join_tokens": {
+      "axe.minor": {
+        "value": 0,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
+    "page.operator-model_gateway": {
       "axe.minor": {
         "value": 0,
         "tolerance": 0

@@ -231,4 +231,15 @@ export const TASKS: Task[] = [
     ],
     truth: { route: 'nodes/detail/531fdf41-b814-464f-a3d8-0b4f9ed7bce8', text: 'accel-80g' },
   },
+  {
+    id: 'gateway-curl',
+    app: 'operator',
+    question: 'Find how to call the model gateway with curl, starting on the operator overview',
+    start: 'overview',
+    steps: [
+      { role: 'link', name: 'Platform' },
+      { role: 'link', name: 'Model gateway' },
+    ],
+    truth: { route: 'model_gateway', text: 'curl -sS http://127.0.0.1:8400/invoke' },
+  },
 ];

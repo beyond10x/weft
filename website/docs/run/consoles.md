@@ -28,6 +28,7 @@ Actor: `weft.actors.ClusterOperator`, the operator who runs the cloud. Document:
 | Requests, placements, priority classes | Scheduling requests grouped by state with the scope that asked, gangs, placement decisions and priority classes | Define and retire a priority class |
 | Tenants, tenant detail, quotas | Tenants, their account tree, quotas with a usage bar, roles and principals | Create and close a tenant, bind an owner, grant, raise and lower quotas |
 | Platform | Runtimes, translators, trust domains and secret backends | Request a key rotation, retire a runtime or a translator |
+| Model gateway (a tab of Platform) | How to call the model gateway with curl, its models and their route, capacity per model, the credential pool's members and sessions, the providers ([The model gateway page](#the-model-gateway-page)) | |
 
 ## Account console
 
@@ -114,6 +115,48 @@ which the console does not open.
 Without `WEFT_CONTROL_URL`, or with it empty, the consoles read the fixtures. The tests and the
 UX loop always run on the fixtures, whatever the shell sets.
 
+## The model gateway page
+
+The operator console's page Model gateway (`/operator/#/model_gateway`, a tab of Platform) shows
+the formation `model-gateway-host`: its gateway and its credential pool. It reads three parts:
+
+| Part | Variable | Read |
+|---|---|---|
+| Gateway | `WEFT_GATEWAY_URL` | `GET /models` |
+| Credential pool | `WEFT_POOL_URL` | `GET /views/Members`, `GET /views/Sessions` |
+| Control host | `WEFT_CONTROL_URL` | `GET /weft/providers`, as `weft.actors.ClusterOperator` |
+
+Set the variables when you start `dev` or `preview`. On the local weft
+([`tools/local-weft.sh`](https://github.com/beyond10x/weft/blob/main/tools/local-weft.sh)
+`status` prints them):
+
+```shell-session
+$ WEFT_CONTROL_URL=http://127.0.0.1:7480 \
+  WEFT_GATEWAY_URL=http://127.0.0.1:8400 \
+  WEFT_POOL_URL=http://127.0.0.1:8401 \
+  npm --prefix product/console run dev
+```
+
+The console's server forwards `/gateway/` and `/pool/` to those addresses, without the prefix. It
+forwards `GET` and `HEAD` only: the console never changes the pool or invokes a model. The page
+shows:
+
+- the gateway's address, and one curl request each for a local and a remote model, ready to
+  copy;
+- the models of `GET /models` and the route of each: the local runtime, or the provider through
+  the pool. The gateway names it in the field `upstream` (`local` or `hosted`);
+- the capacity per model, computed from the members: free sessions (cap less live), remaining
+  tokens and the next reset;
+- the members, each with its secret by name and never a value. A member with no tokens left
+  shows "Exhausted until" its reset time;
+- the sessions, ended and expired ones included. The pool ends an idle session without recording
+  tokens, so the page shows an ended session without tokens as expired;
+- the providers, with their state, reason, contributions and what they list.
+
+A part without an address shows "Not configured". A part that does not answer shows its address
+as unreachable. The other parts still show. In fixture mode the page reads
+`product/console/ui/fixtures/operator/hosts/ModelGateway.yaml`.
+
 ## How the consoles are built
 
 ### The documents
@@ -157,3 +200,10 @@ loopback (`product/console/e2e/live-stub.ts`). It checks that the Overview, Node
 Formations and Workloads pages show that control host's rows and not the fixture rows, and that
 each request names the page's actor. It also checks that a control host that cannot be reached
 shows the error state.
+
+For the model gateway page, Playwright starts `preview` against a recorded gateway and pool
+(`product/console/e2e/gateway-stub.ts`) and the recorded control host. It checks both curl
+requests, the route of each model, an exhausted member with its reset time, an expired session,
+a provider with `secret-missing`, and that no value of a secret is in the page. A second
+`preview` points the pool at a port nothing listens on. The page shows the pool's address as
+unreachable and the other parts.

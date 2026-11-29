@@ -1,0 +1,131 @@
+// The model gateway page (story console-model-gateway-page): `npm run preview` (e2e/server.mjs)
+// started with WEFT_CONTROL_URL, WEFT_GATEWAY_URL and WEFT_POOL_URL forwards /weft/, /gateway/ and
+// /pool/ to them, and the operator console's page model_gateway reads the gateway's models, the
+// pool's members and sessions and the control host's providers. Gateway and pool are the recorded
+// stubs of e2e/gateway-stub.ts, the control host the one of e2e/live-stub.ts. A second console
+// points the pool at a loopback port nothing listens on: that part shows its address as
+// unreachable and the rest of the page still shows.
+
+import { expect, test } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { closedPort, startControlStub } from './live-stub.ts';
+import type { ControlStub } from './live-stub.ts';
+import { SECRET_VALUES, startGatewayStub, startPoolStub } from './gateway-stub.ts';
+import type { ServiceStub } from './gateway-stub.ts';
+
+const CONSOLE = fileURLToPath(new URL('..', import.meta.url));
+const DIST = fileURLToPath(new URL('../../../target/console/dist', import.meta.url));
+const PAGE = '/operator/#/model_gateway';
+
+/** Starts `node e2e/server.mjs` on a free port with `env`; resolves with its base URL once it serves. */
+async function serveConsole(env: Record<string, string>): Promise<{ url: string; proc: ChildProcess }> {
+  const port = await closedPort();
+  const proc = spawn(process.execPath, ['e2e/server.mjs', String(port), DIST], { cwd: CONSOLE, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  proc.stdout!.on('data', (d) => { out += String(d); });
+  proc.stderr!.on('data', (d) => { out += String(d); });
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 100; i++) {
+    if (proc.exitCode !== null) throw new Error(`console server exited ${proc.exitCode}: ${out}`);
+    if (await fetch(`${url}/`).then((r) => r.ok, () => false)) return { url, proc };
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  proc.kill();
+  throw new Error(`console server did not serve within 5 s: ${out}`);
+}
+
+let control: ControlStub;
+let gateway: ServiceStub;
+let pool: ServiceStub;
+let live: Awaited<ReturnType<typeof serveConsole>>;
+let poolDown: Awaited<ReturnType<typeof serveConsole>>;
+let downAddress: string;
+
+test.beforeAll(async () => {
+  [control, gateway, pool] = await Promise.all([startControlStub(), startGatewayStub(), startPoolStub()]);
+  downAddress = `http://127.0.0.1:${await closedPort()}`;
+  // The console's server holds the credential values in its environment, as a host might; the
+  // page must not show one.
+  live = await serveConsole({ ...SECRET_VALUES, WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: pool.url });
+  poolDown = await serveConsole({ WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: downAddress });
+});
+
+test.afterAll(async () => {
+  live?.proc.kill();
+  poolDown?.proc.kill();
+  await Promise.all([control?.close(), gateway?.close(), pool?.close()]);
+});
+
+async function settled(page: Page) {
+  await expect(page.locator('#page-title')).toHaveText('Model gateway');
+  await expect(page.locator('[aria-busy="true"], .skeleton')).toHaveCount(0);
+}
+
+const region = (page: Page, name: string) => page.getByRole('region', { name });
+const row = (page: Page, table: string, name: string) => region(page, table).getByRole('row').filter({ hasText: name });
+
+test('the page shows how to use the gateway, its models, capacity, members, sessions and providers', async ({ page }) => {
+  await page.goto(`${live.url}${PAGE}`);
+  await settled(page);
+  const main = page.locator('main');
+
+  // The gateway's address and one curl request each for a local and a remote model.
+  await expect(main).toContainText(gateway.url);
+  const local = page.getByRole('region', { name: 'curl request for the local model rec-local-chat@3' });
+  await expect(local).toContainText(`curl -sS ${gateway.url}/invoke`);
+  await expect(local).toContainText('"model": "rec-local-chat", "version": "3"');
+  const remote = page.getByRole('region', { name: 'curl request for the remote model rec-hosted-large@7' });
+  await expect(remote).toContainText(`curl -sS ${gateway.url}/invoke`);
+  await expect(remote).toContainText('"model": "rec-hosted-large", "version": "7"');
+
+  // Two models with their route.
+  await expect(row(page, 'Models', 'rec-local-chat')).toContainText('Local runtime');
+  await expect(row(page, 'Models', 'rec-hosted-large')).toContainText('Provider through the pool');
+
+  // Capacity from the members: free = (4 - 1) + (2 - 0), remaining 52,000, next reset.
+  const cap = row(page, 'Capacity', 'rec-hosted-large@7');
+  await expect(cap).toContainText('5 of 6 free');
+  await expect(cap).toContainText('52,000');
+  await expect(cap).toContainText('2099-01-01 00:00 UTC');
+
+  // Members: the secret's name, the exhausted member with its reset time.
+  await expect(row(page, 'Pool members', 'rec-member-1')).toContainText('REC_CREDENTIAL_ONE');
+  await expect(row(page, 'Pool members', 'rec-member-2')).toContainText('Exhausted until 2099-01-01 01:00 UTC');
+
+  // Sessions: the expired one and the ended one are listed.
+  await expect(row(page, 'Sessions', 'rec-session-expired')).toContainText('Expired');
+  await expect(row(page, 'Sessions', 'rec-session-ended')).toContainText('Ended');
+  await expect(row(page, 'Sessions', 'rec-session-held')).toContainText('Held');
+
+  // Providers: the one whose secret does not resolve, with state, reason and contributions.
+  const missing = row(page, 'Providers', 'rec-gpu-cloud');
+  await expect(missing).toContainText('Registered');
+  await expect(missing).toContainText('secret-missing');
+  await expect(missing).toContainText('machines, offerings');
+  await expect(row(page, 'Providers', 'rec-ready-cloud')).toContainText('rec-offering');
+  const asked = control.seen.filter((s) => s.path === '/weft/providers');
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.at(-1)!.caller?.actor).toBe('weft.actors.ClusterOperator');
+
+  // No value of a secret anywhere in the page.
+  const html = await page.content();
+  for (const value of Object.values(SECRET_VALUES)) expect(html).not.toContain(value);
+  // Nothing was sent to the gateway or the pool but a GET.
+  expect([...gateway.seen, ...pool.seen].filter((s) => s.method !== 'GET')).toEqual([]);
+});
+
+test('an unreachable pool shows its address as unreachable, and the rest of the page', async ({ page }) => {
+  await page.goto(`${poolDown.url}${PAGE}`);
+  await settled(page);
+  const down = page.getByRole('alert').filter({ hasText: downAddress });
+  await expect(down.first()).toBeVisible();
+  await expect(down.first()).toContainText('unreachable');
+  await expect(page.locator('main')).not.toContainText('rec-member-1');
+  // The gateway and the control host still answer.
+  await expect(page.getByRole('region', { name: 'curl request for the local model rec-local-chat@3' })).toBeVisible();
+  await expect(row(page, 'Models', 'rec-hosted-large')).toBeVisible();
+  await expect(row(page, 'Providers', 'rec-gpu-cloud')).toContainText('secret-missing');
+});
