@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-parts-by-kind
 kind: story
-status: active
+status: implemented
 title: weft tells workload and scope parts by kind as well as by block
 relations:
 - serves: vision:weft
@@ -19,10 +19,11 @@ scope:
   path: product/cloud/crates/weft-testkit/src/cloudspec.rs
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T23:49:05Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T23:49:05Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T00:56:43Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
