@@ -6,8 +6,8 @@
 # The base is PLANNING_ONLY_BASE (a revision), else the merge base of HEAD with origin/main; a base
 # that cannot be read runs the site. In GitHub Actions it does nothing: the job "Build
 # documentation" of .github/workflows/pages.yml runs the same commands on every pull request that
-# touches website/. Time: about 2 to 4 minutes (the build and the ux run, each under its own
-# limit; the ux run is killed at 120 s).
+# touches website/. Budget: the step ends within 120 s; it prints each part and its total
+# (npm ci runs only when its inputs changed, the ux run is killed at 120 s).
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
