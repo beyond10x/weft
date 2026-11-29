@@ -15,6 +15,8 @@ scope:
 - confidence: cited
   path: product/cloud/crates/
 - confidence: cited
+  path: product/console/e2e/
+- confidence: cited
   path: quality/spec-diff-acknowledgements.json
 - confidence: cited
   path: tests/fixtures/cloudspec/
@@ -22,7 +24,7 @@ scope:
   path: tools/
 - confidence: cited
   path: website/docs/
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:00:55Z", actor: "human:operator", revision: 9}
 - {from: "proposed", to: "active", at: "2026-11-29T09:00:55Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"approval":1}}}
