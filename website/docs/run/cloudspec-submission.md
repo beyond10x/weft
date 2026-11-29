@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/2dd4ca8c4a59fbb6a54395442654db6f5735ec90/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/25a0a68e7b727ede212acf14fc94c21a94b0192d/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -94,7 +94,7 @@ weft kills the whole group. A check other than a `ready` check of kind `exec` is
 the rule `port_not_served`, which names the port, such as `images` or `secret-store`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/2dd4ca8c4a59fbb6a54395442654db6f5735ec90/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/25a0a68e7b727ede212acf14fc94c21a94b0192d/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -104,7 +104,7 @@ exits 1 and still writes the file.
 holds six submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `2dd4ca8`, which writes `cloudspec-architecture/2`.
+`CLOUDSPEC_REV` are at cloudspec `25a0a68`, which writes `cloudspec-architecture/2`.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
@@ -113,7 +113,7 @@ the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored 
 | `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 0 mapped with loss, 15 refused (the service, the agent, a port, secrets, and their image, package, environment and secret files as `port_not_served`) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
 | `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 34 refused (services, agents, network paths, secrets, a volume, and fields as `port_not_served`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
 | `host-daemon.submission.json` | `host-daemon`: three process parts on a host and a pool, no binding | 32 mapped, 2 mapped with loss, 7 refused (an `http` ready check, a process of shape job, a process run as another user, the links to it) | accepts it; applies `pool-daemon` as a `Daemon` workload with its volumes, ports and links, without its `http` check |
-| `model-gateway-host.submission.json` | `model-gateway-host`: two process parts on a host, with a binding that names their commands | 17 mapped, 0 mapped with loss, 0 refused (both commands and the pool's environment file from the binding) | accepts it; applies `gateway` and `pool` as `Daemon` workloads, each with the command of the binding, its environment files and its port, and the gateway's egress |
+| `model-gateway-host.submission.json` | `model-gateway-host`: three process parts on a host (gateway, local model runtime, pool), with a binding that names their commands | 23 mapped, 0 mapped with loss, 0 refused (the three commands and the pool's environment file from the binding) | accepts it; applies `gateway`, `local-models` and `pool` as `Daemon` workloads, each with the command of the binding, its environment files and its port, and the gateway's egress; the optional GPU of `local-models` becomes no claim |
 
 ## How a submission runs
 

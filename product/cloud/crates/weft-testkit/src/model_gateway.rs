@@ -1,42 +1,61 @@
 //! `model-gateway`: the contract `model_endpoint/1` served over HTTP/JSON as the part `gateway` of
-//! the architecture `model-gateway-host`, over a [`crate::credential_pool`] and one provider.
+//! the architecture `model-gateway-host`, over a [`crate::credential_pool`], one provider and, with
+//! `--local`, the local model runtime (the part `local-models`, cloudspec 25a0a68).
+//!
+//! Routes: cloudspec's target model (`architectures/model-gateway.yaml`) gives the gateway routes,
+//! each a model name, an upstream (`hosted` or `local`) and the name the upstream knows the model
+//! by; on the host the routes are the gateway program's configuration. `--local-models` names the
+//! local routes as a comma list of `<name>@<version>[=<runtime model>]` (the runtime model defaults
+//! to `<name>`); every other model goes to the hosted provider through the pool. A local route
+//! wins over a pool member of the same model.
 //!
 //! Paths:
 //!
-//! - `GET /models` (list_models): `200 {"models": [{"name": .., "version": ..}]}`. The models are
-//!   those of the pool's members (view `Members`): a member's `model` is `<name>@<version>`, split
-//!   at its last `@`.
+//! - `GET /models` (list_models): `200 {"models": [{"name": .., "version": ..}]}`, ordered. The
+//!   models are those of the pool's members (view `Members`; a member's `model` is
+//!   `<name>@<version>`, split at its last `@`) and the local routes.
 //! - `POST /invoke` (invoke) with `{"model": .., "version": .., "input": "<text>"}` or, passed
 //!   through to the provider, `{"model": .., "version": .., "messages": [..], "max_tokens": ..}`
 //!   (`max_tokens` optional, default 1024): `200 {"output": .., "input_tokens": ..,
-//!   "output_tokens": .., "session_id": .., "member_id": ..}`.
+//!   "output_tokens": .., "session_id": .., "member_id": ..}`; for a local model `session_id` and
+//!   `member_id` are `null`.
 //! - `POST /invoke_streaming` (invoke_streaming), the same input: `200`, `application/x-ndjson`,
 //!   lines `{"chunk": ..}` and last the token counts with the session and member. The provider is
 //!   called with a request and response, so the whole output is one chunk.
 //!
 //! The contract's refusals answer `{"refusal": "<code>"}`: `model_unknown` (`404`, no member of
-//! the pool serves `<name>@<version>`), `input_too_large` (`413`, an `input` text, or the JSON of
-//! `messages`, over `--max-input-bytes`), `limit_exceeded` (`429`, the pool held the session; the answer adds
-//! `session_id` and `held_until`), `timeout` (`504`, the provider did not answer within
-//! `--timeout-ms`). Other failures answer `{"error": "<code>"}`: `bad_request` (`400`),
-//! `pool_failed` (`502`), `provider_failed` (`502`), `credential_missing` (`500`, naming the
-//! secret, never a value).
+//! the pool serves `<name>@<version>` and no local route names it), `input_too_large` (`413`, an
+//! `input` text, or the JSON of `messages`, over `--max-input-bytes`), `limit_exceeded` (`429`, the
+//! pool held the session; the answer adds `session_id` and `held_until`), `timeout` (`504`, the
+//! provider or the local runtime did not answer within `--timeout-ms`). Other failures answer
+//! `{"error": "<code>"}`: `bad_request` (`400`), `pool_failed` (`502`), `provider_failed` (`502`),
+//! `local_failed` (`502`), `credential_missing` (`500`, naming the secret, never a value).
 //!
-//! One invocation: `OpenSession` and `BindSession` at the pool. Held: `limit_exceeded`, and the
-//! session stays held (the domain's `ReleaseSession` refuses until its reset). Bound: the member's
-//! credential is the gateway's environment variable named by the member's secret (the runtime
-//! loads `credentials.env` into the environment); `CountSession` counts the bound session; the
-//! provider is called as the Anthropic Messages API, `POST <provider>/v1/messages` with
-//! `Authorization: Bearer <credential>`, `anthropic-version: 2023-06-01`, `anthropic-beta:
-//! oauth-2025-04-20` and `{"model": <name>, "max_tokens", "messages"}` (an `input` text becomes one
-//! user message); the output is the text of the answer's `text` blocks, the token counts its
-//! `usage.input_tokens` and `usage.output_tokens`; and `RecordLimit`
-//! records the member's remaining quota less the invocation's tokens (at least 0, the window
-//! unchanged). The domain has no end of a bound session: `Bound` is terminal, `ReleaseSession`
-//! moves only a held session back to pending, and nothing lowers `live`, so a member takes at most
-//! `cap` invocations. Standard error gets one line per invocation with its session, member, model
-//! and token counts, never the input, the output or a credential.
+//! A local invocation: no credential and no pool session. The local runtime is called at its
+//! OpenAI-compatible chat endpoint, the one Ollama serves beside its native API (and other local
+//! runtimes with it): `POST <local>/v1/chat/completions` with `{"model": <runtime model>,
+//! "messages", "max_tokens", "stream": false}` and no `Authorization` header (a message's list of
+//! `text` blocks becomes its text); the output is the content of the first choice's message, the
+//! token counts the answer's `usage.prompt_tokens` and `usage.completion_tokens`.
+//!
+//! A remote invocation: `OpenSession` and `BindSession` (with `used_at`, the gateway's clock) at
+//! the pool. Held: `limit_exceeded`, and the session stays held (the domain's `ReleaseSession`
+//! refuses until its reset). Bound: the member's credential is the gateway's environment variable
+//! named by the member's secret (the runtime loads `credentials.env` into the environment);
+//! `CountSession` counts the bound session; the provider is called as the Anthropic Messages API,
+//! `POST <provider>/v1/messages` with `Authorization: Bearer <credential>`, `anthropic-version:
+//! 2023-06-01`, `anthropic-beta: oauth-2025-04-20` and `{"model": <name>, "max_tokens",
+//! "messages"}` (an `input` text becomes one user message); the output is the text of the answer's
+//! `text` blocks, the token counts its `usage.input_tokens` and `usage.output_tokens`. After the
+//! provider's answer the gateway ends the session (`EndSession` with the invocation's tokens and
+//! one invocation), which lowers the member's `live` by one and its `remaining` by those tokens; a
+//! provider call that failed or timed out ends the session too, with no tokens, so the member's
+//! `live` does not stay raised. `cap` therefore bounds a member's sessions at one time, not its
+//! invocations. `RecordLimit` is left for a limit the provider reports; the gateway sends none.
+//! Standard error gets one line per invocation with its route or its session and member, the model
+//! and the token counts, never the input, the output or a credential.
 
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -55,6 +74,10 @@ pub struct Config {
     pub pool: String,
     /// The provider's base URL.
     pub provider: String,
+    /// The local model runtime's base URL.
+    pub local: Option<String>,
+    /// The local routes: `<name>@<version>` to the name the local runtime knows the model by.
+    pub local_models: BTreeMap<String, String>,
     /// The largest input taken, in bytes.
     pub max_input_bytes: usize,
     /// How long the provider may take to answer.
@@ -79,10 +102,10 @@ pub struct Invoked {
     pub input_tokens: i64,
     /// The output tokens the provider counted.
     pub output_tokens: i64,
-    /// The pool's session.
-    pub session_id: String,
-    /// The member the session was bound to.
-    pub member_id: String,
+    /// The pool's session; none for a local model.
+    pub session_id: Option<String>,
+    /// The member the session was bound to; none for a local model.
+    pub member_id: Option<String>,
 }
 
 fn refusal(status: u16, code: &str) -> Response {
@@ -157,9 +180,11 @@ fn members(config: &Config) -> Result<Vec<Value>, Response> {
 }
 
 fn list_models(config: &Config) -> Result<Vec<Value>, Response> {
-    let mut models: Vec<(String, String)> = members(config)?
+    let rows = members(config)?;
+    let mut models: Vec<(String, String)> = rows
         .iter()
         .filter_map(|row| row["model"].as_str())
+        .chain(config.local_models.keys().map(String::as_str))
         .map(|model| match model.rsplit_once('@') {
             Some((name, version)) => (name.to_string(), version.to_string()),
             None => (model.to_string(), String::new()),
@@ -209,8 +234,11 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         return Err(refusal(413, "input_too_large"));
     }
     let max_tokens = input["max_tokens"].as_i64().unwrap_or(DEFAULT_MAX_TOKENS);
-    let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let model = format!("{name}@{version}");
+    if let (Some(local), Some(runtime_model)) = (&config.local, config.local_models.get(&model)) {
+        return invoke_local(config, local, &model, runtime_model, &messages, max_tokens);
+    }
+    let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let rows = members(config)?;
     if !rows.iter().any(|row| row["model"] == model.as_str()) {
         return Err(refusal(404, "model_unknown"));
@@ -219,7 +247,8 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
     let session_id = next_session_id();
     let session = json!({"session_id": session_id, "model": model});
     pool_json(config, "POST", "/commands/OpenSession", &session)?;
-    let bound = pool_json(config, "POST", "/commands/BindSession", &session)?;
+    let bind = json!({"session_id": session_id, "model": model, "used_at": now()});
+    let bound = pool_json(config, "POST", "/commands/BindSession", &bind)?;
     if bound["outcome"] != "bound" {
         let held_until = bound["row"]["held_until"].clone();
         eprintln!("refused session={session_id} model={model} refusal=limit_exceeded");
@@ -253,8 +282,15 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         &json!({ "member_id": member_id }),
     )?;
 
-    let (output, input_tokens, output_tokens) = call_provider(config, &credential, &provider_body)?;
-    record_limit(config, &member_id, input_tokens + output_tokens)?;
+    let called = call_provider(config, &credential, &provider_body);
+    let tokens = called
+        .as_ref()
+        .map_or(0, |(_, input_tokens, output_tokens)| {
+            input_tokens + output_tokens
+        });
+    let ended = end_session(config, &session_id, &member_id, tokens);
+    let (output, input_tokens, output_tokens) = called?;
+    ended?;
     eprintln!(
         "invoke session={session_id} member={member_id} model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
     );
@@ -262,9 +298,94 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         output,
         input_tokens,
         output_tokens,
-        session_id,
-        member_id,
+        session_id: Some(session_id),
+        member_id: Some(member_id),
     })
+}
+
+/// A local invocation (the module documentation): no credential, no pool session.
+fn invoke_local(
+    config: &Config,
+    local: &str,
+    model: &str,
+    runtime_model: &str,
+    messages: &Value,
+    max_tokens: i64,
+) -> Result<Invoked, Response> {
+    let messages: Vec<Value> = messages
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|message| json!({"role": message["role"], "content": text_of(&message["content"])}))
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = json!({
+        "model": runtime_model, "messages": messages, "max_tokens": max_tokens, "stream": false,
+    });
+    let answer = http_json::request(
+        local,
+        "POST",
+        "/v1/chat/completions",
+        &[],
+        body.to_string().as_bytes(),
+        config.timeout,
+    )
+    .map_err(|failure| match failure.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => refusal(504, "timeout"),
+        _ => {
+            eprintln!("local_failed model={model} error={failure}");
+            error(502, "local_failed")
+        }
+    })?;
+    if answer.status != 200 {
+        eprintln!("local_failed model={model} status={}", answer.status);
+        return Err(error(502, "local_failed"));
+    }
+    let answer: Value =
+        serde_json::from_slice(&answer.body).map_err(|_| error(502, "local_failed"))?;
+    let output = answer["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let (Some(input_tokens), Some(output_tokens)) = (
+        answer["usage"]["prompt_tokens"].as_i64(),
+        answer["usage"]["completion_tokens"].as_i64(),
+    ) else {
+        return Err(error(502, "local_failed"));
+    };
+    eprintln!(
+        "invoke route=local model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
+    );
+    Ok(Invoked {
+        output,
+        input_tokens,
+        output_tokens,
+        session_id: None,
+        member_id: None,
+    })
+}
+
+/// The text of a message's `content`: the string, or its `text` blocks joined.
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect(),
+        _ => String::new(),
+    }
+}
+
+/// The gateway's clock: seconds since the Unix epoch, the pool's unit of time.
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
 }
 
 fn call_provider(
@@ -314,37 +435,40 @@ fn call_provider(
     }
 }
 
-fn record_limit(config: &Config, member_id: &str, tokens: i64) -> Result<(), Response> {
-    let rows = members(config)?;
-    let member = rows
-        .iter()
-        .find(|row| row["member_id"] == member_id)
-        .ok_or_else(|| error(502, "pool_failed"))?;
-    let remaining = member["remaining"].as_i64().unwrap_or(0);
+/// Ends the bound session `session_id` of `member_id` with the `tokens` it spent and its one
+/// invocation (`EndSession`).
+fn end_session(
+    config: &Config,
+    session_id: &str,
+    member_id: &str,
+    tokens: i64,
+) -> Result<(), Response> {
     pool_json(
         config,
         "POST",
-        "/commands/RecordLimit",
+        "/commands/EndSession",
         &json!({
-            "member_id": member_id,
-            "remaining": remaining.saturating_sub(tokens).max(0),
-            "resets_at": member["resets_at"],
+            "session_id": session_id, "member_id": member_id,
+            "tokens_spent": tokens, "invocations_spent": 1,
         }),
     )?;
     Ok(())
 }
 
 /// Runs the program: `model-gateway --listen <address> --pool <url> --provider <url>
-/// [--max-input-bytes N] [--timeout-ms N]`. Prints `listening <address>` once it listens and
-/// serves until it is ended.
+/// [--local <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N]
+/// [--timeout-ms N]`. Prints `listening <address>` once it listens and serves until it is ended.
 ///
 /// # Errors
 ///
-/// Arguments that do not read, or an address that does not bind.
+/// Arguments that do not read (`--local-models` without `--local` among them), or an address that
+/// does not bind.
 pub fn run(args: &[String]) -> io::Result<()> {
     let mut listen = None;
     let mut pool = None;
     let mut provider = None;
+    let mut local = None;
+    let mut local_models = BTreeMap::new();
     let mut max_input_bytes = DEFAULT_MAX_INPUT_BYTES;
     let mut timeout_ms = DEFAULT_TIMEOUT_MS;
     let mut words = args.iter();
@@ -359,6 +483,8 @@ pub fn run(args: &[String]) -> io::Result<()> {
             "--listen" => listen = Some(value()?),
             "--pool" => pool = Some(value()?),
             "--provider" => provider = Some(value()?),
+            "--local" => local = Some(value()?),
+            "--local-models" => local_models.extend(parse_local_models(&value()?)?),
             "--max-input-bytes" => {
                 max_input_bytes = value()?
                     .parse()
@@ -372,9 +498,14 @@ pub fn run(args: &[String]) -> io::Result<()> {
             _ => return Err(usage(&format!("unknown argument {word}"))),
         }
     }
+    if local.is_none() && !local_models.is_empty() {
+        return Err(usage("--local-models needs --local <url>"));
+    }
     let config = Config {
         pool: pool.ok_or_else(|| usage("--pool <url> is required"))?,
         provider: provider.ok_or_else(|| usage("--provider <url> is required"))?,
+        local,
+        local_models,
         max_input_bytes,
         timeout: Duration::from_millis(timeout_ms),
     };
@@ -386,11 +517,40 @@ pub fn run(args: &[String]) -> io::Result<()> {
     }
 }
 
+/// The local routes of a `--local-models` value: `<name>@<version>` to its runtime model, which is
+/// `<name>` unless the entry names it after `=`.
+///
+/// # Errors
+///
+/// An empty entry, or an entry without `@`, an empty name or version, or an empty runtime model.
+pub fn parse_local_models(value: &str) -> io::Result<BTreeMap<String, String>> {
+    let mut routes = BTreeMap::new();
+    for entry in value.split(',') {
+        let (model, runtime_model) = match entry.split_once('=') {
+            Some((model, runtime_model)) => (model, Some(runtime_model)),
+            None => (entry, None),
+        };
+        let Some((name, version)) = model.rsplit_once('@') else {
+            return Err(usage(&format!(
+                "--local-models entry {entry:?} is not <name>@<version>[=<runtime model>]"
+            )));
+        };
+        let runtime_model = runtime_model.unwrap_or(name);
+        if name.is_empty() || version.is_empty() || runtime_model.is_empty() {
+            return Err(usage(&format!(
+                "--local-models entry {entry:?} is not <name>@<version>[=<runtime model>]"
+            )));
+        }
+        routes.insert(model.to_string(), runtime_model.to_string());
+    }
+    Ok(routes)
+}
+
 fn usage(message: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         format!(
-            "{message}; usage: model-gateway --listen <address> --pool <url> --provider <url> [--max-input-bytes N] [--timeout-ms N]"
+            "{message}; usage: model-gateway --listen <address> --pool <url> --provider <url> [--local <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N] [--timeout-ms N]"
         ),
     )
 }
