@@ -3,8 +3,10 @@
 //!
 //! One request per connection: every answer carries `Connection: close` and a `Content-Length`,
 //! and a request body is read by its `Content-Length`; a request without one has no body (RFC 9112
-//! § 6.3), and an answer without one ends where its connection closes. No TLS, no chunked encoding, no keep-alive:
-//! the programs serve and call on loopback only.
+//! § 6.3). The client reads an answer in `Transfer-Encoding: chunked` (RFC 9112 § 7.1) as the
+//! bytes of its chunks, up to its last chunk and trailer, as Ollama and other local runtimes may
+//! send one; an answer with neither ends where its connection closes. The server takes no chunked
+//! request. No TLS, no keep-alive: the programs serve and call on loopback only.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -157,6 +159,12 @@ fn read_body(
             .find(|(name, _)| name == wanted)
             .map(|(_, value)| value)
     };
+    // An answer's chunked coding wins over a Content-Length (RFC 9112 § 6.3, rule 3).
+    let chunked = header("transfer-encoding")
+        .is_some_and(|value| value.to_ascii_lowercase().trim_end().ends_with("chunked"));
+    if side == Side::Answer && chunked {
+        return read_chunked(reader);
+    }
     let length = header("content-length")
         .map(|value| value.parse::<usize>())
         .transpose()
@@ -176,6 +184,42 @@ fn read_body(
             let mut body = Vec::new();
             reader.take(MAX_BODY as u64).read_to_end(&mut body)?;
             Ok(body)
+        }
+    }
+}
+
+/// A body in the chunked transfer coding (RFC 9112 § 7.1): each chunk a size in hex (an extension
+/// after `;` skipped), its bytes and CRLF; the chunk of size 0 ends it, then the trailer lines up to
+/// an empty one, which are read and dropped. Bounded by [`MAX_BODY`].
+fn read_chunked(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(invalid("the chunked body ends early"));
+        }
+        let size = line.split(';').next().unwrap_or_default().trim();
+        let size = usize::from_str_radix(size, 16)
+            .map_err(|_| invalid("a chunk size that is not a hex number"))?;
+        if size == 0 {
+            break;
+        }
+        if size > MAX_BODY - body.len() {
+            return Err(invalid("a body over the limit"));
+        }
+        let start = body.len();
+        body.resize(start + size, 0);
+        reader.read_exact(&mut body[start..])?;
+        let mut end = [0_u8; 2];
+        reader.read_exact(&mut end)?;
+        if &end != b"\r\n" {
+            return Err(invalid("a chunk that does not end in CRLF"));
+        }
+    }
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
+            return Ok(body);
         }
     }
 }

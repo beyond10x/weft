@@ -808,3 +808,50 @@ fn an_answer_without_content_length_is_read_to_the_close() {
     assert_eq!(answer.status, 200);
     assert_eq!(parse(&answer.body), json!({"whole": true}));
 }
+
+/// An answer in `Transfer-Encoding: chunked` (RFC 9112 § 7.1), as Ollama and other local runtimes
+/// may send one, is read as the bytes of its chunks: sizes in hex of either case, a chunk
+/// extension skipped, the last chunk of size 0 and a trailer ending it. The client stops at that
+/// end, so a server that keeps the connection open after it is answered at once, not when the
+/// read times out. A chunk size that is no hex number is an error.
+#[test]
+fn a_chunked_answer_is_read_as_its_chunks_and_ends_at_the_last_chunk() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a listener");
+    let address = listener.local_addr().expect("its address");
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        for answer in [
+            &b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n7;name=value\r\n{\"model\r\nB\r\n\": \"qwen\", \r\n0d\r\n\"done\": true}\r\n0\r\nX-Trailer: kept out\r\n\r\n"[..],
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n{}\r\n0\r\n\r\n"[..],
+        ] {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("the request reads");
+                head.push(byte[0]);
+            }
+            stream.write_all(answer).expect("the answer writes");
+            stream.flush().expect("the answer flushes");
+            // The connection stays open until the client has its answer.
+            let _ = finished.recv_timeout(Duration::from_secs(5));
+        }
+    });
+    let base = format!("http://{address}");
+    let short = Duration::from_secs(2);
+    let answer = http_json::request(&base, "POST", "/v1/chat/completions", &[], b"{}", short);
+    done.send(()).expect("the server waits");
+    let answer = answer.expect("the chunked answer reads before the connection closes");
+    assert_eq!(answer.status, 200);
+    assert_eq!(
+        String::from_utf8_lossy(&answer.body),
+        "{\"model\": \"qwen\", \"done\": true}"
+    );
+    assert_eq!(parse(&answer.body), json!({"model": "qwen", "done": true}));
+
+    let bad = http_json::request(&base, "GET", "/", &[], &[], short);
+    done.send(()).expect("the server waits");
+    let error = bad.expect_err("a chunk size that is no hex number");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData, "{error}");
+    server.join().expect("the server ends");
+}
