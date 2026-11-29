@@ -1,4 +1,4 @@
 [
-  {"member_id": "a", "secret": "MODEL_CREDENTIAL_A", "model": "stub-model@1", "cap": 100000, "remaining": 100000000, "resets_at": 0},
-  {"member_id": "b", "secret": "MODEL_CREDENTIAL_B", "model": "stub-model@1", "cap": 100000, "remaining": 100000000, "resets_at": 0}
+  {"member_id": "a", "secret": "model-credential-a", "model": "stub-model@1", "cap": 100000, "remaining": 100000000, "resets_at": 0},
+  {"member_id": "b", "secret": "model-credential-b", "model": "stub-model@1", "cap": 100000, "remaining": 100000000, "resets_at": 0}
 ]

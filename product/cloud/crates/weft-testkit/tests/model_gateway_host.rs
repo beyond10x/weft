@@ -10,7 +10,9 @@
 //! (`Stub`, the one implementation of `model-provider-stub`) and the local runtime stub
 //! (`LocalStub`) on loopback in this test process, where their records of the calls they answered
 //! can be read. The gateway reads each member's credential from its own environment by the
-//! member's secret name. No request leaves loopback, no model is called.
+//! variable of the member's secret (`model_gateway::variable_of`, the name in upper snake case; the
+//! secrets of these tests are upper snake case already). No request leaves loopback, no model is
+//! called.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,13 +28,13 @@ use weft_testkit::local_runtime_stub::LocalStub;
 use weft_testkit::provider_stub::Stub;
 use weft_testkit::TempDir;
 
-const POOL: &str = env!("CARGO_BIN_EXE_credential-pool");
-const GATEWAY: &str = env!("CARGO_BIN_EXE_model-gateway");
+pub(crate) const POOL: &str = env!("CARGO_BIN_EXE_credential-pool");
+pub(crate) const GATEWAY: &str = env!("CARGO_BIN_EXE_model-gateway");
 const PROVIDER: &str = env!("CARGO_BIN_EXE_model-provider-stub");
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A started program, killed on drop.
-struct Program {
+pub(crate) struct Program {
     child: Child,
     address: SocketAddr,
 }
@@ -40,7 +42,12 @@ struct Program {
 impl Program {
     /// Starts `binary` with `args` and `envs`, its standard error into `log`, and reads its first
     /// line of standard output, `listening <address>`.
-    fn start(binary: &str, args: &[String], envs: &[(&str, &str)], log: PathBuf) -> Self {
+    pub(crate) fn start(
+        binary: &str,
+        args: &[String],
+        envs: &[(&str, &str)],
+        log: PathBuf,
+    ) -> Self {
         let mut command = Command::new(binary);
         command
             .args(args)
@@ -75,7 +82,7 @@ impl Program {
         Self { child, address }
     }
 
-    fn url(&self) -> String {
+    pub(crate) fn url(&self) -> String {
         format!("http://{}", self.address)
     }
 }
@@ -224,13 +231,13 @@ impl Host {
     }
 }
 
-fn post(base: &str, path: &str, body: &Value) -> (u16, Value) {
+pub(crate) fn post(base: &str, path: &str, body: &Value) -> (u16, Value) {
     let answer = http_json::request(base, "POST", path, &[], body.to_string().as_bytes(), WAIT)
         .unwrap_or_else(|error| panic!("POST {base}{path}: {error}"));
     (answer.status, parse(&answer.body))
 }
 
-fn get(base: &str, path: &str) -> (u16, Value) {
+pub(crate) fn get(base: &str, path: &str) -> (u16, Value) {
     let answer = http_json::request(base, "GET", path, &[], &[], WAIT)
         .unwrap_or_else(|error| panic!("GET {base}{path}: {error}"));
     (answer.status, parse(&answer.body))
