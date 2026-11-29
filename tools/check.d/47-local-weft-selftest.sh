@@ -464,6 +464,13 @@ key_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | 
   "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
 [ "$key_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"},{"mode":"EnvVar","pin":"Latest","secret":"pod-a-vllm-key","target":"POD_A_VLLM_KEY"}]' ] ||
   { echo "FAIL: an apply with a pod naming key_secret: the gateway's grants are $key_grants"; fail=1; }
+# The control host checks digests.architecture against the architecture's canonical JSON; a grant
+# added after cloudspec wrote the submission writes the digest again (a live apply was refused
+# with DigestMismatch before).
+want_digest=sha256:$(jq -S -c -j '.architecture' "$state/apply/model-gateway-host.submission.json" | sha256sum | cut -d' ' -f1)
+got_digest=$(jq -r '.digests.architecture' "$state/apply/model-gateway-host.submission.json")
+[ "$got_digest" = "$want_digest" ] ||
+  { echo "FAIL: an apply with a pod naming key_secret: digests.architecture is $got_digest, the architecture's is $want_digest"; fail=1; }
 for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
   got=$(sent "${command%:*}")
   [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod naming key_secret sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
