@@ -8,6 +8,7 @@ mod cloudspec_submit;
 mod host_paths;
 mod job_run;
 mod machine_failure;
+mod model_gateway_host;
 mod network;
 mod node_records;
 mod parts_by_kind;

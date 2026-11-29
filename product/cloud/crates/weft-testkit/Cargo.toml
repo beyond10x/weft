@@ -10,6 +10,21 @@ path = "src/lib.rs"
 test = false
 doctest = false
 
+[[bin]]
+name = "credential-pool"
+path = "src/bin/credential-pool.rs"
+test = false
+
+[[bin]]
+name = "model-gateway"
+path = "src/bin/model-gateway.rs"
+test = false
+
+[[bin]]
+name = "model-provider-stub"
+path = "src/bin/model-provider-stub.rs"
+test = false
+
 [[test]]
 name = "main"
 path = "tests/main.rs"
