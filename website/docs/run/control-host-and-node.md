@@ -367,6 +367,13 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
 7. Creates the trust domain `weft.local` of the cloud once (`weft.identity.CreateTrustDomain`,
    written to `tenant.env`). A start that gets secrets is issued its identity document under it.
 8. When a file beside the binding is `<stem>.members.json`, the members of the credential pool:
+   copies `deploy/local/providers.json` again to `providers.json` in the state directory, and adds
+   each member of a provider there that contributes `credentials` to the copied members file, with
+   the provider's name as its `provider_id`, its secret as its member id, and its model and cap. It
+   prints each one:
+   `provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool`.
+   The pool adds the members of that file when it starts (`AddMember`), so a pool that starts
+   again holds them again. Then it
    makes each member's secret in the account's scope without a value, unless the scope has a
    secret of that name (`weft.secrets.CreateSecret`), and grants it to the part `gateway` as an
    environment variable (`weft.secrets.GrantSecret`, mode `EnvVar`, the latest version), before
@@ -394,8 +401,9 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    instance or an unschedulable one. A part that does neither within 120 s is printed as
    `not started`.
 11. For `model-gateway-host`, sends `GET /models` to the gateway on `127.0.0.1:8400`, then one
-   `POST /invoke` with each model it lists, the local model and the stub provider's model, and
-   prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
+   `POST /invoke` with each model it lists, the local model, the stub provider's model and the
+   model of each provider's members (`claude-sonnet-5-5`, version `latest`: a call to the hosted
+   API with a member's token), and prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
    to a local model loads it, so each invoke may take up to 150 s.
 
 `apply` exits 0 when every part started and every invoke answered 200, and 1 otherwise.
@@ -410,9 +418,9 @@ weft's binding for `model-gateway-host` is
 
 | Part | Program | Arguments |
 |---|---|---|
-| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
+| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --providers providers.json --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
 | `local-models` | `ollama`, found on `PATH` | `serve`, with `OLLAMA_HOST`, `OLLAMA_MODELS` and `HOME` from the binding's environment map |
-| `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
+| `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json --providers providers.json` |
 
 cloudspec gives the component `credential-pool` a level step that binds each `Pending` session
 (`PendingSessions` to `BindSession`, every second). `credential-pool` does not run it. When it
@@ -427,6 +435,20 @@ The pool has no status endpoint, so standard error is the only place of the reco
 binds each session itself, as before. The control host runs the level step of the component
 `control`: on each tick it refuses every open scale-up of a node pool whose machine the provider
 could not make, with the provider's reason. A scale-down makes no machine and is not refused.
+
+Pool and gateway read the control host's providers file (`--providers`, the same format and
+parser). A provider's id is its `name`. `AddMember` with a `provider_id` is accepted for a provider
+of the file that contributes `credentials`. It is refused `404 no_such_provider` for a name the
+file does not have, and `409 not_contributed` for a provider that contributes no credentials. The
+pool takes each provider of the file as `Ready`; it does not check its secrets. A member's row in
+`GET /views/Members` carries its `provider_id`, or `null`. The gateway calls a member that names a
+provider at that provider's endpoint: for `claude` its `settings.base_url`, by default
+`https://api.anthropic.com`, with the Messages API call it makes to `--provider`
+(`POST /v1/messages`, `Authorization: Bearer` with the member's credential,
+`anthropic-beta: oauth-2025-04-20`). A member without a provider goes to `--provider`, the stub
+provider on 8403. A provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models`
+lists it with the version `latest`, and an invoke of that name with version `latest` reaches its
+members. A model that is `<name>@<version>` is listed as it is.
 
 A member of the pool is `Active`, `Rejected` or `Retired`. When the provider answers `401` or `403`
 for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
@@ -484,7 +506,7 @@ weft:
 | Secret | Read by | Reaches it |
 |---|---|---|
 | `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
-| `claude-token-a`, `claude-token-b` | the members of the provider `claude` | at once |
+| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | at once; the gateway at the next `apply` |
 | `model-credential-a`, `model-credential-b` | the gateway of `model-gateway-host`, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B` | at the next `apply` |
 
 1. Run `up`, then `apply` once. The apply makes the account's scope, the trust domain, the
@@ -494,8 +516,12 @@ weft:
    $ tools/local-weft.sh up
    $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
    local-weft: CreateTrustDomain: created
+   local-weft: provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-b (model claude-sonnet-5-5, cap 4) added to the members of the pool
    local-weft: secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A
    local-weft: secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B
+   local-weft: secret claude-token-a: granted to gateway as CLAUDE_TOKEN_A
+   local-weft: secret claude-token-b: granted to gateway as CLAUDE_TOKEN_B
    ```
 
    When it refuses because `~/.config/model-gateway/credentials.env` exists, move that file aside

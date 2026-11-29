@@ -1,6 +1,6 @@
 //! `model-gateway`: the contract `model_endpoint/1` served over HTTP/JSON as the part `gateway` of
-//! the architecture `model-gateway-host`, over a [`crate::credential_pool`], one provider and, with
-//! `--local`, the local model runtime (the part `local-models`, cloudspec 25a0a68).
+//! the architecture `model-gateway-host`, over a [`crate::credential_pool`], its providers and,
+//! with `--local`, the local model runtime (the part `local-models`, cloudspec 25a0a68).
 //!
 //! Routes: cloudspec's target model (`architectures/model-gateway.yaml`) gives the gateway routes,
 //! each a model name, an upstream (`hosted` or `local`) and the name the upstream knows the model
@@ -13,9 +13,10 @@
 //!
 //! - `GET /models` (list_models): `200 {"models": [{"name": .., "version": .., "upstream": ..}]}`,
 //!   ordered. The models are those of the pool's members (view `Members`; a member's `model` is
-//!   `<name>@<version>`, split at its last `@`) and the local routes; `upstream` is `local` for a
-//!   local route (which wins over a member of the same model) and `hosted` for the others, the
-//!   route the console's model gateway page shows.
+//!   `<name>@<version>`, split at its last `@`; a model without `@`, a provider's model id such as
+//!   `claude-sonnet-5-5`, is listed and invoked as version `latest`, [`listed_model`]) and the
+//!   local routes; `upstream` is `local` for a local route (which wins over a member of the same
+//!   model) and `hosted` for the others, the route the console's model gateway page shows.
 //! - `POST /invoke` (invoke) with `{"model": .., "version": .., "input": "<text>"}` or, passed
 //!   through to the provider, `{"model": .., "version": .., "messages": [..], "max_tokens": ..}`
 //!   (`max_tokens` optional, default 1024): `200 {"output": .., "input_tokens": ..,
@@ -60,6 +61,13 @@
 //! `live` does not stay raised. `cap` therefore bounds a member's sessions at one time, not its
 //! invocations. `RecordLimit` is left for a limit the provider reports; the gateway sends none.
 //!
+//! The provider called (`story:provider-members-in-pool`): a member whose row names a
+//! `provider_id` is called at that provider's endpoint from `--providers <file>`, the control
+//! host's providers file (claude: `settings.base_url`, default `https://api.anthropic.com`, over
+//! https), the same Messages API call; a member without one at `--provider`. A `provider_id` the
+//! file gives no claude endpoint answers `provider_failed`, before the credential is read and the
+//! session counted.
+//!
 //! A provider that answers `401` or `403` refused the member's credential (cloudspec a910c53,
 //! `story:credential-member-state`): the gateway sends `RecordCredentialRejected {member_id,
 //! reason, at}` (reason `expired` or `revoked` when the provider's error message says so, else
@@ -78,7 +86,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use weft_platform::providers::claude;
+
 use crate::http_json::{self, Answer, Request, Response};
+use crate::providers_file;
 
 /// How long a call to the pool may take.
 const POOL_LIMIT: Duration = Duration::from_secs(10);
@@ -88,8 +99,11 @@ const POOL_LIMIT: Duration = Duration::from_secs(10);
 pub struct Config {
     /// The pool's base URL.
     pub pool: String,
-    /// The provider's base URL.
+    /// The provider's base URL, for a member without a provider.
     pub provider: String,
+    /// The base URL of each provider of `--providers` that the gateway calls, by provider id: the
+    /// claude providers' endpoints ([`provider_routes`]).
+    pub providers: BTreeMap<String, String>,
     /// The local model runtime's base URL.
     pub local: Option<String>,
     /// The local routes: `<name>@<version>` to the name the local runtime knows the model by.
@@ -197,7 +211,7 @@ fn members(config: &Config) -> Result<Vec<Value>, Response> {
 
 fn list_models(config: &Config) -> Result<Vec<Value>, Response> {
     let rows = members(config)?;
-    let split = |model: &str| match model.rsplit_once('@') {
+    let split = |model: &str| match listed_model(model).rsplit_once('@') {
         Some((name, version)) => (name.to_string(), version.to_string()),
         None => (model.to_string(), String::new()),
     };
@@ -259,9 +273,15 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
     }
     let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let rows = members(config)?;
-    if !rows.iter().any(|row| row["model"] == model.as_str()) {
+    // The pool's name of the model: the member's `model` that is listed as `<name>@<version>`.
+    let Some(model) = rows
+        .iter()
+        .filter_map(|row| row["model"].as_str())
+        .find(|pool_model| listed_model(pool_model) == model)
+        .map(str::to_string)
+    else {
         return Err(refusal(404, "model_unknown"));
-    }
+    };
 
     // Each member the provider refuses is rejected and leaves the model's Active members, so the
     // loop ends within one round per member: bound to a member that answers, or held.
@@ -283,12 +303,15 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
             .as_str()
             .ok_or_else(|| error(502, "pool_failed"))?
             .to_string();
-        let secret = rows
+        let row = rows
             .iter()
             .find(|row| row["member_id"] == member_id.as_str())
-            .and_then(|row| row["secret"].as_str())
+            .ok_or_else(|| error(502, "pool_failed"))?;
+        let secret = row["secret"]
+            .as_str()
             .ok_or_else(|| error(502, "pool_failed"))?
             .to_string();
+        let endpoint = endpoint_of(config, row, &session_id, &member_id)?;
         let variable = variable_of(&secret);
         let Some(credential) = std::env::var_os(&variable)
             .and_then(|value| value.into_string().ok())
@@ -309,7 +332,7 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
             &json!({ "member_id": member_id }),
         )?;
 
-        let called = match call_provider(config, &credential, &provider_body) {
+        let called = match call_provider(config, endpoint, &credential, &provider_body) {
             Err(Failed::Rejected(reason)) => {
                 record_rejected(config, &member_id, reason)?;
                 eprintln!(
@@ -377,6 +400,56 @@ pub fn variable_of(secret: &str) -> String {
                 c.to_ascii_uppercase()
             }
         })
+        .collect()
+}
+
+/// The `<name>@<version>` a member's `model` is listed and invoked as: the model itself when it
+/// names a version (`stub-model@1`), else `<model>@latest` (a provider's model id as the providers
+/// file names it, such as `claude-sonnet-5-5`).
+pub fn listed_model(model: &str) -> String {
+    if model.contains('@') {
+        model.to_string()
+    } else {
+        format!("{model}@latest")
+    }
+}
+
+/// The base URL the gateway calls for the member of `row`: its provider's endpoint when it names
+/// one, else `--provider`.
+///
+/// # Errors
+///
+/// `provider_failed` for a provider `--providers` gives no endpoint of, before any credential is
+/// read or the session counted.
+fn endpoint_of<'a>(
+    config: &'a Config,
+    row: &Value,
+    session_id: &str,
+    member_id: &str,
+) -> Result<&'a str, Response> {
+    let Some(provider_id) = row["provider_id"].as_str() else {
+        return Ok(&config.provider);
+    };
+    config
+        .providers
+        .get(provider_id)
+        .map(String::as_str)
+        .ok_or_else(|| {
+            eprintln!(
+                "provider_unknown session={session_id} member={member_id} provider={provider_id}"
+            );
+            error(502, "provider_failed")
+        })
+}
+
+/// The routes of the providers of a providers file ([`crate::providers_file`]): the endpoint of
+/// each provider whose adapter is `claude` (the Messages API), by provider id. A provider of
+/// another adapter gets none: the gateway does not speak its API.
+pub fn provider_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, String> {
+    providers
+        .iter()
+        .filter(|provider| provider.adapter == claude::ADAPTER)
+        .map(|provider| (provider.provider_id.clone(), provider.endpoint.clone()))
         .collect()
 }
 
@@ -494,13 +567,14 @@ fn rejection_reason(body: &[u8]) -> &'static str {
 
 fn call_provider(
     config: &Config,
+    endpoint: &str,
     credential: &str,
     body: &Value,
 ) -> Result<(String, i64, i64), Failed> {
     let failed = |status, code| Failed::Answer(error(status, code));
     let authorization = format!("Bearer {credential}");
     let answer = http_json::request(
-        &config.provider,
+        endpoint,
         "POST",
         "/v1/messages",
         &[
@@ -566,17 +640,20 @@ fn end_session(
 }
 
 /// Runs the program: `model-gateway --listen <address> --pool <url> --provider <url>
-/// [--local <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N]
-/// [--timeout-ms N]`. Prints `listening <address>` once it listens and serves until it is ended.
+/// [--providers <file>] [--local <url> --local-models <name>@<version>[=<runtime model>],...]
+/// [--max-input-bytes N] [--timeout-ms N]`. `--providers` is the control host's providers file
+/// ([`crate::providers_file`]): the endpoints of its claude providers ([`provider_routes`]). Prints
+/// `listening <address>` once it listens and serves until it is ended.
 ///
 /// # Errors
 ///
-/// Arguments that do not read (`--local-models` without `--local` among them), or an address that
-/// does not bind.
+/// Arguments that do not read (`--local-models` without `--local` among them), a providers file
+/// that does not read, or an address that does not bind.
 pub fn run(args: &[String]) -> io::Result<()> {
     let mut listen = None;
     let mut pool = None;
     let mut provider = None;
+    let mut providers = BTreeMap::new();
     let mut local = None;
     let mut local_models = BTreeMap::new();
     let mut max_input_bytes = DEFAULT_MAX_INPUT_BYTES;
@@ -593,6 +670,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             "--listen" => listen = Some(value()?),
             "--pool" => pool = Some(value()?),
             "--provider" => provider = Some(value()?),
+            "--providers" => providers = provider_routes(&providers_file::read(&value()?)?),
             "--local" => local = Some(value()?),
             "--local-models" => local_models.extend(parse_local_models(&value()?)?),
             "--max-input-bytes" => {
@@ -614,6 +692,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
     let config = Config {
         pool: pool.ok_or_else(|| usage("--pool <url> is required"))?,
         provider: provider.ok_or_else(|| usage("--provider <url> is required"))?,
+        providers,
         local,
         local_models,
         max_input_bytes,
@@ -660,7 +739,7 @@ fn usage(message: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
         format!(
-            "{message}; usage: model-gateway --listen <address> --pool <url> --provider <url> [--local <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N] [--timeout-ms N]"
+            "{message}; usage: model-gateway --listen <address> --pool <url> --provider <url> [--providers <file>] [--local <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N] [--timeout-ms N]"
         ),
     )
 }

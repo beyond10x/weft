@@ -19,10 +19,10 @@
 //!
 //! Refusals answer `{"error": "<code>"}`: the domain's errors as `409` (`not_pending`,
 //! `hold_not_over`, `not_bound`, `not_idle`, `member_not_active`, `member_not_rejected`,
-//! `member_retired`, `member_has_sessions`); a member or session that does not exist as `404`
-//! (`unknown_member`, `unknown_session`), and a provider the pool does not hold as `404`
-//! (`no_such_provider`); an id that does exist on a create as `409` (`exists`), an unknown command
-//! or view as `404`, an input that does not read as `400` (`bad_input`).
+//! `member_retired`, `member_has_sessions`, `not_contributed`); a member or session that does not
+//! exist as `404` (`unknown_member`, `unknown_session`), and a provider the pool does not hold as
+//! `404` (`no_such_provider`); an id that does exist on a create as `409` (`exists`), an unknown
+//! command or view as `404`, an input that does not read as `400` (`bad_input`).
 //!
 //! Member states (cloudspec a910c53, `story:credential-member-state`): a member is added
 //! `Active`. `RecordCredentialRejected {member_id, reason, at}` (reason `expired`, `revoked`,
@@ -33,8 +33,13 @@
 //! `RetireMember {member_id}` is refused while a session is bound to the member, then makes an
 //! `Active` or `Rejected` member `Retired` (it keeps its `rejected_reason`). `AddMember` takes an
 //! optional `provider_id`; the domain refuses it unless that provider is `Ready` and contributes
-//! credentials, and the pool holds no provider (`weft.providers` is not its domain), so a member
-//! with a `provider_id` is refused `no_such_provider`.
+//! credentials. `weft.providers` is not the pool's domain: the pool serves the providers of
+//! `--providers <file>`, the control host's providers file (`story:provider-members-in-pool`,
+//! [`crate::providers_file`]: id the entry's `name`, adapter, contributions, endpoint), each taken
+//! as `Ready`. A `provider_id` the file does not name is refused `no_such_provider` (`404`; every
+//! one without `--providers`), one of a provider that contributes no credentials `not_contributed`
+//! (`409`). A member's row carries its `provider_id` (`null` for none), which the gateway routes
+//! by and the console shows.
 //!
 //! `Capacity`: one row per model over its `Active` members, `members_active`, the sums of `live`,
 //! `cap` and `remaining`, `free` (the sum of `cap - live`) and `next_reset` (the earliest
@@ -79,6 +84,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use crate::http_json::{self, Request, Response};
+use crate::providers_file::{self, Provider};
 
 /// One credential of the pool for one model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,7 +121,7 @@ impl Member {
             "state": self.state.name(), "live": self.live, "cap": self.cap,
             "remaining": self.remaining, "resets_at": self.resets_at,
             "rejected_reason": self.rejected_reason.map(RejectionReason::name),
-            "rejected_at": self.rejected_at,
+            "rejected_at": self.rejected_at, "provider_id": self.provider_id,
         })
     }
 
@@ -340,6 +346,10 @@ const NO_SUCH_PROVIDER: Refused = Refused {
     status: 404,
     code: "no_such_provider",
 };
+const NOT_CONTRIBUTED: Refused = Refused {
+    status: 409,
+    code: "not_contributed",
+};
 
 /// A level step of cloudspec's component `credential-pool` (`blocks/components.yaml`, format
 /// `ess/38`) that the pool does not run.
@@ -391,14 +401,27 @@ pub const REFUSED_STEPS: &[RefusedStep] = &[RefusedStep {
     reason: "step_loop_deferred",
 }];
 
-/// The pool's state: its members and sessions by id.
+/// The pool's state: its members and sessions by id, and the providers it serves by id.
 #[derive(Debug, Default)]
 pub struct Pool {
     members: BTreeMap<String, Member>,
     sessions: BTreeMap<String, Session>,
+    providers: BTreeMap<String, Provider>,
 }
 
 impl Pool {
+    /// A pool that serves `providers` (`--providers`): a member with a `provider_id` names one of
+    /// them.
+    pub fn with_providers(providers: Vec<Provider>) -> Self {
+        Self {
+            providers: providers
+                .into_iter()
+                .map(|provider| (provider.provider_id.clone(), provider))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     /// Runs the command `name` with `input` at the time `now`: the outcome and the entity's row.
     ///
     /// # Errors
@@ -522,8 +545,9 @@ impl Pool {
         Ok(answer("retired", member.row()))
     }
 
-    /// `AddMember`: `no-such-provider` first for a member with a `provider_id` (the pool holds no
-    /// provider), then `added`, `Active`.
+    /// `AddMember`, in the domain's order: for a member with a `provider_id`, `no-such-provider`
+    /// unless the pool serves that provider, then `provider-not-credentials` unless it contributes
+    /// credentials (a provider of the file counts as `Ready`); then `added`, `Active`.
     fn add_member(&mut self, input: &Value) -> Result<Value, Refused> {
         let member = Member {
             member_id: text(input, "member_id")?,
@@ -538,8 +562,11 @@ impl Pool {
             rejected_at: None,
             provider_id: optional_text(input, "provider_id")?,
         };
-        if member.provider_id.is_some() {
-            return Err(NO_SUCH_PROVIDER);
+        if let Some(provider_id) = &member.provider_id {
+            let provider = self.providers.get(provider_id).ok_or(NO_SUCH_PROVIDER)?;
+            if !provider.contributes_credentials() {
+                return Err(NOT_CONTRIBUTED);
+            }
         }
         if self.members.contains_key(&member.member_id) {
             return Err(EXISTS);
@@ -753,28 +780,34 @@ pub fn route(pool: &Mutex<Pool>, request: &Request) -> Response {
     Response::json(404, &json!({"error": "not_found"}))
 }
 
-/// Runs the program: `credential-pool --listen <address> [--members <file>]`. The members file is
-/// a JSON list of `AddMember` inputs (`member_id`, `secret`, `model`, `cap`, `remaining`,
-/// `resets_at`), each added before the pool listens. Prints `listening <address>` once it listens
-/// and serves until it is ended.
+/// Runs the program: `credential-pool --listen <address> [--members <file>] [--providers <file>]`.
+/// The providers file is the control host's ([`crate::providers_file`]), read first: the providers
+/// the pool serves. The members file is a JSON list of `AddMember` inputs (`member_id`, `secret`,
+/// `model`, `cap`, `remaining`, `resets_at`, optional `provider_id`), each added before the pool
+/// listens. Prints `listening <address>` once it listens and serves until it is ended.
 ///
 /// # Errors
 ///
-/// Arguments that do not read, a members file that does not read or whose member is refused, or
-/// an address that does not bind.
+/// Arguments that do not read, a providers file that does not read, a members file that does not
+/// read or whose member is refused, or an address that does not bind.
 pub fn run(args: &[String]) -> io::Result<()> {
     let mut listen = None;
     let mut members = None;
+    let mut providers = None;
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match (word.as_str(), words.next()) {
             ("--listen", Some(value)) => listen = Some(value.clone()),
             ("--members", Some(value)) => members = Some(value.clone()),
+            ("--providers", Some(value)) => providers = Some(value.clone()),
             _ => return Err(usage(&format!("unknown argument or missing value {word}"))),
         }
     }
     let listen = listen.ok_or_else(|| usage("--listen <address> is required"))?;
-    let mut state = Pool::default();
+    let mut state = match providers {
+        Some(path) => Pool::with_providers(providers_file::read(&path)?),
+        None => Pool::default(),
+    };
     if let Some(path) = members {
         load_members(&mut state, &path)?;
     }
@@ -810,6 +843,6 @@ fn load_members(pool: &mut Pool, path: &str) -> io::Result<()> {
 fn usage(message: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("{message}; usage: credential-pool --listen <address> [--members <file>]"),
+        format!("{message}; usage: credential-pool --listen <address> [--members <file>] [--providers <file>]"),
     )
 }

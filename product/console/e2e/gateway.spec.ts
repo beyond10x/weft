@@ -101,6 +101,9 @@ test('the page shows how to use the gateway, its models, capacity, members, sess
   // Members: the secret's name, the exhausted member with its reset time, the rejected member with
   // its state and reason.
   await expect(row(page, 'Pool members', 'rec-member-1')).toContainText('REC_CREDENTIAL_ONE');
+  // The provider that contributed a member (story provider-members-in-pool).
+  await expect(row(page, 'Pool members', 'rec-member-1')).toContainText('rec-provider');
+  await expect(row(page, 'Pool members', 'rec-member-2')).not.toContainText('rec-provider');
   await expect(row(page, 'Pool members', 'rec-member-2')).toContainText('Exhausted until 2099-01-01 01:00 UTC');
   const rejected = row(page, 'Pool members', 'rec-member-3');
   await expect(rejected).toContainText('Rejected: unauthorized');

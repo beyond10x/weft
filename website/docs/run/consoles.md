@@ -147,8 +147,9 @@ shows:
   the pool. The gateway names it in the field `upstream` (`local` or `hosted`);
 - the capacity per model, computed from the members: free sessions (cap less live), remaining
   tokens and the next reset;
-- the members, each with its secret by name and never a value. A member with no tokens left
-  shows "Exhausted until" its reset time;
+- the members, each with its secret by name and never a value, and the provider that contributed
+  it (`provider_id`; `—` for none). A member with no tokens left shows "Exhausted until" its reset
+  time;
 - the sessions, ended and expired ones included. The pool ends an idle session without recording
   tokens, so the page shows an ended session without tokens as expired;
 - the providers, with their state, reason, contributions and what they list.

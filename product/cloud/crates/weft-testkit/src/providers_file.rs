@@ -1,0 +1,66 @@
+//! The providers file of the control host (`weft --providers <file>`, `docs/provider-registry.md`),
+//! as the credential pool and the model gateway read it with `--providers <file>`: for each
+//! provider its id, its adapter, what it contributes and its endpoint. The file is parsed by the
+//! control host's own parser ([`weft_platform::providers::parse_config`]), so a file the control
+//! host refuses is refused here too, with the same message. Secrets are names in that file; none
+//! is read, and no value is in it.
+//!
+//! A provider's id is the entry's `name`: the registry has no other identity yet (cloudspec's
+//! `weft.providers.Provider` has a `provider_id`, which the file does not carry). Its endpoint is
+//! the base URL the adapter calls: claude's `settings.base_url` (default `https://api.anthropic.com`),
+//! Runpod's `settings.base_url` (default its GraphQL URL).
+
+use std::io;
+
+use weft_platform::providers::{claude, parse_config, runpod, Contribution};
+
+/// One provider of the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provider {
+    /// The provider's id: the entry's `name`.
+    pub provider_id: String,
+    /// The adapter that calls it, such as `claude`.
+    pub adapter: String,
+    /// What it contributes.
+    pub contributes: Vec<Contribution>,
+    /// The base URL its adapter calls.
+    pub endpoint: String,
+}
+
+impl Provider {
+    /// Whether it contributes members of the credential pool.
+    pub fn contributes_credentials(&self) -> bool {
+        self.contributes.contains(&Contribution::Credentials)
+    }
+}
+
+/// The providers of the file at `path`, in its order.
+///
+/// # Errors
+///
+/// A file that does not read, or that the control host's parser refuses (the message names the
+/// file, the entry and the field).
+pub fn read(path: &str) -> io::Result<Vec<Provider>> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+    let configs = parse_config(&text)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {error}")))?;
+    Ok(configs
+        .into_iter()
+        .map(|config| {
+            // The parser checked the settings, so each read passes; the default is never used.
+            let endpoint = match config.adapter.as_str() {
+                claude::ADAPTER => claude::Settings::read(0, &config.settings, &config.contributes)
+                    .map_or_else(|_| claude::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
+                _ => runpod::Settings::read(0, &config.settings)
+                    .map_or_else(|_| runpod::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
+            };
+            Provider {
+                provider_id: config.name,
+                adapter: config.adapter,
+                contributes: config.contributes,
+                endpoint,
+            }
+        })
+        .collect())
+}

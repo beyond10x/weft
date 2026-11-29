@@ -13,11 +13,12 @@
 # looks at a unit and names what is missing. No case calls systemd-run, slot, cargo, git or
 # ollama, sends a request or makes the state directory. deploy/local/: the binding of
 # model-gateway-host names its architecture, gives gateway and pool their programs under the
-# placeholder of the state directory, the pool its members file, the gateway the stub provider on
-# 8403 and the local model runtime on 8402 with the local model qwen2.5, and local-models Ollama
-# by placeholder with its environment in the binding's map (programs.local-models.environment):
-# Ollama's listen address on loopback 8402, its model store and HOME by placeholder, no
-# environment file; no environment file template is beside it, and it holds no home directory; the
+# placeholder of the state directory, the pool its members file, both the providers file of the
+# state directory, the gateway the stub provider on 8403 and the local model runtime on 8402 with
+# the local model qwen2.5, and local-models Ollama by placeholder with its environment in the
+# binding's map (programs.local-models.environment): Ollama's listen address on loopback 8402, its
+# model store and HOME by placeholder, no environment file; no environment file template is beside
+# it, and it holds no home directory; the
 # members file names the secrets model-credential-a and model-credential-b and no value; the
 # providers file names Runpod by its key's secret runpod-api-key and Claude's two members by their
 # secrets, and up gives it to the control host. The script names the local node workstation and
@@ -25,10 +26,12 @@
 # apply of the same file only while the environment's newest release runs it, and prints each
 # workload a replacing apply retired. Then, with the curl stub answering from fixture files
 # (story local-weft-secret-delivery): status prints each provider and member with state, reason
-# and secret name; apply on a prepared state directory sends CreateTrustDomain once and, for each
-# member's secret, CreateSecret and GrantSecret (EnvVar MODEL_CREDENTIAL_A/B, pin Latest, identity
-# of gateway) once, writing each identity to tenant.env; a second apply sends none of them; an
-# Enabled version entered since applies the same file again, and one already applied does not; an
+# and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the two
+# credentials members of the providers file (claude-token-a/b, provider_id claude) to the copied
+# members file once, and, for each member's secret, sends CreateSecret and GrantSecret (EnvVar
+# MODEL_CREDENTIAL_A/B and CLAUDE_TOKEN_A/B, pin Latest, identity of gateway) once, writing each
+# identity to tenant.env; a second apply sends none of them and adds no member again; an Enabled
+# version entered since applies the same file again, and one already applied does not; an
 # existing environment file of gateway refuses the apply. The first apply restarts the control host
 # alone with --secret-scope of tenant.env (control.scope differs) and stops no other unit, the second
 # changes no unit; a part of the applied release whose instance failed applies the same file again
@@ -286,17 +289,31 @@ run "apply grants the members' secrets" 0 apply "$architecture" "$binding" && {
   has "apply grants the members' secrets" "secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B" "$out"
   has "apply grants the members' secrets" "not submitted again" "$out"
   has "apply grants the members' secrets" "part gateway: started" "$out"
+  # The credentials members of the providers file, added to the pool's members file and granted.
+  for t in a b; do
+    has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
+    has "apply adds the providers' members" "secret claude-token-$t: granted to gateway as CLAUDE_TOKEN_$(echo "$t" | tr a-z A-Z)" "$out"
+  done
 }
-for command in CreateTrustDomain:1 CreateSecret:2 GrantSecret:2 PlanFromSource:0; do
+# provider_members <case>: the copied members file holds the two members of the file and the two
+# of the provider claude, each once, with its provider_id.
+provider_members() {
+  cases=$((cases + 1))
+  pm=$(jq -c '[.[] | [.member_id, .secret, .model, .cap, .provider_id]]' "$state/apply/model-gateway-host.members.json" 2> /dev/null)
+  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"]]' ] ||
+    { echo "FAIL: $1: the copied members file holds $pm"; fail=1; }
+}
+provider_members "the first apply"
+for command in CreateTrustDomain:1 CreateSecret:4 GrantSecret:4 PlanFromSource:0; do
   got=$(sent "${command%:*}")
   [ "$got" = "${command#*:}" ] || { echo "FAIL: the first apply sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
 done
 grants=$(grep '/weft/commands/GrantSecret ' "$fx/calls")
-for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"mode": "EnvVar"' '"pin": "Latest"'; do
+for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"target": "CLAUDE_TOKEN_A"' '"target": "CLAUDE_TOKEN_B"' '"mode": "EnvVar"' '"pin": "Latest"'; do
   has "the grants" "$want" "$grants"
 done
 has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
-for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1; do
+for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1 grant_claude_token_a=g-1 grant_claude_token_b=g-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
 done
 # The control host ran without the scope (no control.scope): the first apply restarts it alone,
@@ -318,6 +335,7 @@ run "a second apply" 0 apply "$architecture" "$binding" && {
   has "a second apply" "not submitted again" "$out"
   lacks "a second apply" "restarting weft-local-control" "$out"
 }
+provider_members "a second apply"
 for command in CreateTrustDomain CreateSecret GrantSecret PlanFromSource; do
   got=$(sent "$command")
   [ "$got" = 0 ] || { echo "FAIL: the second apply sent $command $got times, want 0"; fail=1; }
@@ -369,7 +387,8 @@ else
   has "the binding" "architecture: model-gateway-host" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/model-gateway" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/credential-pool" "$b"
-  has "the binding" "--members, '@WEFT_LOCAL_DIR@/apply/model-gateway-host.members.json'" "$b"
+  has "the binding" "--members, '@WEFT_LOCAL_DIR@/apply/model-gateway-host.members.json', --providers, '@WEFT_LOCAL_DIR@/providers.json'" "$b"
+  has "the binding" "--provider, 'http://127.0.0.1:8403', --providers, '@WEFT_LOCAL_DIR@/providers.json'" "$b"
   has "the binding" "--provider, 'http://127.0.0.1:8403'" "$b"
   has "the binding" "--local, 'http://127.0.0.1:8402', --local-models, 'qwen2.5@1.5b=qwen2.5:1.5b', --timeout-ms, '120000'" "$b"
   has "the binding" "--pool, 'http://127.0.0.1:8401'" "$b"

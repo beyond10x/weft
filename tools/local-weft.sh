@@ -96,7 +96,13 @@
 #              ClusterOperator, under which the control host issues the identity document of a
 #              start that gets secrets. "cluster-has-trust-domain" counts as done.
 #           7. When a file of the binding's stem is <stem>.members.json (the members of the
-#              credential pool): each member's secret, a DNS label, is made in the account's
+#              credential pool): first deploy/local/providers.json is copied again to the state
+#              directory's providers.json (which the binding gives pool and gateway with
+#              --providers), and each member of a provider there that contributes credentials
+#              is added to the copied members file with its provider_id (the provider's name),
+#              member_id and secret (the member's secret), model and cap, and printed; the pool
+#              adds the file's members at its start (AddMember). Then each member's secret, a
+#              DNS label, is made in the account's
 #              scope without a value when the scope has none of that name (CreateSecret, backend
 #              cluster-store) and granted once to the part $secret_reader, the part that calls the
 #              provider with a member's credential, as an EnvVar named by the secret in upper snake
@@ -777,6 +783,28 @@ trust_domain_step() {
   keep trust_domain_id "${id:-existing}"
 }
 
+# Step 7 of apply, first: when the binding has a members file, deploy/local/providers.json copied
+# again to providers.json in the state directory, and each member of a provider there that
+# contributes credentials added to the copied members file: member_id and secret the member's
+# secret, its model and cap, provider_id the provider's name, unless the file names that member
+# already. The pool adds the members of that file at its start (AddMember), with their
+# provider_id, so a pool that starts again holds them again; grant_steps grants their secrets.
+provider_members() {
+  members=$work/$stem.members.json
+  [ -f "$members" ] || return 0
+  providers_file
+  added=$(jq -c --slurpfile p "$dir/providers.json" '(map(.member_id)) as $ids
+    | [$p[0][] | select(any(.contributes[]?; . == "credentials")) | .name as $id
+      | (.settings.members // [])[] | select(.secret as $s | $ids | index($s) | not)
+      | {member_id: .secret, secret, model, cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
+    "$members" 2> /dev/null) || fail "$members or $dir/providers.json is no JSON list"
+  [ "$added" != '[]' ] || return 0
+  jq -c --argjson a "$added" '. + $a' "$members" > "$members.new" && mv -f "$members.new" "$members" ||
+    fail "could not add the providers' members to $members"
+  json '.[] | "provider \(.provider_id): member \(.member_id) (model \(.model), cap \(.cap)) added to the members of the pool"' "$added" |
+    while IFS= read -r line; do say "$line"; done
+}
+
 # The variable a member's secret is granted as: its name in upper snake case
 # (weft_testkit::model_gateway::variable_of).
 variable_of() { printf '%s' "$1" | tr 'a-z-' 'A-Z_'; }
@@ -948,6 +976,7 @@ apply() {
   tenant_steps
   control_scope
   trust_domain_step
+  provider_members
   grant_steps
   digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
   versions=$(secret_versions) || exit 1

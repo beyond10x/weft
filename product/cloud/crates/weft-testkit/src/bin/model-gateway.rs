@@ -1,6 +1,7 @@
-//! `model-gateway --listen <address> --pool <url> --provider <url> [--local <url> --local-models
-//! <name>@<version>[=<runtime model>],...] [--max-input-bytes N] [--timeout-ms N]`: the part
-//! `gateway` of cloudspec's architecture `model-gateway-host` (`weft_testkit::model_gateway`).
+//! `model-gateway --listen <address> --pool <url> --provider <url> [--providers <file>] [--local
+//! <url> --local-models <name>@<version>[=<runtime model>],...] [--max-input-bytes N]
+//! [--timeout-ms N]`: the part `gateway` of cloudspec's architecture `model-gateway-host`
+//! (`weft_testkit::model_gateway`).
 
 use std::process::ExitCode;
 

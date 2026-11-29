@@ -62,6 +62,8 @@ export interface Member {
   state?: string;
   rejected_reason?: string | null;
   rejected_at?: number | null;
+  /** The provider that contributed the member (story provider-members-in-pool); null for none. */
+  provider_id?: string | null;
   [field: string]: Json;
 }
 

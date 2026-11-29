@@ -9,7 +9,8 @@
 //
 // A table is a list of columns (label and cell). Since cloudspec a910c53 a member shows its state
 // and rejected_reason, a session its ended_reason, and the capacity comes from the pool's view
-// Capacity (computed from Members for an older pool that answers it 404).
+// Capacity (computed from Members for an older pool that answers it 404). A member shows the
+// provider that contributed it (provider_id, story provider-members-in-pool), — for none.
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -263,6 +264,7 @@ const PoolMembers: HostComponent = () => {
     { label: 'Status', cell: (m) => { const s = memberStatus(m, now); return <Badge tone={s.tone}>{s.label}</Badge>; } },
     { label: 'Secret', cell: (m) => mono(m.secret) },
     { label: 'Model', cell: (m) => mono(m.model) },
+    { label: 'Provider', cell: (m) => mono(m.provider_id ?? null) },
     { label: 'Live / cap', cell: (m) => `${num(m.live)} / ${num(m.cap)}`, num: true },
     { label: 'Remaining', cell: (m) => num(m.remaining), num: true },
     { label: 'Resets at', cell: (m) => <When at={m.resets_at} /> },

@@ -1,5 +1,5 @@
-//! `credential-pool --listen <address> [--members <file>]`: the part `pool` of cloudspec's architecture
-//! `model-gateway-host` (`weft_testkit::credential_pool`).
+//! `credential-pool --listen <address> [--members <file>] [--providers <file>]`: the part `pool`
+//! of cloudspec's architecture `model-gateway-host` (`weft_testkit::credential_pool`).
 
 use std::process::ExitCode;
 

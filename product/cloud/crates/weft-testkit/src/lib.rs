@@ -19,6 +19,7 @@ pub mod local_runtime_stub;
 pub mod model_gateway;
 pub mod node_agent;
 pub mod provider_stub;
+pub mod providers_file;
 pub mod steps;
 
 pub use in_process::InProcess;

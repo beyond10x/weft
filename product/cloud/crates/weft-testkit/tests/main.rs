@@ -18,6 +18,7 @@ mod placement;
 mod placement_not_served;
 mod plan_apply;
 mod plan_from_source;
+mod provider_members;
 mod providers;
 mod providers_claude;
 mod ratchet;
