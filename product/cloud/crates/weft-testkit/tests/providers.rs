@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use weft_bin::providers::{Providers, PATH};
 use weft_platform::providers::{
-    parse_config, NoSecretStore, PlainHttp, Registry, Secret, SecretSource, State,
+    parse_config, runpod, NoSecretStore, PlainHttp, Registry, Secret, SecretSource, State,
 };
 use weft_server::http::Request;
 use weft_testkit::http_json;
@@ -35,6 +35,9 @@ const SECRET_NAME: &str = "runpod-api-key";
 const SECRET_VALUE: &str = "test-value-7f3a9c";
 
 const GPU_TYPES: &str = include_str!("providers/runpod-gpu-types.json");
+/// GPU types of which Runpod states no `maxGpuCount` or no `memoryInGb` (`null`), the shape 46 of
+/// its 47 types answered on 2026-11-29.
+const GPU_TYPES_UNKNOWN: &str = include_str!("providers/runpod-gpu-types-unknown.json");
 const ENDPOINTS: &str = include_str!("providers/runpod-endpoints.json");
 const MYSELF: &str = include_str!("providers/runpod-myself.json");
 const UNAUTHORIZED: &str = include_str!("providers/runpod-unauthorized.json");
@@ -84,6 +87,14 @@ fn counting_listener() -> (SocketAddr, Arc<AtomicUsize>) {
 /// `SECRET_VALUE`, and `401` to any other, or to every request when `refuse_all`. Records the
 /// queries it was sent.
 fn runpod_stub(refuse_all: bool) -> (String, Arc<Mutex<Vec<String>>>) {
+    runpod_stub_with(refuse_all, GPU_TYPES)
+}
+
+/// The Runpod stub of [`runpod_stub`], answering `gpu_types` to the GPU types query.
+fn runpod_stub_with(
+    refuse_all: bool,
+    gpu_types: &'static str,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     let queries = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&queries);
     let address = http_json::serve("127.0.0.1:0", move |request| {
@@ -98,7 +109,7 @@ fn runpod_stub(refuse_all: bool) -> (String, Arc<Mutex<Vec<String>>>) {
             return recorded(404, r#"{"error":"not found"}"#);
         }
         if query.contains("gpuTypes") {
-            recorded(200, GPU_TYPES)
+            recorded(200, gpu_types)
         } else if query.contains("endpoints") {
             recorded(200, ENDPOINTS)
         } else if query.contains("myself") {
@@ -204,6 +215,30 @@ fn runpod_with_a_resolved_secret_and_a_passing_check_is_ready_and_lists_what_it_
             .first()
             .is_some_and(|query| query.contains("myself")),
         "the check comes first: {queries:?}"
+    );
+}
+
+/// `story:runpod-secure-pods` acceptance 1: GPU types whose `maxGpuCount` or `memoryInGb` is
+/// `null` are listed with that value unknown (`null` in the row), and Runpod is Ready.
+#[test]
+fn runpod_lists_gpu_types_with_a_null_count_or_memory_as_unknown_and_is_ready() {
+    let (base_url, _) = runpod_stub_with(false, GPU_TYPES_UNKNOWN);
+    let providers = providers(&json!([runpod_entry(&base_url)]), test_secrets());
+    providers.refresh();
+
+    let (status, body) = read_route(&providers, Some(OPERATOR));
+    assert_eq!(status, 200, "{body}");
+    let runpod = row(&body, "runpod");
+    assert_eq!(runpod["state"], json!("Ready"), "{runpod}");
+    assert_eq!(runpod["reason"], Value::Null, "{runpod}");
+    assert_eq!(
+        runpod["machines"],
+        json!([
+            {"id": "AMD Instinct MI300X OAM", "name": "MI300X", "device_kind": "AMD Instinct MI300X OAM", "count": null, "memory_gb": 192},
+            {"id": "NVIDIA H200", "name": "H200 SXM", "device_kind": "NVIDIA H200", "count": null, "memory_gb": null},
+            {"id": "NVIDIA GeForce RTX 4090", "name": "RTX 4090", "device_kind": "NVIDIA GeForce RTX 4090", "count": 8, "memory_gb": 24},
+        ]),
+        "{runpod}"
     );
 }
 
@@ -581,4 +616,284 @@ fn a_host_without_providers_lists_none_and_a_broken_config_is_refused() {
         "{stderr}"
     );
     assert!(output.stdout.is_empty(), "it never listened");
+}
+
+// Pods (`story:runpod-secure-pods`): the adapter starts, stops and removes an on-demand pod on
+// Runpod's secure cloud. Runpod is a stub of this process on loopback that records each GraphQL
+// request; no test starts a real pod.
+
+/// The id the pod stub gives the pod it deploys.
+const POD_ID: &str = "pod7k2m9x4q1";
+
+/// The GPU type the pod tests ask for: one of the types whose count Runpod leaves `null`.
+const POD_GPU: &str = "AMD Instinct MI300X OAM";
+
+/// The model the pod tests serve.
+const POD_MODEL: &str = "Qwen/Qwen2.5-7B-Instruct";
+
+/// A stub of Runpod's pod mutations: records the GraphQL text of every request it is sent and
+/// answers the documented shapes of `podFindAndDeployOnDemand`, `podStop` and `podTerminate` to a
+/// request with the bearer `SECRET_VALUE`.
+fn pod_stub() -> (String, Arc<Mutex<Vec<String>>>) {
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&queries);
+    let address = http_json::serve("127.0.0.1:0", move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        let query = body["query"].as_str().unwrap_or_default().to_owned();
+        seen.lock().expect("the record locks").push(query.clone());
+        let bearer = format!("Bearer {SECRET_VALUE}");
+        if request.header("authorization") != Some(bearer.as_str()) {
+            return recorded(401, UNAUTHORIZED);
+        }
+        let answer = if query.contains("podFindAndDeployOnDemand") {
+            json!({"data": {"podFindAndDeployOnDemand": {
+                "id": POD_ID, "desiredStatus": "RUNNING", "imageName": "recorded-image",
+                "machineId": "m4x8q2"}}})
+        } else if query.contains("podStop") {
+            json!({"data": {"podStop": {"id": POD_ID, "desiredStatus": "EXITED"}}})
+        } else if query.contains("podTerminate") {
+            json!({"data": {"podTerminate": null}})
+        } else {
+            return recorded(400, r#"{"errors":[{"message":"unknown query"}]}"#);
+        };
+        http_json::Response::json(200, &answer)
+    })
+    .expect("the stub listens");
+    (format!("http://{address}/graphql"), queries)
+}
+
+/// The Runpod adapter of `settings` (`base_url` and the rest), over the plain HTTP client.
+fn runpod_adapter(settings: &Value) -> runpod::Runpod {
+    let settings = runpod::Settings::read(0, settings.as_object().expect("an object"))
+        .expect("the settings read");
+    runpod::Runpod::new(settings, Arc::new(PlainHttp::new(Duration::from_secs(5))))
+}
+
+/// A start request for [`POD_MODEL`] on one [`POD_GPU`], with `extra` merged in.
+fn pod_request(extra: &Value) -> Value {
+    let mut request = json!({
+        "name": "weft-model-qwen",
+        "gpu_type_id": POD_GPU,
+        "gpu_count": 1,
+        "model": POD_MODEL,
+        "volume_gb": 60,
+        "container_disk_gb": 30,
+    });
+    for (key, value) in extra.as_object().expect("an object") {
+        request[key] = value.clone();
+    }
+    request
+}
+
+/// Acceptance 2: a start through the stub sends one `podFindAndDeployOnDemand` whose input names
+/// the secure cloud, the GPU type and count, the vLLM image, the model, port 8000 and the volume;
+/// the answer's pod id comes back.
+#[test]
+fn a_pod_start_sends_the_secure_cloud_the_gpu_type_the_image_and_the_model() {
+    let (base_url, queries) = pod_stub();
+    let adapter = runpod_adapter(&json!({"base_url": base_url}));
+    let spec = runpod::PodSpec::read(&pod_request(&json!({}))).expect("the request reads");
+    let pod = adapter
+        .start_pod(&spec, &Secret::new(SECRET_VALUE.to_owned()))
+        .expect("the stub deploys");
+    assert_eq!(pod.id, POD_ID);
+    assert_eq!(pod.desired_status.as_deref(), Some("RUNNING"));
+
+    let queries = queries.lock().expect("the record locks");
+    assert_eq!(queries.len(), 1, "one request: {queries:?}");
+    let mutation = &queries[0];
+    for part in [
+        "mutation",
+        "podFindAndDeployOnDemand(input: {",
+        "cloudType: SECURE",
+        &format!("gpuTypeId: {}", json!(POD_GPU)),
+        "gpuCount: 1",
+        &format!("imageName: {}", json!(runpod::DEFAULT_IMAGE)),
+        &format!("{{key: \"MODEL_NAME\", value: {}}}", json!(POD_MODEL)),
+        &format!("dockerArgs: {}", json!(format!("{POD_MODEL} --port 8000"))),
+        "ports: \"8000/http\"",
+        "volumeInGb: 60",
+        "containerDiskInGb: 30",
+        "name: \"weft-model-qwen\"",
+    ] {
+        assert!(
+            mutation.contains(part),
+            "the mutation lacks `{part}`: {mutation}"
+        );
+    }
+    assert_eq!(
+        mutation.matches("cloudType").count(),
+        1,
+        "one cloud type: {mutation}"
+    );
+    for other in ["COMMUNITY", "ALL"] {
+        assert!(
+            !mutation.contains(other),
+            "the mutation names {other}: {mutation}"
+        );
+    }
+    assert!(
+        !mutation.contains(SECRET_VALUE),
+        "the key is in the header only"
+    );
+}
+
+/// The image is a setting: an entry that names `image` deploys that image.
+#[test]
+fn a_pod_start_deploys_the_image_the_settings_name() {
+    let (base_url, queries) = pod_stub();
+    let image = "registry.example/vllm-openai:pinned";
+    let adapter = runpod_adapter(&json!({"base_url": base_url, "image": image}));
+    let spec = runpod::PodSpec::read(&pod_request(&json!({}))).expect("the request reads");
+    adapter
+        .start_pod(&spec, &Secret::new(SECRET_VALUE.to_owned()))
+        .expect("the stub deploys");
+    let queries = queries.lock().expect("the record locks");
+    assert!(
+        queries[0].contains(&format!("imageName: {}", json!(image))),
+        "{queries:?}"
+    );
+}
+
+/// Acceptance 2: a start request that names the community cloud, or any cloud type but SECURE,
+/// is refused before any call, and so is a settings entry that names one; the stub sees nothing.
+/// One that names SECURE is the same as one that names none.
+#[test]
+fn a_pod_start_that_names_another_cloud_type_is_refused_and_nothing_is_sent() {
+    let (base_url, queries) = pod_stub();
+    let adapter = runpod_adapter(&json!({"base_url": base_url}));
+    let secret = Secret::new(SECRET_VALUE.to_owned());
+    for named in [
+        json!("COMMUNITY"),
+        json!("ALL"),
+        json!("secure"),
+        json!(""),
+        json!(null),
+        json!(["SECURE"]),
+    ] {
+        let refused = runpod::PodSpec::read(&pod_request(&json!({"cloud_type": named})))
+            .and_then(|spec| adapter.start_pod(&spec, &secret));
+        assert!(
+            matches!(refused, Err(runpod::StartError::CloudTypeRefused { .. })),
+            "{named}: {refused:?}"
+        );
+    }
+    assert!(
+        queries.lock().expect("the record locks").is_empty(),
+        "the stub saw a request"
+    );
+
+    let settings = json!({"base_url": base_url, "cloud_type": "COMMUNITY"});
+    let refused = runpod::Settings::read(0, settings.as_object().expect("an object"));
+    let error = refused.expect_err("a community cloud setting is refused");
+    assert_eq!(error.field, "settings.cloud_type", "{error}");
+
+    let secure = runpod::PodSpec::read(&pod_request(&json!({"cloud_type": "SECURE"})))
+        .expect("SECURE reads");
+    assert_eq!(
+        secure,
+        runpod::PodSpec::read(&pod_request(&json!({}))).expect("the request reads")
+    );
+}
+
+/// Acceptance 2: the last guard before a deploy is sent refuses every mutation whose cloud type
+/// is not exactly one `SECURE`.
+#[test]
+fn the_guard_before_a_deploy_refuses_every_cloud_type_but_secure() {
+    let deploy = |input: &str| {
+        format!("mutation {{ podFindAndDeployOnDemand(input: {{{input}}}) {{ id }} }}")
+    };
+    assert!(runpod::secure_only(&deploy("cloudType: SECURE, gpuCount: 1")).is_ok());
+    for input in [
+        "cloudType: COMMUNITY, gpuCount: 1",
+        "cloudType: ALL, gpuCount: 1",
+        "gpuCount: 1",
+        "cloudType: SECURE, cloudType: COMMUNITY",
+        "cloudType: SECURE_COMMUNITY",
+        "cloudType:\"SECURE\"",
+    ] {
+        assert!(
+            matches!(
+                runpod::secure_only(&deploy(input)),
+                Err(runpod::StartError::CloudTypeRefused { .. })
+            ),
+            "{input}"
+        );
+    }
+}
+
+/// Acceptance 2: a request that lacks the GPU type or the model, or names a model that would
+/// break the start command, is refused before any call.
+#[test]
+fn a_pod_start_without_a_gpu_type_or_a_model_is_refused_and_nothing_is_sent() {
+    let (base_url, queries) = pod_stub();
+    let adapter = runpod_adapter(&json!({"base_url": base_url}));
+    let secret = Secret::new(SECRET_VALUE.to_owned());
+    for extra in [
+        json!({"gpu_type_id": ""}),
+        json!({"model": ""}),
+        json!({"model": "a model --with flags"}),
+        json!({"gpu_count": 0}),
+        json!({"region": "anywhere"}),
+    ] {
+        let refused = runpod::PodSpec::read(&pod_request(&extra))
+            .and_then(|spec| adapter.start_pod(&spec, &secret));
+        assert!(
+            matches!(refused, Err(runpod::StartError::Invalid { .. })),
+            "{extra}: {refused:?}"
+        );
+    }
+    assert!(queries.lock().expect("the record locks").is_empty());
+}
+
+/// Acceptance 3: the pod stops through the stub (`podStop`), and is removed (`podTerminate`),
+/// each request naming the pod's id.
+#[test]
+fn a_pod_stops_and_is_removed_through_the_stub() {
+    let (base_url, queries) = pod_stub();
+    let adapter = runpod_adapter(&json!({"base_url": base_url}));
+    let secret = Secret::new(SECRET_VALUE.to_owned());
+
+    let stopped = adapter
+        .stop_pod(POD_ID, &secret)
+        .expect("the stub stops it");
+    assert_eq!(stopped.id, POD_ID);
+    assert_eq!(stopped.desired_status.as_deref(), Some("EXITED"));
+    adapter
+        .terminate_pod(POD_ID, &secret)
+        .expect("the stub removes it");
+
+    {
+        let queries = queries.lock().expect("the record locks");
+        assert_eq!(queries.len(), 2, "{queries:?}");
+        assert!(
+            queries[0].contains(&format!("podStop(input: {{podId: {}}})", json!(POD_ID))),
+            "{}",
+            queries[0]
+        );
+        assert!(
+            queries[1].contains(&format!(
+                "podTerminate(input: {{podId: {}}})",
+                json!(POD_ID)
+            )),
+            "{}",
+            queries[1]
+        );
+    }
+
+    let refused = adapter.stop_pod("", &secret);
+    assert!(
+        matches!(refused, Err(runpod::StartError::Invalid { .. })),
+        "{refused:?}"
+    );
+    let refused = adapter.terminate_pod("pod\" ) { id } #", &secret);
+    assert!(
+        matches!(refused, Err(runpod::StartError::Invalid { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        queries.lock().expect("the record locks").len(),
+        2,
+        "nothing more was sent"
+    );
 }

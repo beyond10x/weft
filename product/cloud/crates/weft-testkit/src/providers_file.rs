@@ -1,14 +1,15 @@
 //! The providers file of the control host (`weft --providers <file>`, `docs/provider-registry.md`),
 //! as the credential pool and the model gateway read it with `--providers <file>`: for each
-//! provider its id, its adapter, what it contributes and its endpoint. The file is parsed by the
-//! control host's own parser ([`weft_platform::providers::parse_config`]), so a file the control
-//! host refuses is refused here too, with the same message. Secrets are names in that file; none
-//! is read, and no value is in it.
+//! provider its id, its adapter, what it contributes, its endpoint and, for claude, the Claude Code
+//! CLI the gateway runs. The file is parsed by the control host's own parser
+//! ([`weft_platform::providers::parse_config`]), so a file the control host refuses is refused here
+//! too, with the same message. Secrets are names in that file; none is read, and no value is in it.
 //!
 //! A provider's id is the entry's `name`: the registry has no other identity yet (cloudspec's
 //! `weft.providers.Provider` has a `provider_id`, which the file does not carry). Its endpoint is
 //! the base URL the adapter calls: claude's `settings.base_url` (default `https://api.anthropic.com`),
-//! Runpod's `settings.base_url` (default its GraphQL URL).
+//! Runpod's `settings.base_url` (default its GraphQL URL). Claude's CLI is `settings.cli` (default
+//! `claude`, looked up on the gateway's `PATH`).
 
 use std::io;
 
@@ -25,6 +26,9 @@ pub struct Provider {
     pub contributes: Vec<Contribution>,
     /// The base URL its adapter calls.
     pub endpoint: String,
+    /// The Claude Code CLI the model gateway runs for its members: claude's `settings.cli`; none
+    /// for another adapter.
+    pub cli: Option<String>,
 }
 
 impl Provider {
@@ -48,18 +52,29 @@ pub fn read(path: &str) -> io::Result<Vec<Provider>> {
     Ok(configs
         .into_iter()
         .map(|config| {
-            // The parser checked the settings, so each read passes; the default is never used.
-            let endpoint = match config.adapter.as_str() {
-                claude::ADAPTER => claude::Settings::read(0, &config.settings, &config.contributes)
-                    .map_or_else(|_| claude::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
-                _ => runpod::Settings::read(0, &config.settings)
-                    .map_or_else(|_| runpod::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
+            // The parser checked the settings, so each read passes; the defaults are never used.
+            let (endpoint, cli) = match config.adapter.as_str() {
+                claude::ADAPTER => {
+                    match claude::Settings::read(0, &config.settings, &config.contributes) {
+                        Ok(settings) => (settings.base_url, Some(settings.cli)),
+                        Err(_) => (
+                            claude::DEFAULT_BASE_URL.to_string(),
+                            Some(claude::DEFAULT_CLI.to_string()),
+                        ),
+                    }
+                }
+                _ => (
+                    runpod::Settings::read(0, &config.settings)
+                        .map_or_else(|_| runpod::DEFAULT_BASE_URL.to_string(), |s| s.base_url),
+                    None,
+                ),
             };
             Provider {
                 provider_id: config.name,
                 adapter: config.adapter,
                 contributes: config.contributes,
                 endpoint,
+                cli,
             }
         })
         .collect())
