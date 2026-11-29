@@ -108,12 +108,12 @@ impl Served {
 /// `/etc/agentd/env`.
 const FROM_FILE: &str = "from-the-environment-file";
 
-/// The `process` golden with its scope `workstation` placed on the host `node`, `poold`'s host
-/// directory under `root`, its TCP port at `port` and agentd's required environment file under
-/// `root`:
-/// - a host placement names a node by its identity (`weft_impl::placement::node_name`), which
-///   `ProvisionPoolNode` mints and every request carries as a UUID, so the golden's `workstation`
-///   is written as the node's;
+/// The `process` golden with its scope `workstation` placed on the host `node` (a node's name),
+/// `poold`'s host directory under `root`, its TCP port at `port` and agentd's required environment
+/// file under `root`:
+/// - a host placement names a node by its name (`story:placement-host-by-name`), and the test's
+///   node has the name `ProvisionPoolNode` was sent, so the golden's `workstation` is written as
+///   that name;
 /// - the follower checks a host directory on this machine before the start and makes a missing
 ///   `rw` one, so poold's `/srv/pool/work` is written under the test's directory;
 /// - an instance that plans ports reads Ready once the node observes them served, so poold's
@@ -272,9 +272,10 @@ fn the_process_golden_starts_every_step_in_order_and_goes_live_with_no_command_b
         &json!({"rustc_commit": "aaaa"}),
     );
 
-    let answer = w
-        .process
-        .apply(&w.client, &process_golden_on(&node, &dir, served.tcp_port));
+    let answer = w.process.apply(
+        &w.client,
+        &process_golden_on(&w.name_of(&node), &dir, served.tcp_port),
+    );
     assert_eq!(answer.status, 202, "{}", answer.body);
     let release_id = answer.body["release_id"]
         .as_str()

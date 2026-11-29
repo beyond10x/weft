@@ -2,8 +2,9 @@
 //! (`story:slot-node-pool-placement`): one instance of a pool scope's workload on each `Ready`
 //! node of the pool and on no other node, a host scope's workload on that node only, and a
 //! workload `per: <pool scope>` once per node of the pool, in its own scope, with `${instance}`
-//! of its command written as the node's name at instance creation. A node's name is its
-//! identity (`weft_impl::placement::node_name`: `weft.infrastructure.Node` has no name field).
+//! of its command written as the node's identity at instance creation
+//! (`weft_impl::placement::node_name`). A host placement names a node by its name
+//! (`weft.infrastructure.Node.name`, `story:placement-host-by-name`).
 //!
 //! The control host's own controller loop runs (`--tick-ms` 200): the level step of
 //! `weft-controllers` makes the instances, the binding `r1-submit-scheduling-request` asks for
@@ -105,12 +106,13 @@ impl World {
         node.node_id
     }
 
-    /// The node of pool `hosts`, made ready as [`World::pool_node`]: its identity. (A node of no
-    /// pool, `ProvisionNode`, has no behaviour yet; a host placement names a node of any pool.)
-    fn host_node(&self) -> String {
+    /// The node of pool `hosts`, made ready as [`World::pool_node`]: its identity and its name,
+    /// which a host placement names. (A node of no pool, `ProvisionNode`, has no behaviour yet; a
+    /// host placement names a node of any pool.)
+    fn host_node(&self) -> (String, String) {
         let node = steps::provision_pool_node(&self.client, &self.hosts_id);
         self.ready(&node.node_id, &node.join_token);
-        node.node_id
+        (node.node_id, node.name)
     }
 
     fn ready(&self, node_id: &str, join_token: &str) {
@@ -343,13 +345,16 @@ fn expected(
 /// the applied architecture runs one instance of the pool process on each pool node and none
 /// elsewhere, the host process on `workstation` only, and two `per` instances on `workstation`
 /// whose commands carry the two node names; a third pool node gets its own two; and further
-/// level passes make no second instance of any (workload, node).
+/// level passes make no second instance of any (workload, node). The host placement names the
+/// node by its name, as cloudspec writes it and `PlanFromSource` checks it
+/// (`story:placement-host-by-name`); its instances run on the node of that name.
 #[test]
 fn a_pool_scope_and_a_host_scope_run_one_instance_per_node_and_one_per_pool_node() {
     let w = World::new();
     let mut pool_nodes = vec![w.pool_node(), w.pool_node()];
-    let workstation = w.host_node();
-    let answer = w.apply(&architecture(POOL, &workstation));
+    let (workstation, name) = w.host_node();
+    assert_ne!(workstation, name, "a node's name is not its identity");
+    let answer = w.apply(&architecture(POOL, &name));
     assert_eq!(answer.status, 202, "{}", answer.body);
     let applied = answer.body;
 
@@ -378,12 +383,14 @@ fn a_pool_scope_and_a_host_scope_run_one_instance_per_node_and_one_per_pool_node
 
 /// A placement naming no pool, or no node, refuses the apply by a named refusal before any
 /// command runs, and so does a `per` naming a scope with no placement (the golden's `jobs`): no
-/// release, step, component, workload or assignment is written.
+/// release, step, component, workload or assignment is written. A host placement names a node by
+/// its name (`story:placement-host-by-name`), so a node's identity, which no node has as its
+/// name, is refused `UnknownPlacementHost` too.
 #[test]
 fn a_placement_naming_no_pool_or_no_node_is_refused_by_name_and_writes_nothing() {
     let mut w = World::new();
     w.pool_node();
-    let workstation = w.host_node();
+    let (node_id, workstation) = w.host_node();
     let pool = w.apply(&architecture("nowhere", &workstation));
     assert_eq!(
         (
@@ -405,6 +412,17 @@ fn a_placement_naming_no_pool_or_no_node_is_refused_by_name_and_writes_nothing()
         (422, json!("UnknownPlacementHost"), json!("no-such-node")),
         "{}",
         host.body
+    );
+    let by_id = w.apply(&architecture(POOL, &node_id));
+    assert_eq!(
+        (
+            by_id.status,
+            by_id.body["refusal"].clone(),
+            by_id.body["name"].clone()
+        ),
+        (422, json!("UnknownPlacementHost"), json!(node_id)),
+        "{}",
+        by_id.body
     );
     let mut unplaced = architecture(POOL, &workstation);
     unplaced[4].1["per"] = json!("jobs");

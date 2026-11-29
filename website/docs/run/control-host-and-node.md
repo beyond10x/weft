@@ -242,7 +242,8 @@ $ tools/local-weft.sh down
    `Hosts`.
 4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
    operator, from `CreateCloud` to `ProvisionPoolNode`, and writes the node and its join token to
-   `node.env`.
+   `node.env`. The node is named `workstation`, the host that cloudspec's architectures place a
+   scope on.
 5. Defines the resource class `gpu` with `weft.inventory.DefineResourceClass`: category
    `Compute`, unit `Count`, not divisible, sharing `Exclusive`, scope `NodeLocal`, lifetime
    `Instance`. A node agent's `ReportDevice` for a GPU answers `unknown-class` until the class
@@ -285,21 +286,24 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    each `@WEFT_LOCAL_DIR@` with the state directory, `@OLLAMA@` with the path of `ollama`,
    `@OLLAMA_MODELS@` with the model store and `@HOME@` with `$HOME`, so a committed binding names
    no home directory and no path of one host.
-4. Writes the architecture with each scope that is placed on a host placed on the local node
-   instead. weft resolves a host placement by the node's identity, and the local node has the
-   name `local-1` and a minted identity. The copy, `<name>.weft-local.yaml`, is written beside the
-   architecture, so the contracts it names are found.
-5. Runs `cloudspec generate weft --from <the copy> --binding <the copied binding>`
+4. Uses the architecture as it is, and writes no copy of it. weft resolves a host placement by the
+   node's name, and the local node is named `workstation`, so a scope placed on host
+   `workstation` runs on it. The apply refuses a scope placed on any other host with
+   `UnknownPlacementHost` and that name.
+5. Runs `cloudspec generate weft --from <the architecture> --binding <the copied binding>`
    ([Submit a cloudspec architecture](cloudspec-submission.md)). An exit of 1, a coverage that
    refuses objects, goes on.
 6. Sends the tenant and formation steps once, and writes each identity to `tenant.env`:
    `CreateDefaultCluster`, `CreateTenant`, `CreateAccount`, `RecordAccountScope`, `GrantTopQuota`
    (64 cpu), then `CreateFormation`, `PinFormation`, `CreateEnvironment`, the artifact of package
    kind `Process`, the runtime `process` and the resource class `egress`.
-7. Submits, plans, records the plan's result and applies it. It skips this step when a release of
-   the formation that is `Applying`, `Live` or `Planned` already runs a source with the same
-   digest, and reads the parts from that release's steps. A second apply of the same file would
-   define each workload again.
+7. Submits, plans, records the plan's result and applies it. It skips this step when the newest
+   release of the environment is `Applying`, `Live` or `Planned` and runs a source with the same
+   digest, and reads the parts from that release's steps: an apply of the same file would replace
+   that release with an equal one and start every part again. A changed submission is applied.
+   weft then replaces the release the environment runs: it retires that release's workloads,
+   stops their instances, and the apply prints each retired workload. A part whose `upgrade`
+   names `reload` keeps its process, which the node signals instead.
 8. Prints each `process` or `snippet` part by name: `started` once its instance runs on the node,
    or `refused` with the reason. The reason is the coverage's rule, the apply's refusal, a failed
    instance or an unschedulable one. A part that does neither within 120 s is printed as

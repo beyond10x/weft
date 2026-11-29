@@ -135,7 +135,7 @@ fn a_process_part_starts_with_its_limits_priority_and_files_and_a_second_release
     .expect("the environment file is written");
     let w = World::new();
     let node = w.node(&w.hosts, &deployer);
-    let parts = vec![workstation(&node), ("tool", tool())];
+    let parts = vec![workstation(&w.name_of(&node)), ("tool", tool())];
     let first = apply(&w, &parts, &Value::Null);
     assert_eq!(first.status, 202, "{}", first.body);
     let first_workload = workload_of(&first.body, "tool");
@@ -225,7 +225,11 @@ fn a_missing_environment_file_that_is_not_optional_fails_the_start_naming_its_pa
     let mut part = tool();
     part["environment_files"] = json!([{"path": "${home}/absent.env"}]);
     part["limits"] = json!({"cpu_millis": 500});
-    let answer = apply(&w, &[workstation(&node), ("tool", part)], &Value::Null);
+    let answer = apply(
+        &w,
+        &[workstation(&w.name_of(&node)), ("tool", part)],
+        &Value::Null,
+    );
     assert_eq!(answer.status, 202, "{}", answer.body);
     let workload = workload_of(&answer.body, "tool");
 
@@ -355,7 +359,7 @@ fn a_build_node_instance_is_placed_only_where_the_parity_facts_equal_the_worksta
         "isolation": "none",
     });
     let parts = vec![
-        workstation(&host),
+        workstation(&w.name_of(&host)),
         (
             "build-node",
             json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
@@ -423,7 +427,7 @@ fn a_node_that_reports_no_parity_fact_does_not_match() {
         "isolation": "none",
     });
     let parts = vec![
-        workstation(&host),
+        workstation(&w.name_of(&host)),
         (
             "build-node",
             json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
@@ -554,7 +558,7 @@ fn run_checked(dir: &Path, command: &str) -> (World, String, &'static Checks, st
     let node = w.node(&w.hosts, &deployer);
     let answer = apply(
         &w,
-        &[workstation(&node), ("daemon", checked(command))],
+        &[workstation(&w.name_of(&node)), ("daemon", checked(command))],
         &Value::Null,
     );
     assert_eq!(answer.status, 202, "{}", answer.body);
