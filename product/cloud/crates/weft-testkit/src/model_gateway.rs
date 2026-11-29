@@ -11,9 +11,11 @@
 //!
 //! Paths:
 //!
-//! - `GET /models` (list_models): `200 {"models": [{"name": .., "version": ..}]}`, ordered. The
-//!   models are those of the pool's members (view `Members`; a member's `model` is
-//!   `<name>@<version>`, split at its last `@`) and the local routes.
+//! - `GET /models` (list_models): `200 {"models": [{"name": .., "version": .., "upstream": ..}]}`,
+//!   ordered. The models are those of the pool's members (view `Members`; a member's `model` is
+//!   `<name>@<version>`, split at its last `@`) and the local routes; `upstream` is `local` for a
+//!   local route (which wins over a member of the same model) and `hosted` for the others, the
+//!   route the console's model gateway page shows.
 //! - `POST /invoke` (invoke) with `{"model": .., "version": .., "input": "<text>"}` or, passed
 //!   through to the provider, `{"model": .., "version": .., "messages": [..], "max_tokens": ..}`
 //!   (`max_tokens` optional, default 1024): `200 {"output": .., "input_tokens": ..,
@@ -181,20 +183,23 @@ fn members(config: &Config) -> Result<Vec<Value>, Response> {
 
 fn list_models(config: &Config) -> Result<Vec<Value>, Response> {
     let rows = members(config)?;
-    let mut models: Vec<(String, String)> = rows
-        .iter()
-        .filter_map(|row| row["model"].as_str())
-        .chain(config.local_models.keys().map(String::as_str))
-        .map(|model| match model.rsplit_once('@') {
-            Some((name, version)) => (name.to_string(), version.to_string()),
-            None => (model.to_string(), String::new()),
-        })
-        .collect();
-    models.sort();
-    models.dedup();
+    let split = |model: &str| match model.rsplit_once('@') {
+        Some((name, version)) => (name.to_string(), version.to_string()),
+        None => (model.to_string(), String::new()),
+    };
+    // Members first, then the local routes over them: a local route wins over a member.
+    let mut models: BTreeMap<(String, String), &str> = BTreeMap::new();
+    for model in rows.iter().filter_map(|row| row["model"].as_str()) {
+        models.insert(split(model), "hosted");
+    }
+    for model in config.local_models.keys() {
+        models.insert(split(model), "local");
+    }
     Ok(models
         .into_iter()
-        .map(|(name, version)| json!({"name": name, "version": version}))
+        .map(|((name, version), upstream)| {
+            json!({"name": name, "version": version, "upstream": upstream})
+        })
         .collect())
 }
 

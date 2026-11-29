@@ -4,7 +4,8 @@
 # first on PATH and log every call to target/test-local-weft/calls; the state directory is a
 # fixture path under target/. Cases: no argument, an unknown argument, a second argument and a
 # port that is no number exit 2 with the usage; help exits 0 with it; status with no unit running
-# exits 3, names the four units as inactive, the control host's address and that it does not
+# exits 3, names the four units as inactive, the control host's address, the console's environment
+# for the control host, the gateway and the pool, and that the control host does not
 # answer. apply: without its two arguments, with one, with a third, with an architecture that is
 # no path in cloudspec's tree (absolute, or leaving it by ..), and with a binding that does not
 # exist exit 2 with the usage; with both arguments and no unit running it exits 1 and says to run
@@ -112,6 +113,8 @@ port=7481; run "status with nothing running" 3 status && {
   done
   has "status with nothing running" "http://127.0.0.1:7481" "$out"
   has "status with nothing running" "does not answer" "$out"
+  # The environment of a console that reads the control host, the gateway and the pool.
+  has "status with nothing running" "WEFT_CONTROL_URL=http://127.0.0.1:7481 WEFT_GATEWAY_URL=http://127.0.0.1:8400 WEFT_POOL_URL=http://127.0.0.1:8401" "$out"
 }
 
 port=7480

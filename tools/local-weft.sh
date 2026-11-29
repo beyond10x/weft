@@ -44,9 +44,11 @@
 #              Port 8402 is left to the part local-models, which an apply starts.
 #   down    Stops the four units and keeps the state directory. The parts an apply started are
 #           host processes of the substrate daemon and end with it.
-#   status  Prints each unit's state, the control host's address and the nodes of
-#           GET /weft/views/Nodes. Exits 0 when the four units run and the control host
-#           answers, else 3.
+#   status  Prints each unit's state, the control host's address, the addresses of the gateway and
+#           the pool of model-gateway-host, the environment of a console that reads all three
+#           (WEFT_CONTROL_URL, WEFT_GATEWAY_URL, WEFT_POOL_URL; website/docs/run/consoles.md),
+#           and the nodes of GET /weft/views/Nodes. Exits 0 when the four units run and the
+#           control host answers, else 3.
 #   apply   <architecture> is a path in cloudspec's tree at weft's pinned CLOUDSPEC_REV
 #           (Taskfile.yml), such as architectures/model-gateway-host.yaml; <binding> a binding
 #           file, such as deploy/local/model-gateway-host.binding.yaml. Needs the four units
@@ -161,6 +163,8 @@ socket=$runtime/sock
 units="weft-local-substrate weft-local-control weft-local-agent weft-local-provider"
 operator='X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}'
 provider_port=8403
+gateway_url=http://127.0.0.1:8400
+pool_url=http://127.0.0.1:8401
 node_name=workstation
 programs="weft weft-agent credential-pool model-gateway model-provider-stub"
 cloudspec_url=${CLOUDSPEC_URL:-https://github.com/beyond10x/cloudspec}
@@ -209,6 +213,8 @@ status() {
   done
   echo "control host: $url"
   echo "state: $dir"
+  echo "gateway: $gateway_url, pool: $pool_url (the parts of model-gateway-host, after apply)"
+  echo "console: WEFT_CONTROL_URL=$url WEFT_GATEWAY_URL=$gateway_url WEFT_POOL_URL=$pool_url"
   if nodes=$(curl -fsS --max-time 5 "$url/weft/views/Nodes" 2> /dev/null); then
     echo "nodes (GET $url/weft/views/Nodes):"
     print_nodes "$nodes" | sed 's/^/  /'
@@ -865,7 +871,7 @@ wait_parts() {
 # a remote one alike. The GET carries Content-Length: 0. A local model's first answer loads the
 # model, so each invoke may take up to 150 s; the binding gives the gateway 120 s.
 invoke() {
-  gateway=http://127.0.0.1:8400
+  gateway=$gateway_url
   i=0
   until models=$(curl -fsS --max-time 5 -H 'Content-Length: 0' "$gateway/models" 2> /dev/null); do
     i=$((i + 1))
