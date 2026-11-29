@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "08fb5d07191fd968cc86ac724c549e35cd7022f9";
+const COMMIT: &str = "84663ec12f642b29b14cf932752016593d793736";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -57,17 +57,18 @@ fn pin(root: &Path) -> String {
 
 /// The one pin the goldens may be ahead of, and the commit they are at then
 /// (`story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
-/// `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule` and
-/// `story:cloudspec-goldens-ports`): cloudspec 08fb5d0 maps environment, arguments, process
-/// workloads, their placement, host-path volumes, served ports, links on their carrier, egress,
-/// the border, limits, priority, environment files, upgrade, exec checks, parity and the stop rule
-/// in its weft target, and names each field that needs a runtime port weft does not serve
-/// (`port_not_served`), while the vendored blocks stay at 59129eb (the operator's decision;
+/// `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
+/// `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`): cloudspec 84663ec
+/// maps environment, arguments, process workloads, their placement, host-path volumes, served
+/// ports, links on their carrier, egress, the border, limits, priority, environment files,
+/// upgrade, exec checks, parity and the stop rule in its weft target, names each field that needs
+/// a runtime port weft does not serve (`port_not_served`), and writes `cloudspec-architecture/2`
+/// (each part one `kind`, no `block`), while the vendored blocks stay at 59129eb (the operator's decision;
 /// `story:cloudspec-pin-4510b4a` moves the pin). A pin move ends the exception: the goldens
 /// follow the new pin, and this pair is removed.
 const AHEAD_OF_PIN: (&str, &str) = (
     "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
-    "08fb5d07191fd968cc86ac724c549e35cd7022f9",
+    "84663ec12f642b29b14cf932752016593d793736",
 );
 
 /// `Err` naming both commits when the lock of `dir` names another commit than `rev`, except the
@@ -128,11 +129,11 @@ fn each_golden_matches_its_lock_line() {
     assert_eq!(mismatches(&fixtures()), Vec::<String>::new());
     let (_, files) = lock(&fixtures());
     let expected = [
-        "d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead",
-        "60a58913c9d606ccb3d5be6b12ce40558c6831c3fd5f22eece6f2a34055284bf",
-        "1d4d7187594ceec9295915723853fca98080045380048c0cb512a87bdd6c7996",
-        "d68fdb46c768975cd89967016f1e98093b9aec94df0f435bfccddcd6400349a7",
-        "166de30372cab6a03d5518afeb02bbf0e27f90c31a8af5c7dd85da2808c0d25c",
+        "cce9243d7595e1aa31adb9d5a99315aaf9aa1f19fedbc962f59649c24c3fe33f",
+        "6450fb9f88afbb5206c8f8facef5b8f1af7df29f444916e69812efe3970efac8",
+        "79e3bb1fb4f70ff01c9495a4307a083aa1d1f24905460128d615867a61f3f4ed",
+        "040ac92b744ba15587e10ba9eb0891b7dc76e358747427ec3654a433e80d632a",
+        "d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87",
     ];
     let hexes: Vec<&str> = files.iter().map(|(h, _)| h.as_str()).collect();
     assert_eq!(hexes, expected);

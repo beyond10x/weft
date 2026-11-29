@@ -51,7 +51,7 @@ fn facts(rustc_commit: &str) -> Value {
 fn workstation(host: &str) -> (&'static str, Value) {
     (
         "workstation",
-        json!({"block": "scope", "placement": {"host": host}}),
+        json!({"kind": "scope", "placement": {"host": host}}),
     )
 }
 
@@ -70,7 +70,6 @@ fn apply(w: &World, parts: &[(&str, Value)], parity: &Value) -> weft_client::Ans
 /// optional), the reload by `HUP`, and one environment value of its own.
 fn tool() -> Value {
     json!({
-        "block": "workloads",
         "kind": "process",
         "in": "workstation",
         "command": ["/usr/local/bin/tool", "serve"],
@@ -275,7 +274,6 @@ fn an_environment_file_path_takes_the_deployers_directories_and_needs_a_deployer
     let with = w.node(&w.build_nodes, &deployer_value);
     let without = w.node(&w.build_nodes, &Value::Null);
     let part = json!({
-        "block": "workloads",
         "kind": "process",
         "in": "build-node",
         "command": ["/usr/local/bin/refresh"],
@@ -289,7 +287,7 @@ fn an_environment_file_path_takes_the_deployers_directories_and_needs_a_deployer
     let parts = vec![
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": "build-nodes"}}),
+            json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
         ),
         ("refresh", part),
     ];
@@ -350,7 +348,6 @@ fn a_build_node_instance_is_placed_only_where_the_parity_facts_equal_the_worksta
     let equal = w.node_reporting(&w.build_nodes, &Value::Null, &facts("aaaa"));
     let differs = w.node_reporting(&w.build_nodes, &Value::Null, &facts("bbbb"));
     let node_daemon = json!({
-        "block": "workloads",
         "kind": "process",
         "in": "build-node",
         "command": ["/usr/local/bin/slot", "serve"],
@@ -361,7 +358,7 @@ fn a_build_node_instance_is_placed_only_where_the_parity_facts_equal_the_worksta
         workstation(&host),
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": "build-nodes"}}),
+            json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
         ),
         ("node-daemon", node_daemon),
     ];
@@ -419,7 +416,6 @@ fn a_node_that_reports_no_parity_fact_does_not_match() {
     let host = w.node_reporting(&w.hosts, &Value::Null, &facts("aaaa"));
     let silent = w.node_reporting(&w.build_nodes, &Value::Null, &Value::Null);
     let node_daemon = json!({
-        "block": "workloads",
         "kind": "process",
         "in": "build-node",
         "command": ["/usr/local/bin/slot", "serve"],
@@ -430,7 +426,7 @@ fn a_node_that_reports_no_parity_fact_does_not_match() {
         workstation(&host),
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": "build-nodes"}}),
+            json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
         ),
         ("node-daemon", node_daemon),
     ];
@@ -535,7 +531,6 @@ impl Exec for Checks {
 /// every second, its first run at once, success threshold 1 and failure threshold 2.
 fn checked(command: &str) -> Value {
     json!({
-        "block": "workloads",
         "kind": "process",
         "in": "workstation",
         "command": ["/usr/local/bin/daemon"],

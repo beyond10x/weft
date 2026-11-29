@@ -263,7 +263,6 @@ fn process(scope: &str, program: &str, args: &[&str]) -> Value {
     let mut command = vec![program];
     command.extend_from_slice(args);
     json!({
-        "block": "workloads",
         "kind": "process",
         "in": scope,
         "isolation": "none",
@@ -281,11 +280,11 @@ fn architecture(pool: &str, host: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": pool, "lease": {"max_hours": 12}}}),
+            json!({"kind": "scope", "placement": {"pool": pool, "lease": {"max_hours": 12}}}),
         ),
         (
             "workstation",
-            json!({"block": "scope", "placement": {"host": host}}),
+            json!({"kind": "scope", "placement": {"host": host}}),
         ),
         (
             "node-daemon",

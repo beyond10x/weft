@@ -27,7 +27,7 @@ fn snippet_is_accepted_with_the_digests_cloudspec_wrote() {
     let s = accepted("snippet");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:3ce513003eec18301050ec62932fdfdc45a7b4193d5e3b43c82a5a1cfa5c948f"
+        "sha256:1b66e6c26729fa5abbc146831441f5dc7faaddd796e8dee33f9af87280f69764"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(
@@ -42,7 +42,7 @@ fn snippet_is_accepted_with_the_digests_cloudspec_wrote() {
     );
     assert_eq!(
         s.source_digest(),
-        "sha256:d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead"
+        "sha256:cce9243d7595e1aa31adb9d5a99315aaf9aa1f19fedbc962f59649c24c3fe33f"
     );
 }
 
@@ -51,7 +51,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     let s = accepted("workstation");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:436cf55bec6932566fc300e0941db8d14e9ecc4a8c8dc241f1d2a39c6484c551"
+        "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef"
     );
     assert_eq!(
         s.binding_digest(),
@@ -101,7 +101,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     assert_inside_refused_parts(&s);
     assert_eq!(
         s.source_digest(),
-        "sha256:60a58913c9d606ccb3d5be6b12ce40558c6831c3fd5f22eece6f2a34055284bf"
+        "sha256:6450fb9f88afbb5206c8f8facef5b8f1af7df29f444916e69812efe3970efac8"
     );
 }
 
@@ -171,7 +171,7 @@ fn host_daemon_is_accepted_with_32_mapped_2_with_loss_and_7_refused_in_the_weft_
     let s = accepted("host-daemon");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:df3a9619a26c1258933cfa107b15aa88e137c5e59051d18817721f540cb99eac"
+        "sha256:69ef8f88f5ea04f73e5a7a6882ed2b127475e5ea600cb4857ee9b9aef3f610cc"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
@@ -220,7 +220,7 @@ fn host_daemon_is_accepted_with_32_mapped_2_with_loss_and_7_refused_in_the_weft_
     );
     assert_eq!(
         s.source_digest(),
-        "sha256:1d4d7187594ceec9295915723853fca98080045380048c0cb512a87bdd6c7996"
+        "sha256:79e3bb1fb4f70ff01c9495a4307a083aa1d1f24905460128d615867a61f3f4ed"
     );
 }
 
@@ -241,7 +241,7 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     let s = accepted("process");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:09d2c30d4971639f74bb303a2fb15fcb0e7d401cea073b17a1ae8fbe6609ecd4"
+        "sha256:9415e76b41dbe39262b10a606a5736ee9caed4795bb09205cbb1f361d36b6ec3"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
@@ -317,7 +317,7 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
     }
     assert_eq!(
         s.source_digest(),
-        "sha256:d68fdb46c768975cd89967016f1e98093b9aec94df0f435bfccddcd6400349a7"
+        "sha256:040ac92b744ba15587e10ba9eb0891b7dc76e358747427ec3654a433e80d632a"
     );
 }
 
@@ -331,7 +331,7 @@ fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
     let s = accepted("workload-config");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:c873867ecfbcc475f85568c796160aead261bec36bde38f1e679f412608d3cee"
+        "sha256:d62e3ba9dd5594eccee8abcbc8c1b933850d8185e0ce4215d4871cedd96abff5"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
@@ -367,7 +367,7 @@ fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
     assert_inside_refused_parts(&s);
     assert_eq!(
         s.source_digest(),
-        "sha256:166de30372cab6a03d5518afeb02bbf0e27f90c31a8af5c7dd85da2808c0d25c"
+        "sha256:d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87"
     );
 }
 
@@ -417,13 +417,36 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(accepted("snippet").placement("jobs"), None);
 }
 
-/// `story:cloudspec-parts-by-kind`, outcome 2: weft's one list of workload kinds is cloudspec's
-/// block `workloads` (service, process, agent, frontend, snippet, ess_system). A part with no
-/// `block` is a workload part by one of them and a scope part by `kind: scope`; a part that names
-/// its `block` is told by it (`cloudspec-architecture/1`: an actor of kind `agent`, as the
-/// host-daemon golden's `session`, is no workload).
+/// The five goldens, by short name.
+const GOLDENS: [&str; 5] = [
+    "snippet",
+    "workstation",
+    "host-daemon",
+    "process",
+    "workload-config",
+];
+
+/// `story:cloudspec-goldens-kind-only`: cloudspec 84663ec writes `cloudspec-architecture/2`, and
+/// every part of every golden names one `kind` and no `block`. weft's one list of workload kinds
+/// (service, process, agent, frontend, snippet, ess_system) tells a workload part, `kind: scope`
+/// the scope part; any other kind (the host-daemon golden's actor `session` is `remote_agent`)
+/// or none is neither.
 #[test]
-fn a_part_is_told_by_its_block_or_else_by_its_kind() {
+fn a_part_is_told_by_its_kind_alone() {
+    for name in GOLDENS {
+        let doc = golden_value(name);
+        assert_eq!(
+            doc["architecture"]["format"], "cloudspec-architecture/2",
+            "{name}"
+        );
+        for (key, part) in doc["architecture"]["parts"].as_object().expect("parts") {
+            assert!(
+                part["kind"].is_string(),
+                "{name}: parts.{key} names no kind"
+            );
+            assert_eq!(part.get("block"), None, "{name}: parts.{key} names a block");
+        }
+    }
     assert_eq!(
         WORKLOAD_KINDS,
         [
@@ -439,54 +462,52 @@ fn a_part_is_told_by_its_block_or_else_by_its_kind() {
         let part = json!({"kind": kind});
         assert!(is_workload(&part), "{part}");
         assert!(!is_scope(&part), "{part}");
-        let part = json!({"block": "workloads", "kind": kind});
-        assert!(is_workload(&part), "{part}");
     }
     assert_eq!(SCOPE_KIND, "scope");
-    for part in [json!({"kind": "scope"}), json!({"block": "scope"})] {
-        assert!(is_scope(&part), "{part}");
-        assert!(!is_workload(&part), "{part}");
-    }
+    let part = json!({"kind": "scope"});
+    assert!(is_scope(&part) && !is_workload(&part), "{part}");
     let session = &golden_value("host-daemon")["architecture"]["parts"]["session"];
-    assert_eq!(
-        (&session["block"], &session["kind"]),
-        (&json!("actors"), &json!("agent"))
-    );
+    assert_eq!(session["kind"], "remote_agent");
     for part in [
         session.clone(),
         json!({"kind": "human"}),
         json!({"kind": "volume"}),
+        json!({"kind": "model"}),
         json!({}),
     ] {
         assert!(!is_workload(&part) && !is_scope(&part), "{part}");
     }
 }
 
-/// `story:cloudspec-parts-by-kind`: the host-daemon golden with its parts told by `kind` alone
-/// (each `block` dropped, a scope part given `kind: scope`, as `cloudspec-architecture/2` writes
-/// parts) places its scopes as the golden does, and a workload part is still no scope.
+/// `story:cloudspec-goldens-kind-only`, outcome 3: `cloudspec-architecture/2` refuses `block`,
+/// and weft does not read it: a part is told by its `kind` whatever `block` it names, and a part
+/// with a `block` and no `kind` is neither a workload nor a scope.
 #[test]
-fn the_placement_of_a_scope_part_told_by_kind_alone_is_read_by_name() {
-    let mut doc = golden_value("host-daemon");
-    for part in doc["architecture"]["parts"]
-        .as_object_mut()
-        .expect("parts")
-        .values_mut()
-    {
-        let part = part.as_object_mut().expect("a part is an object");
-        if part.remove("block") == Some(json!("scope")) {
-            part.insert("kind".to_owned(), json!("scope"));
-        }
+fn a_part_that_names_a_block_is_read_by_its_kind_alone() {
+    for part in [json!({"block": "workloads"}), json!({"block": "scope"})] {
+        assert!(!is_workload(&part) && !is_scope(&part), "{part}");
     }
+    let part = json!({"block": "actors", "kind": "process"});
+    assert!(is_workload(&part), "{part}");
+    let part = json!({"block": "workloads", "kind": "remote_agent"});
+    assert!(!is_workload(&part), "{part}");
+    let part = json!({"block": "workloads", "kind": "scope"});
+    assert!(is_scope(&part) && !is_workload(&part), "{part}");
+
+    // The host-daemon golden with scope `workstation` told by `block: scope` instead of its kind
+    // has no placement there; scope `build-node` with a `block: workloads` beside its kind keeps
+    // its pool.
+    let mut doc = golden_value("host-daemon");
+    let parts = &mut doc["architecture"]["parts"];
+    let workstation = parts["workstation"].as_object_mut().expect("a part");
+    workstation.remove("kind");
+    workstation.insert("block".to_owned(), json!("scope"));
+    parts["build-node"]["block"] = json!("workloads");
     doc["digests"]["architecture"] = json!(digest(canonical(&doc["architecture"]).as_bytes()));
     let s = Submission::read(&bytes(&doc)).unwrap_or_else(|r| panic!("refused: {r:?}"));
-    assert_eq!(
-        s.placement("workstation"),
-        Some(Placement::Host("workstation".to_owned()))
-    );
+    assert_eq!(s.placement("workstation"), None);
     assert_eq!(
         s.placement("build-node"),
         Some(Placement::Pool("build".to_owned()))
     );
-    assert_eq!(s.placement("node-daemon"), None);
 }

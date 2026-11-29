@@ -220,7 +220,6 @@ pub(crate) fn text_of(path: &Path) -> String {
 /// paths `mount: same` under `rw`, `${home}/` and `${home}/.local/state/slot`.
 fn slot_daemon(scope: &str) -> Value {
     json!({
-        "block": "workloads",
         "kind": "process",
         "in": scope,
         "command": ["${home}/.local/bin/slot", "serve"],
@@ -237,7 +236,6 @@ fn slot_daemon(scope: &str) -> Value {
 /// slot's `node-daemon` in scope `build-node`: a named host user, fixed host paths and port 22.
 fn node_daemon() -> Value {
     json!({
-        "block": "workloads",
         "kind": "process",
         "in": "build-node",
         "command": ["/usr/local/bin/slot", "serve"],
@@ -267,17 +265,17 @@ fn slot_parts(host: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
             "workstation",
-            json!({"block": "scope", "placement": {"host": host}}),
+            json!({"kind": "scope", "placement": {"host": host}}),
         ),
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": "build-nodes"}}),
+            json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
         ),
         ("slot-daemon", slot_daemon("workstation")),
         ("node-daemon", node_daemon()),
         (
             "agent-session",
-            json!({"block": "actors", "kind": "agent", "in": "workstation", "external": true, "reach": {"name": "agent-session"}}),
+            json!({"kind": "remote_agent", "in": "workstation", "external": true, "reach": {"name": "agent-session"}}),
         ),
     ]
 }
@@ -617,7 +615,7 @@ fn a_node_without_a_deployer_gets_no_instance_and_the_refusal_names_why() {
     let parts = vec![
         (
             "build-node",
-            json!({"block": "scope", "placement": {"pool": "build-nodes"}}),
+            json!({"kind": "scope", "placement": {"pool": "build-nodes"}}),
         ),
         ("tool", tool),
     ];

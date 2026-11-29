@@ -25,9 +25,9 @@ const FORMAT: &str = "cloudspec-weft-submission/1";
 
 /// The digests of `snippet.submission.json`: of the file, of its architecture, of its binding.
 const SNIPPET_SOURCE: &str =
-    "sha256:d58f6b6cf43d2f0bb672a11c68c7bb51c0b848dbddf2b9ff999ee08567dfaead";
+    "sha256:cce9243d7595e1aa31adb9d5a99315aaf9aa1f19fedbc962f59649c24c3fe33f";
 const SNIPPET_ARCHITECTURE: &str =
-    "sha256:3ce513003eec18301050ec62932fdfdc45a7b4193d5e3b43c82a5a1cfa5c948f";
+    "sha256:1b66e6c26729fa5abbc146831441f5dc7faaddd796e8dee33f9af87280f69764";
 const SNIPPET_BINDING: &str =
     "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b";
 

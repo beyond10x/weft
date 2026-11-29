@@ -1,7 +1,8 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 08fb5d0,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 84663ec,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
-//! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule` and
-//! `story:cloudspec-goldens-ports`) through
+//! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
+//! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
+//! part one `kind` and no `block`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -183,17 +184,8 @@ fn the_process_golden_applies_three_placed_daemons_with_their_ports_links_border
     assert_the_process_golden_applies(&cloudspec::golden("process"));
 }
 
-/// `story:cloudspec-parts-by-kind`, acceptance 1: the `process` golden with its parts told by
-/// `kind` alone (no `block`, its scopes `kind: scope`, as `cloudspec-architecture/2` writes them)
-/// applies the same three daemons, scope placements, parity, links, border and egress claim as
-/// the golden itself.
-#[test]
-fn the_process_golden_with_parts_told_by_kind_alone_applies_the_same_daemons_and_placements() {
-    assert_the_process_golden_applies(&cloudspec::by_kind(&cloudspec::golden("process")));
-}
-
-/// The applied plan of `bytes`, the `process` golden or a copy that keeps its meaning, is the
-/// one [`the_process_golden_applies_three_placed_daemons_with_their_ports_links_border_and_egress`]
+/// The applied plan of `bytes`, the `process` golden, is the one
+/// [`the_process_golden_applies_three_placed_daemons_with_their_ports_links_border_and_egress`]
 /// names.
 fn assert_the_process_golden_applies(bytes: &[u8]) {
     let host = ControlHost::start();
@@ -606,7 +598,7 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
     let kept = DeploymentSourceStorage::get(&ports, source).expect("the source");
     assert_eq!(
         kept.data.source_digest.0,
-        "sha256:166de30372cab6a03d5518afeb02bbf0e27f90c31a8af5c7dd85da2808c0d25c"
+        "sha256:d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentStorage::list(&ports), Vec::new());
@@ -649,7 +641,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(sources.len(), 1, "{sources:?}");
     assert_eq!(
         sources[0].data.source_digest.0,
-        "sha256:60a58913c9d606ccb3d5be6b12ce40558c6831c3fd5f22eece6f2a34055284bf"
+        "sha256:6450fb9f88afbb5206c8f8facef5b8f1af7df29f444916e69812efe3970efac8"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentWorkloadStorage::list(&ports), Vec::new());
