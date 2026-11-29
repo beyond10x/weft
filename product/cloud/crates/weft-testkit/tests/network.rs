@@ -116,7 +116,7 @@ fn assert_refused_and_nothing_written(w: World, answer: &weft_client::Answer, re
 #[test]
 fn slots_architecture_is_applied_with_carried_links_its_border_and_an_egress_claim() {
     let (w, workstation) = world();
-    let answer = apply(&w, &slot_architecture(&workstation));
+    let answer = apply(&w, &slot_architecture(&w.name_of(&workstation)));
     assert_eq!(answer.status, 202, "{}", answer.body);
     let node_daemon = workload_of(&answer.body, "node-daemon");
 
@@ -211,7 +211,7 @@ fn slots_architecture_is_applied_with_carried_links_its_border_and_an_egress_cla
 #[test]
 fn a_link_to_a_port_its_target_does_not_serve_is_refused_and_nothing_is_written() {
     let (w, workstation) = world();
-    let mut architecture = slot_architecture(&workstation);
+    let mut architecture = slot_architecture(&w.name_of(&workstation));
     architecture["links"][0]["to_port"] = json!("nope");
     let answer = apply(&w, &architecture);
     assert_refused_and_nothing_written(
@@ -230,7 +230,7 @@ fn a_link_to_a_port_its_target_does_not_serve_is_refused_and_nothing_is_written(
 #[test]
 fn a_socket_activated_unix_port_is_refused_by_name_and_nothing_is_written() {
     let (w, workstation) = world();
-    let mut architecture = slot_architecture(&workstation);
+    let mut architecture = slot_architecture(&w.name_of(&workstation));
     architecture["parts"]["slot-daemon"]["ports"][1]["activation"] = json!("socket");
     let answer = apply(&w, &architecture);
     assert_refused_and_nothing_written(
@@ -249,7 +249,7 @@ fn a_socket_activated_unix_port_is_refused_by_name_and_nothing_is_written() {
 #[test]
 fn an_egress_whose_link_names_no_link_is_refused_and_nothing_is_written() {
     let (w, workstation) = world();
-    let mut architecture = slot_architecture(&workstation);
+    let mut architecture = slot_architecture(&w.name_of(&workstation));
     architecture["parts"]["slot-daemon"]["egress"][0]["link"] =
         json!("slot-daemon -> node-daemon carries nothing");
     let answer = apply(&w, &architecture);
@@ -307,7 +307,7 @@ fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed()
     let w = World::new();
     let deployer = json!({"user": "u", "home": text_of(&home), "runtime_dir": text_of(&runtime)});
     let workstation = w.node(&w.hosts, &deployer);
-    let full = slot_architecture(&workstation);
+    let full = slot_architecture(&w.name_of(&workstation));
     let mut daemon = full["parts"]["slot-daemon"].clone();
     daemon["ports"][0]["port"] = json!(port);
     daemon["egress"] = json!([]);
@@ -549,7 +549,7 @@ fn a_process_part_runs_through_host_workloads_and_its_ports_are_observed() {
     let w = World::new();
     let deployer = json!({"user": "u", "home": text_of(&home), "runtime_dir": text_of(&runtime)});
     let workstation = w.node(&w.hosts, &deployer);
-    let full = slot_architecture(&workstation);
+    let full = slot_architecture(&w.name_of(&workstation));
     let mut daemon = full["parts"]["slot-daemon"].clone();
     daemon["ports"][0]["port"] = json!(port);
     daemon["egress"] = json!([]);

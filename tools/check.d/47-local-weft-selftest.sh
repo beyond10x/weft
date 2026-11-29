@@ -17,8 +17,11 @@
 # by placeholder with its environment in the binding's map (programs.local-models.environment):
 # Ollama's listen address on loopback 8402, its model store and HOME by placeholder, no
 # environment file; no environment file template is beside it, and it holds no home directory; the
-# members file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. No
-# network, under a second.
+# members file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. The
+# script names the local node workstation and applies the architecture as it is, writing no copy
+# placed on another node; it skips a second apply of the same file only while the environment's
+# newest release runs it, and prints each workload a replacing apply retired. No network, under a
+# second.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -197,6 +200,25 @@ else
   has "the members file" '"secret": "MODEL_CREDENTIAL_B"' "$m"
   lacks "the members file" "placeholder" "$m"
 fi
+
+# The architecture is applied as it is: weft resolves a host placement by the node's name
+# (story placement-host-by-name), up names the local node after the host cloudspec's
+# architectures place a scope on, and apply writes no copy of the architecture placed elsewhere.
+cases=$((cases + 1))
+for want in '^node_name=workstation$' '\\"name\\": \\"$node_name\\"' 'generate weft --from "$arch"'; do
+  grep -q -- "$want" "$script" || { echo "FAIL: the local node's name and the apply: $script has no line matching $want"; fail=1; }
+done
+for unwanted in 'weft-local\.yaml' 'place "$arch"'; do
+  ! grep -q -- "$unwanted" "$script" || { echo "FAIL: the apply writes a copy of the architecture: $script matches $unwanted"; fail=1; }
+done
+
+# A second apply of the same file is skipped only while the newest release of the environment
+# runs it; a changed submission is applied and replaces the release, and the apply prints each
+# workload weft retired (story define-workload-duplicate).
+cases=$((cases + 1))
+for want in 'sort_by(.created_at) | last // empty' '\.retired\[\]? | "replaced: workload'; do
+  grep -q -- "$want" "$script" || { echo "FAIL: the replacing apply: $script has no line matching $want"; fail=1; }
+done
 
 [ "$fail" = 0 ] && echo "local-weft: $cases cases pass"
 exit "$fail"

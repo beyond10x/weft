@@ -242,6 +242,8 @@ pub mod input {
 pub struct Provisioned {
     /// The node made.
     pub node_id: String,
+    /// The node's name, sent with the command: the name a host placement names it by.
+    pub name: String,
     /// The one-time join token.
     pub join_token: String,
     /// The expiry sent.
@@ -400,8 +402,8 @@ pub fn create_node_pool(client: &Client, cloud_id: &str) -> String {
     published(&body, "node_pool_id")
 }
 
-/// `ProvisionPoolNode` as ClusterOperator, the token expiring an hour from now: the node and its
-/// join token.
+/// `ProvisionPoolNode` as ClusterOperator, the token expiring an hour from now: the node, its name
+/// and its join token.
 pub fn provision_pool_node(client: &Client, node_pool_id: &str) -> Provisioned {
     let expires = in_an_hour();
     let name = format!("node-{}", weft_impl::context::mint());
@@ -419,6 +421,7 @@ pub fn provision_pool_node(client: &Client, node_pool_id: &str) -> Provisioned {
     };
     Provisioned {
         node_id: response("node_id"),
+        name,
         join_token: response("join_token"),
         join_token_expires_at: expires,
     }

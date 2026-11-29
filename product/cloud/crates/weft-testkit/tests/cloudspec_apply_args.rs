@@ -533,7 +533,7 @@ fn a_refused_link_border_entry_and_egress_of_slots_architecture_are_not_applied(
     let deployer = json!({"user": "u", "home": "/var/lib/deploy", "runtime_dir": "/run/user/1000"});
     let workstation = w.node(&w.hosts, &deployer);
     let mut architecture: Value = serde_norway::from_str(SLOT).expect("the architecture reads");
-    architecture["parts"]["workstation"]["placement"]["host"] = json!(workstation);
+    architecture["parts"]["workstation"]["placement"]["host"] = json!(w.name_of(&workstation));
     let bytes = refusing(
         &cloudspec::submission_of(&architecture, &[]),
         &[

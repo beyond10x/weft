@@ -13,6 +13,7 @@
 //! test process with the in-memory `workloads` stub, so nothing runs on the host. The deployer's
 //! home is a temporary directory of the test. No substrate daemon, no network beyond loopback.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,9 @@ pub(crate) struct World {
     pub(crate) process: ProcessWorld,
     pub(crate) build_nodes: String,
     pub(crate) hosts: String,
+    /// The name of each node [`World::node`] made, by identity: a host placement names a node by
+    /// its name (`story:placement-host-by-name`), [`World::name_of`].
+    names: RefCell<BTreeMap<String, String>>,
 }
 
 impl World {
@@ -103,7 +107,17 @@ impl World {
             },
             build_nodes,
             hosts,
+            names: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// The name of the node `node_id` that [`World::node`] made, which a host placement names.
+    pub(crate) fn name_of(&self, node_id: &str) -> String {
+        self.names
+            .borrow()
+            .get(node_id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no node {node_id} made by this world"))
     }
 
     /// A node of pool `pool`, joined, observed (isolation `None`), with 8 cpu and an open session
@@ -116,6 +130,9 @@ impl World {
     /// (`story:slot-node-single-rules`; `null`: none).
     pub(crate) fn node_reporting(&self, pool: &str, deployer: &Value, facts: &Value) -> String {
         let node = steps::provision_pool_node(&self.client, pool);
+        self.names
+            .borrow_mut()
+            .insert(node.node_id.clone(), node.name.clone());
         let joined = steps::join_node(&self.client, &node.node_id, &node.join_token);
         assert_eq!(joined["outcome"], json!("joined"), "{joined}");
         let now = || timestamp(time::OffsetDateTime::now_utc()).0;
@@ -394,7 +411,7 @@ fn a_deployer_process_runs_with_its_paths_in_the_deployers_home_and_its_data_lin
     let home_text = text_of(&home);
     let w = World::new();
     let workstation = w.node(&w.hosts, &deployer);
-    let answer = w.apply(&slot_parts(&workstation), &data_links());
+    let answer = w.apply(&slot_parts(&w.name_of(&workstation)), &data_links());
     assert_eq!(answer.status, 202, "{}", answer.body);
     let slot_daemon = workload_of(&answer.body, "slot-daemon");
 
@@ -548,7 +565,7 @@ fn an_unwritable_rw_directory_stops_the_start_and_the_report_names_its_path() {
     let workstation = w.node(&w.hosts, &deployer);
     let mut daemon = slot_daemon("workstation");
     daemon["volumes"] = json!([{"host_path": "${home}/", "mount": "same", "mode": "rw"}]);
-    let mut parts = slot_parts(&workstation);
+    let mut parts = slot_parts(&w.name_of(&workstation));
     parts.retain(|(key, _)| *key != "slot-daemon");
     parts.push(("slot-daemon", daemon));
     let answer = w.apply(&parts, &[]);
@@ -661,7 +678,7 @@ fn a_mount_other_than_same_is_refused_at_apply_by_name() {
     let workstation = w.node(&w.hosts, &Value::Null);
     let mut daemon = slot_daemon("workstation");
     daemon["volumes"][1]["mount"] = json!("/elsewhere");
-    let mut parts = slot_parts(&workstation);
+    let mut parts = slot_parts(&w.name_of(&workstation));
     parts.retain(|(key, _)| *key != "slot-daemon");
     parts.push(("slot-daemon", daemon));
     let answer = w.apply(&parts, &data_links());
