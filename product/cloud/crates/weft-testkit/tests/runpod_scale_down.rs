@@ -122,7 +122,11 @@ impl Runpod {
         let up = Arc::clone(&pod.up);
         let address = http_json::serve("127.0.0.1:0", move |request| {
             let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-            let query = body["query"].as_str().unwrap_or_default().to_owned();
+            let query = if request.path.starts_with("/v2/") {
+                format!("{} {}", request.method, request.path)
+            } else {
+                body["query"].as_str().unwrap_or_default().to_owned()
+            };
             let bearer = format!("Bearer {SECRET_VALUE}");
             if request.header("authorization") != Some(bearer.as_str()) {
                 return http_json::Response::json(
@@ -194,7 +198,9 @@ impl Runpod {
     fn assert_no_pod_created(&self) {
         for query in self.queries() {
             assert!(
-                !query.contains("podFindAndDeployOnDemand") && !query.contains("podTerminate"),
+                !query.contains("podFindAndDeployOnDemand")
+                    && !query.contains("podTerminate")
+                    && !query.starts_with("POST /v2/pods"),
                 "{query}"
             );
         }
