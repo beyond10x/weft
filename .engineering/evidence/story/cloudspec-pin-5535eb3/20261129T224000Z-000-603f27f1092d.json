@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T22:40:00Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-5535eb3",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec's notice of main 5535eb3 (cloudspec#68); the operator's standing order to take stories that are not blocked"
+  }
+}
