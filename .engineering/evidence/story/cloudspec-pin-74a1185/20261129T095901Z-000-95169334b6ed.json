@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T09:59:01Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-74a1185",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#61, merged d394d0a; main Gate run 46249592483 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46249592483"
+  }
+}
