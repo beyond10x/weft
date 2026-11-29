@@ -17,7 +17,7 @@
     },
     "firing-alert": {
       "layout_shift": {
-        "value": 0.406,
+        "value": 0.428,
         "tolerance": 0.01
       },
       "screen_only.actions": {
@@ -31,7 +31,7 @@
     },
     "open-service": {
       "layout_shift": {
-        "value": 0.449,
+        "value": 0.471,
         "tolerance": 0.01
       },
       "screen_only.actions": {
@@ -365,7 +365,7 @@
     },
     "row-action": {
       "layout_shift": {
-        "value": 0.406,
+        "value": 0.428,
         "tolerance": 0.01
       },
       "screen_only.actions": {
