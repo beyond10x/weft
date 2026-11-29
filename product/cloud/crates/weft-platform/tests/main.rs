@@ -1,6 +1,7 @@
 //! The one integration-test binary of weft-platform.
 
 mod fake_processes;
+mod gpu;
 mod host_workloads;
 mod port_observation;
 

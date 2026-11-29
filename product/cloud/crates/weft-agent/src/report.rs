@@ -1,6 +1,9 @@
 //! The report file of `weft-agent --report <path>`: one JSON line per event the tests read, each
 //! written whole and flushed before the agent goes on. The lines:
 //!
+//! - the answer to `weft.inventory.ReportDevice` for each device the node observed, before the
+//!   `hello`: `{"device": "<hardware id>", "outcome": "<outcome>"}` (`story:node-gpu-facts`,
+//!   [`Report::device`]);
 //! - the answer to each `hello`: `{"hello": "opened", "session_id": "..."}` or
 //!   `{"hello": "refused", "status": <http status>}`;
 //! - a start: `{"started": "<instance_id>", "pass": <n>}`, `n` the work-list pass that started
@@ -59,6 +62,16 @@ impl Report {
         text.push('\n');
         self.file.write_all(text.as_bytes())?;
         self.file.flush()
+    }
+
+    /// `weft.inventory.ReportDevice` of the device `hardware_id` answered `outcome` (or
+    /// `status <code>` for an answer without one; `story:node-gpu-facts`).
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn device(&mut self, hardware_id: &str, outcome: &str) -> io::Result<()> {
+        self.line(&json!({"device": hardware_id, "outcome": outcome}))
     }
 
     /// The agent started the processes of `instance_id` in pass `pass`.

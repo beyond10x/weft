@@ -1,8 +1,10 @@
 //! The adapters of the placement `local`: this host (cloudspec's [`docs/platform-ports.md`](https://github.com/beyond10x/cloudspec/blob/2ed72c2866bbd165da2de75250b2bfcb340a96ae/docs/platform-ports.md) § 8, § 12).
 //! [`substrate`] serves `exec` and `node-facts`; [`workloads`] serves `workloads` for isolation
 //! `None` on substrate's host processes through the client of [`host_process`]. [`stub`] is test
-//! support: an in-memory adapter of the `workloads` port that reaches no place.
+//! support: an in-memory adapter of the `workloads` port that reaches no place. [`gpu`] reads the
+//! host's GPUs for `node-facts` (`story:node-gpu-facts`).
 
+pub mod gpu;
 pub mod host_process;
 pub mod substrate;
 pub mod workloads;

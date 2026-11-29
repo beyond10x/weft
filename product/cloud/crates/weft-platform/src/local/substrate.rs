@@ -371,7 +371,9 @@ impl NodeFacts for Confine {
     /// execs, and whether the host has KVM. The level is `Container` only when the daemon proves
     /// the exec floor ([`container`]); else the node states no level. A GPU is not passed
     /// through. A fact the daemon withholds stays `None`. The deployer is the user this process
-    /// runs as ([`Deployer::of_this_process`], `story:slot-node-host-paths`).
+    /// runs as ([`Deployer::of_this_process`], `story:slot-node-host-paths`). The devices are the
+    /// host's GPUs, read on this host without the daemon ([`super::gpu::observe`],
+    /// `story:node-gpu-facts`).
     fn observe(&self) -> Result<Facts, Refusal> {
         let machine = self
             .call(|client| async move { client.refresh_machine().await })?
@@ -401,6 +403,7 @@ impl NodeFacts for Confine {
                 gpu_passthrough: Some(false),
             },
             deployer: Deployer::of_this_process(),
+            devices: super::gpu::observe(),
         })
     }
 }

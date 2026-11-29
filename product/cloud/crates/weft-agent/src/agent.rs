@@ -8,7 +8,10 @@
 //! 3. `weft.infrastructure.RecordNodeObservation` as the NodeAgent with its isolation facts,
 //!    observed now on its own clock (`ready` the first time, `observed` after), then
 //!    `weft.inventory.ReportNodeCapacity` with its capacity at the same instant (`reported`; the
-//!    blocks split the capacity out of the node, story:cloud-blocks-layer-refactor-pin).
+//!    blocks split the capacity out of the node, story:cloud-blocks-layer-refactor-pin), then
+//!    `weft.inventory.ReportDevice` for each device the port observed (`story:node-gpu-facts`:
+//!    the host's GPUs), each outcome a line of the report file; a refused device does not stop
+//!    the agent.
 //! 4. A `hello` frame on the node channel (`POST /node/hello`) with the deployer its `NodeFacts`
 //!    port observed (`story:slot-node-host-paths`) and the named facts of its fact file (`--facts`,
 //!    `story:slot-node-single-rules`); its answer is a line of the report file. As
@@ -29,7 +32,7 @@ use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use weft_client::{Addresses, Answer, Client};
-use weft_platform::node::{Capacity, Deployer, Exec, Isolation, NodeFacts, Workloads};
+use weft_platform::node::{Capacity, Deployer, Device, Exec, Isolation, NodeFacts, Workloads};
 
 use crate::follow::Follower;
 use crate::records::ControlRecords;
@@ -194,6 +197,9 @@ pub fn run_with(
         }),
     )?;
     expect(&reported, "ReportNodeCapacity", &["reported"])?;
+    for device in &facts.devices {
+        report_device(&client, &options.node_id, device, &mut report)?;
+    }
 
     let hello = json!({
         "node_id": options.node_id,
@@ -266,6 +272,51 @@ fn capacity(capacity: &[Capacity]) -> Value {
         .iter()
         .map(|amount| json!({"resource_class": amount.resource_class, "amount": amount.amount}))
         .collect()
+}
+
+/// Sends `weft.inventory.ReportDevice` for `device` of node `node_id` as the NodeAgent
+/// (`story:node-gpu-facts`) and writes its outcome to the report file
+/// ([`Report::device`]). Every outcome lets the agent go on: `reported` the first time, `known`
+/// after a restart, and a refusal (`unknown-class` before the operator defined the device's class,
+/// `class-retired`) is said on standard error; the node runs without that device in the
+/// inventory.
+///
+/// # Errors
+///
+/// The control host cannot be reached, or the report file cannot be written.
+fn report_device(
+    client: &Client,
+    node_id: &str,
+    device: &Device,
+    report: &mut Report,
+) -> Result<(), String> {
+    let answer = command(
+        client,
+        "weft.inventory.ReportDevice",
+        json!({
+            "node_id": node_id,
+            "class_name": device.class_name,
+            "hardware_id": device.hardware_id,
+            "vendor": device.vendor,
+            "model": device.model,
+            "memory_bytes": device.memory_bytes,
+            "driver_version": device.driver_version,
+            "parent_device_id": null,
+            "interconnect_id": null,
+        }),
+    )?;
+    let outcome = answer.body["outcome"]
+        .as_str()
+        .map_or_else(|| format!("status {}", answer.status), str::to_owned);
+    if !matches!(outcome.as_str(), "reported" | "known") {
+        eprintln!(
+            "weft-agent: the {} device {} is not in the inventory: ReportDevice answered {}: {}",
+            device.class_name, device.hardware_id, answer.status, answer.body
+        );
+    }
+    report
+        .device(&device.hardware_id, &outcome)
+        .map_err(|error| format!("report: {error}"))
 }
 
 /// The deployer as the `hello` frame names it (`weft.nodes.Deployer`,

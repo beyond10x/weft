@@ -304,6 +304,21 @@ impl Deployer {
     }
 }
 
+/// One concrete unit the node observed (`weft.inventory.Device`, `story:node-gpu-facts`): the
+/// fields `weft.inventory.ReportDevice` takes from the node. `class_name` is one of the device
+/// classes of the specification (`gpu`, `gpu-slice`, `accelerator`, `interconnect`); the readers
+/// of [`crate::local::gpu`] answer `gpu`. A value the host does not give is `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    pub class_name: String,
+    /// The identifier the node reads from the hardware: a GPU UUID, or a PCI address.
+    pub hardware_id: String,
+    pub vendor: String,
+    pub model: String,
+    pub memory_bytes: Option<u64>,
+    pub driver_version: Option<String>,
+}
+
 /// What the node observed about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
@@ -312,6 +327,9 @@ pub struct Facts {
     /// The user the node deploys for, beside its capacity; absent: none, and a workload that runs
     /// as `deployer` gets no instance on it.
     pub deployer: Option<Deployer>,
+    /// The devices the node observed (`story:node-gpu-facts`), each reported with
+    /// `weft.inventory.ReportDevice`; empty on a host with none.
+    pub devices: Vec<Device>,
 }
 
 /// N2 `node-facts`: what the node observes about itself. Reads only.

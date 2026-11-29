@@ -91,6 +91,7 @@ impl NodeFacts for Node {
                 gpu_passthrough: Some(false),
             },
             deployer: None,
+            devices: Vec::new(),
         })
     }
 }
