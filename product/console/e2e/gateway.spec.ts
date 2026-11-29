@@ -135,6 +135,55 @@ test('the page shows how to use the gateway, its models, capacity, members, sess
   expect([...gateway.seen, ...pool.seen].filter((s) => s.method !== 'GET')).toEqual([]);
 });
 
+// story gateway-probe-and-counters, Acceptance 3. A gateway stub and a console of this test's own,
+// so the POSTs it sends are not seen by the other tests, which check that nothing but GET is sent.
+test('"Send test request" shows the probe\'s route, status and member; the Requests section shows the counters; a POST to any other path is 405', async ({ page, request }) => {
+  const own = await startGatewayStub();
+  const consoleServer = await serveConsole({ WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: own.url, WEFT_POOL_URL: pool.url });
+  try {
+    await page.goto(`${consoleServer.url}${PAGE}`);
+    await settled(page);
+
+    // The Requests section from GET /stats: in flight, queued, p50 and p95, the minutes and the recent requests.
+    const requests = page.getByRole('region', { name: 'Requests', exact: true });
+    await expect(requests).toContainText('In flight');
+    await expect(requests).toContainText('412 ms');
+    await expect(requests).toContainText('1,830 ms');
+    const minute = row(page, 'Requests per minute', 'Provider through the pool').first();
+    await expect(minute).toContainText('08:00 UTC');
+    await expect(minute.getByRole('cell').nth(1)).toHaveText('2');
+    await expect(minute.getByRole('cell').nth(3)).toHaveText('1');
+    const recent = row(page, 'Recent requests', '08:00:42 UTC');
+    await expect(recent).toContainText('429');
+    await expect(recent).toContainText('rec-member-9');
+
+    // The action, through the console's server, shows the recorded answer.
+    expect(own.seen.filter((s) => s.method === 'POST')).toEqual([]);
+    await page.getByRole('button', { name: 'Send test request to rec-hosted-large@7' }).click();
+    const answer = row(page, 'Models', 'rec-hosted-large').getByRole('status');
+    await expect(answer).toHaveText('200 · Provider through the pool · member rec-member-9 · 389 ms');
+    expect(own.seen.filter((s) => s.method === 'POST')).toEqual([{ method: 'POST', path: '/probe', body: '{"model":"rec-hosted-large","version":"7"}' }]);
+    await page.getByRole('button', { name: 'Send test request to rec-local-chat@3' }).click();
+    await expect(row(page, 'Models', 'rec-local-chat').getByRole('status')).toHaveText('200 · Local runtime · 1,205 ms');
+    // The page read the counters again after each probe.
+    await expect.poll(() => own.seen.filter((s) => s.path === '/stats').length).toBeGreaterThanOrEqual(3);
+
+    // The console's server forwards no other POST: 405, and nothing reaches the gateway or the pool.
+    const posts = own.seen.filter((s) => s.method === 'POST').length;
+    const poolPosts = () => pool.seen.filter((s) => s.method !== 'GET').length;
+    const poolSeen = poolPosts();
+    for (const path of ['/gateway/invoke', '/gateway/invoke_streaming', '/gateway/models', '/gateway/stats', '/gateway/probe/again', '/pool/commands/AddMember', '/pool/probe']) {
+      const res = await request.post(`${consoleServer.url}${path}`, { data: { model: 'rec-hosted-large', version: '7', input: 'x' } });
+      expect(res.status(), path).toBe(405);
+    }
+    expect(own.seen.filter((s) => s.method === 'POST').length).toBe(posts);
+    expect(poolPosts()).toBe(poolSeen);
+  } finally {
+    consoleServer.proc.kill();
+    await own.close();
+  }
+});
+
 test('an older pool without the view Capacity has the capacity computed from its members', async ({ page }) => {
   await page.goto(`${olderPool.url}${PAGE}`);
   await settled(page);

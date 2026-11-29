@@ -6,6 +6,7 @@
 # Usage: tools/local-weft.sh up|down|status
 #        tools/local-weft.sh apply <architecture> <binding>
 #        tools/local-weft.sh secret <name>
+#        tools/local-weft.sh probe [<name>@<version>]
 #
 #   up      1. Exits 0 when the four units already run, after the gpu class of step 6.
 #           2. Stops what is left of an earlier run and fails when anything else listens on the
@@ -139,6 +140,11 @@
 #           reads it at once; a member's secret reaches the part granted it at the next apply.
 #           This script never reads, writes or prints a value. Exits 1 before apply made the
 #           scope.
+#   probe   A smoke test of the gateway on 127.0.0.1:8400: POST /probe for each model of its GET
+#           /models, or for the one model <name>@<version> given; the gateway sends its fixed short
+#           input through the model's route. Prints one line per model with the status, the route
+#           (or no route), the member (hosted), the duration and the refusal or error. Exits 0
+#           when every probe answered 2xx, 1 when one did not or the gateway does not answer.
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
@@ -153,6 +159,7 @@ usage() {
   echo "usage: tools/local-weft.sh up|down|status"
   echo "       tools/local-weft.sh apply <architecture> <binding>"
   echo "       tools/local-weft.sh secret <name>"
+  echo "       tools/local-weft.sh probe [<name>@<version>]"
   echo "  up      build, start the substrate daemon, the control host, a node agent and a stub"
   echo "          model provider as user units"
   echo "  down    stop the units, keep the state"
@@ -162,6 +169,8 @@ usage() {
   echo "          as started or refused"
   echo "  secret  print the command that enters the value of the secret <name> into the"
   echo "          control host's store (read from standard input, never echoed)"
+  echo "  probe   send the gateway's probe for each model (or the one given), print the route,"
+  echo "          status, member and duration; exit 0 when every probe answered 2xx"
 }
 bad() {
   echo "local-weft: $*" >&2
@@ -201,6 +210,17 @@ case $1 in
     esac
     [ "${#secret_name}" -ge 1 ] && [ "${#secret_name}" -le 63 ] ||
       bad "the secret name '$secret_name' is not 1 to 63 characters"
+    ;;
+  probe)
+    [ $# -le 2 ] || bad "probe takes at most one argument, probe [<name>@<version>], got $(($# - 1))"
+    action=probe
+    probe_model=${2:-}
+    case $probe_model in
+      '') ;;
+      @* | *@ | *[!A-Za-z0-9@._:-]*) bad "the model '$probe_model' is not <name>@<version>" ;;
+      *@*) ;;
+      *) bad "the model '$probe_model' is not <name>@<version>" ;;
+    esac
     ;;
   help | -h | --help)
     usage
@@ -1154,10 +1174,44 @@ secret() {
   say "it prints the secret's name and version only; a provider of --secret-scope $scope reads it at once, a member's secret reaches $secret_reader at the next apply"
 }
 
+# The gateway's probe (POST /probe) for each model of its GET /models, or for $probe_model; one line
+# per model. A model's name and version are a word each, without quotes or backslashes, as the case
+# above and the gateway's list give them.
+probe() {
+  if [ -n "$probe_model" ]; then
+    listed=$probe_model
+  else
+    models=$(curl -fsS --max-time 5 -H 'Content-Length: 0' "$gateway_url/models" 2> /dev/null) ||
+      fail "probe: the gateway does not answer GET $gateway_url/models"
+    listed=$(json '.models[] | "\(.name)@\(.version)"' "$models")
+    [ -n "$listed" ] || fail "probe: the gateway lists no model"
+  fi
+  probed=0
+  for entry in $listed; do
+    body="{\"model\": \"${entry%@*}\", \"version\": \"${entry##*@}\"}"
+    answer=$(curl -sS --max-time 150 -X POST "$gateway_url/probe" -H 'Content-Type: application/json' \
+      -d "$body" -w '\n%{http_code}' 2>&1) || {
+      echo "probe $entry: no answer: $answer"
+      probed=1
+      continue
+    }
+    status_code=$(printf '%s\n' "$answer" | tail -n 1)
+    text=$(printf '%s\n' "$answer" | sed '$d')
+    line=$(json '"status \(.status), " + (if .route then "route \(.route)" else "no route" end)
+      + (if .member then ", member \(.member)" else "" end)
+      + (if .duration_ms then ", \(.duration_ms) ms" else "" end)
+      + (if (.refusal // .error) then ", \(.refusal // .error)" else "" end)' "$text")
+    echo "probe $entry: ${line:-status $status_code, $text}"
+    case $status_code in 2??) ;; *) probed=1 ;; esac
+  done
+  return "$probed"
+}
+
 case $action in
   up) up ;;
   down) down ;;
   status) status ;;
   apply) apply ;;
   secret) secret ;;
+  probe) probe ;;
 esac

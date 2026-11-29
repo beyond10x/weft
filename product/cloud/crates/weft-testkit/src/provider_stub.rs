@@ -8,7 +8,9 @@
 //! "echo:<text of the last message>"}], "stop_reason": "end_turn", "usage": {"input_tokens":
 //! <bytes of the text of every message>, "output_tokens": <bytes of the output>}}`. A message's
 //! `content` is a string or a list of blocks, whose `text` blocks count. Without a credential, or
-//! with one a test made the stub refuse ([`Stub::rejecting`]), the answer is `401`, without either header or with a body that does not read `400`, in the API's
+//! with one a test made the stub refuse ([`Stub::rejecting`]), the answer is `401`, with one a test
+//! made the stub rate limit ([`Stub::limiting`]) `429` (`rate_limit_error`), without either header
+//! or with a body that does not read `400`, in the API's
 //! error shape `{"type": "error", "error": {"type", "message"}}`. Standard error gets one line per
 //! call that says whether a credential arrived and the token counts, never the credential, the
 //! input or the output.
@@ -30,6 +32,8 @@ pub struct Stub {
     seen: Mutex<Vec<String>>,
     calls: AtomicU64,
     rejected: Vec<String>,
+    limited: Vec<String>,
+    retry_after: Option<u64>,
 }
 
 fn api_error(status: u16, kind: &str, message: &str) -> Response {
@@ -64,6 +68,27 @@ impl Stub {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    /// A stub that answers `429` (`rate_limit_error`) to a call with one of `credentials`, as a
+    /// provider answers a credential over its rate limit, and as [`Stub::new`] with no delay to
+    /// any other.
+    pub fn limiting(credentials: &[&str]) -> Self {
+        Self {
+            limited: credentials
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// This stub with a `Retry-After: <seconds>` header on each `429` it answers; without it the
+    /// `429` carries no such header.
+    #[must_use]
+    pub fn retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
     }
 
     /// A stub that waits `delay` before each answer.
@@ -111,6 +136,14 @@ impl Stub {
         if self.rejected.iter().any(|rejected| rejected == credential) {
             eprintln!("invoke credential=rejected");
             return api_error(401, "authentication_error", "invalid credential");
+        }
+        if self.limited.iter().any(|limited| limited == credential) {
+            eprintln!("invoke credential=limited");
+            let answer = api_error(429, "rate_limit_error", "rate limited");
+            return match self.retry_after {
+                Some(seconds) => answer.with_header("Retry-After", &seconds.to_string()),
+                None => answer,
+            };
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let Some(messages) = body["messages"].as_array() else {

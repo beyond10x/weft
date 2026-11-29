@@ -1005,7 +1005,7 @@ pages:
         submit: {label: Rotate}
 
   # ── Model gateway (story console-model-gateway-page) ─────────────────────────────────────
-  # The formation model-gateway-host: its gateway (GET /models) and credential pool
+  # The formation model-gateway-host: its gateway (GET /models, GET /stats, POST /probe) and credential pool
   # (GET /views/Members, GET /views/Sessions) are services with HTTP answers of their own, not
   # views of the ESS model, so each section is a host slot (src/hosts/gateway.tsx). The console's
   # server reaches them at WEFT_GATEWAY_URL and WEFT_POOL_URL (build/services.ts); the providers
@@ -1030,7 +1030,12 @@ pages:
       - name: models
         title: Models
         host: GatewayModels
-        reason: "The models of the gateway's GET /models and the route each takes; no ESS view lists them"
+        reason: "The models of the gateway's GET /models and the route each takes, each with Send test request (the gateway's POST /probe, no ESS command); no ESS view lists them"
+        stands_in_for: none
+      - name: requests
+        title: Requests
+        host: GatewayRequests
+        reason: "The gateway's own counters (GET /stats: requests per minute, route and status class, in flight, time to first byte, the last requests), kept in its memory; no ESS view holds them"
         stands_in_for: none
       - name: capacity
         title: Capacity

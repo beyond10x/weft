@@ -3,8 +3,11 @@
 // src/model_gateway.rs and credential_pool.rs): the gateway `GET /models` with
 // `{"models": [{"name", "version", "upstream"}]}`, the pool `GET /views/Members`,
 // `GET /views/Sessions` and `GET /views/Capacity` with a JSON list of rows, timestamps in seconds
-// since the epoch; an older pool answers no `Capacity` (startOlderPoolStub). Every
-// other request answers 404 `{"error": "not_found"}`. Every request is kept. The rows are
+// since the epoch; an older pool answers no `Capacity` (startOlderPoolStub). The gateway answers
+// `GET /stats` with its recorded counters and `POST /probe` with the recorded probe of the model
+// its body names (story gateway-probe-and-counters), `404` with `model_unknown` for any other
+// model. Every other request answers 404 `{"error": "not_found"}`. Every request is kept, a POST
+// with its body. The rows are
 // invented and differ from the fixture rows (ui/fixtures/operator/hosts/ModelGateway.yaml); a
 // member names its secret by name, as the pool does, and no value of a secret is in any answer.
 // SECRET_VALUES are values a credential environment could hold; a test gives them to the
@@ -24,6 +27,44 @@ export const GATEWAY_MODELS = {
     { name: 'rec-local-chat', version: '3', upstream: 'local' },
     { name: 'rec-hosted-large', version: '7', upstream: 'hosted' },
   ],
+};
+
+/** 2026-11-29T08:00:00Z: the newest minute of the recorded counters. */
+export const STATS_MINUTE = 1795939200;
+
+const counts = (c2xx = 0, c4xx = 0, c429 = 0, c5xx = 0) => ({ '2xx': c2xx, '4xx': c4xx, '429': c429, '5xx': c5xx });
+
+/**
+ * The gateway's `GET /stats` (model_gateway.rs, `Stats::snapshot`): 15 minutes, oldest first, the
+ * newest with 2 hosted 2xx, 1 hosted 429 and 1 local 2xx, three minutes before it one hosted 5xx;
+ * one request in flight; the last requests newest first.
+ */
+export const GATEWAY_STATS = {
+  window_minutes: 15,
+  requests: Array.from({ length: 15 }, (_, i) => ({
+    minute: STATS_MINUTE - (14 - i) * 60,
+    local: i === 14 ? counts(1) : counts(),
+    hosted: i === 14 ? counts(2, 0, 1) : i === 11 ? counts(0, 0, 0, 1) : counts(),
+    none: counts(),
+  })),
+  by_status_class: { local: counts(1), hosted: counts(2, 0, 1, 1), none: counts() },
+  in_flight: 1,
+  queued: 0,
+  ttfb_ms_p50: 412,
+  ttfb_ms_p95: 1830,
+  recent: [
+    { at: STATS_MINUTE + 42, route: 'hosted', member: 'rec-member-9', model: 'rec-hosted-large@7', status: 429, attempts: 1, duration_ms: 95 },
+    { at: STATS_MINUTE + 31, route: 'local', member: null, model: 'rec-local-chat@3', status: 200, attempts: 1, duration_ms: 1830 },
+    { at: STATS_MINUTE + 20, route: 'hosted', member: 'rec-member-9', model: 'rec-hosted-large@7', status: 200, attempts: 2, duration_ms: 412 },
+    { at: STATS_MINUTE + 5, route: 'hosted', member: 'rec-member-9', model: 'rec-hosted-large@7', status: 200, attempts: 1, duration_ms: 380 },
+    { at: STATS_MINUTE - 170, route: 'hosted', member: 'rec-member-9', model: 'rec-hosted-large@7', status: 504, attempts: 1, duration_ms: 30000 },
+  ],
+};
+
+/** The gateway's answers to `POST /probe`, per `<name>@<version>`. */
+export const GATEWAY_PROBES: Record<string, Row & { status: number }> = {
+  'rec-hosted-large@7': { model: 'rec-hosted-large@7', route: 'hosted', status: 200, ttfb_ms: 388, member: 'rec-member-9', attempts: 1, duration_ms: 389, input_tokens: 24, output_tokens: 29 },
+  'rec-local-chat@3': { model: 'rec-local-chat@3', route: 'local', status: 200, ttfb_ms: 1204, attempts: 1, duration_ms: 1205, input_tokens: 24, output_tokens: 3 },
 };
 
 /** Members as the pool answers since cloudspec a910c53: with state, rejected_reason, rejected_at; provider_id since story provider-members-in-pool (rec-member-3 from a pool before it). */
@@ -66,6 +107,8 @@ export const SECRET_VALUES: Record<string, string> = {
 export interface SeenCall {
   method: string;
   path: string;
+  /** The body of a request that is not a GET. */
+  body?: string;
 }
 
 export interface ServiceStub {
@@ -74,17 +117,44 @@ export interface ServiceStub {
   close: () => Promise<void>;
 }
 
-function serve(routes: Record<string, unknown>): Promise<ServiceStub> {
+type Post = (body: string) => { status: number; body: unknown };
+
+/** The gateway's `POST /probe`: the recorded probe of the model, else `404` `model_unknown`. */
+const probe: Post = (text) => {
+  let input: { model?: unknown; version?: unknown } = {};
+  try {
+    input = JSON.parse(text);
+  } catch {
+    return { status: 400, body: { error: 'bad_request' } };
+  }
+  if (typeof input.model !== 'string' || typeof input.version !== 'string') return { status: 400, body: { error: 'bad_request' } };
+  const model = `${input.model}@${input.version}`;
+  const known = GATEWAY_PROBES[model];
+  return known ? { status: 200, body: known } : { status: 404, body: { model, status: 404, refusal: 'model_unknown', attempts: 0, ttfb_ms: 1, duration_ms: 1 } };
+};
+
+function serve(routes: Record<string, unknown>, posts: Record<string, Post> = {}): Promise<ServiceStub> {
   const seen: SeenCall[] = [];
   const server = createServer((req, res) => {
     const path = new URL(req.url ?? '/', 'http://stub').pathname;
-    seen.push({ method: req.method ?? 'GET', path });
-    const body = req.method === 'GET' ? routes[path] : undefined;
-    if (body === undefined) {
-      res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'not_found' }));
-      return;
-    }
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    const method = req.method ?? 'GET';
+    let text = '';
+    req.on('data', (chunk) => { text += String(chunk); });
+    req.on('end', () => {
+      seen.push(method === 'GET' ? { method, path } : { method, path, body: text });
+      const post = method === 'POST' ? posts[path] : undefined;
+      if (post) {
+        const answer = post(text);
+        res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify(answer.body));
+        return;
+      }
+      const body = method === 'GET' ? routes[path] : undefined;
+      if (body === undefined) {
+        res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'not_found' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    });
   });
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
@@ -95,7 +165,7 @@ function serve(routes: Record<string, unknown>): Promise<ServiceStub> {
 }
 
 /** The recorded gateway on a free loopback port. */
-export const startGatewayStub = (): Promise<ServiceStub> => serve({ '/models': GATEWAY_MODELS });
+export const startGatewayStub = (): Promise<ServiceStub> => serve({ '/models': GATEWAY_MODELS, '/stats': GATEWAY_STATS }, { '/probe': probe });
 
 /** The recorded credential pool on a free loopback port. */
 export const startPoolStub = (): Promise<ServiceStub> => serve({ '/views/Members': POOL_MEMBERS, '/views/Sessions': POOL_SESSIONS, '/views/Capacity': POOL_CAPACITY });

@@ -11,18 +11,23 @@
 // and rejected_reason, a session its ended_reason, and the capacity comes from the pool's view
 // Capacity (computed from Members for an older pool that answers it 404). A member shows the
 // provider that contributed it (provider_id, story provider-members-in-pool), — for none.
+//
+// Story gateway-probe-and-counters: each model has "Send test request", a POST to the gateway's
+// /probe through the console's server (the only POST it forwards); the section Requests reads the
+// gateway's GET /stats, again after each probe. In fixture mode the probe answers come from the
+// fixture's `gateway.probes`, per <name>@<version>.
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useApp } from '../renderer/runtime.tsx';
 import type { HostComponent } from '../renderer/runtime.tsx';
 import { callerHeader, readLiveConfig } from '../renderer/live.ts';
-import { Badge, EmptyState, ScrollRegion, Skeleton } from '../ui/kit.tsx';
+import { Badge, Button, EmptyState, ScrollRegion, Skeleton } from '../ui/kit.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import * as fmt from '../renderer/format.ts';
 import type { Json } from '../renderer/types.ts';
-import { SERVICES_CONFIG_ID, capacity, capacityOfView, curlRequest, epochIso, epochText, memberStatus, modelKey, parseServices, routeOf, rowsOf, sessionStatus } from './gateway-data.ts';
-import type { CapacityRow, CapacityViewRow, GatewayModel, Member, ServicesConfig, Session } from './gateway-data.ts';
+import { SERVICES_CONFIG_ID, STATUS_CLASSES, capacity, capacityOfView, clockText, curlRequest, epochIso, epochText, memberStatus, minuteRows, modelKey, parseServices, probeBody, probeText, routeOf, rowsOf, sessionStatus, statsOf } from './gateway-data.ts';
+import type { CapacityRow, CapacityViewRow, GatewayModel, Member, MinuteRow, ProbeAnswer, RecentRequest, ServicesConfig, Session, StatRoute, StatusClass } from './gateway-data.ts';
 
 type Part = 'gateway' | 'pool' | 'control';
 
@@ -70,8 +75,8 @@ function readServices(): ServicesConfig | undefined {
   return parseServices(document.getElementById(SERVICES_CONFIG_ID)?.textContent);
 }
 
-/** The answer of `part` to `GET <path>`: from the fixture in fixture mode, else through the console's server. */
-function useAnswer(part: Part, path: string): Answer {
+/** The answer of `part` to `GET <path>`: from the fixture in fixture mode, else through the console's server; asked again when `round` changes. */
+function useAnswer(part: Part, path: string, round = 0): Answer {
   const app = useApp();
   const services = useMemo(readServices, []);
   const fixture = !app.live && !services;
@@ -102,7 +107,7 @@ function useAnswer(part: Part, path: string): Answer {
       setAnswer(r.ok ? { state: 'ready', address: request.address, body: r.body } : { state: 'failed', address: request.address, status: r.status, unreachable: r.unreachable, detail: r.detail });
     });
     return () => { on = false; };
-  }, [fixtureAnswer, request]);
+  }, [fixtureAnswer, request, round]);
   return answer;
 }
 
@@ -216,6 +221,7 @@ const GatewayModels: HostComponent = () => {
   const columns: Column<GatewayModel>[] = [
     { label: 'Model', cell: (m) => mono(modelKey(m)) },
     { label: 'Route', cell: (m) => { const r = routeOf(m, members); return r ? <Badge tone={r === 'local' ? 'info' : 'neutral'}>{ROUTE_TEXT[r]}</Badge> : <span className="muted">Not stated</span>; } },
+    { label: 'Test', cell: (m) => <ProbeAction model={m} /> },
   ];
   return (
     <Answered part="gateway" path="/models" answer={answer}>
@@ -344,6 +350,123 @@ const GatewayProviders: HostComponent = () => {
   );
 };
 
+
+/** Called after each probe: the Requests section reads the counters again. */
+const probeListeners = new Set<() => void>();
+
+type Probe = { kind: 'idle' } | { kind: 'sending' } | { kind: 'done'; answer: ProbeAnswer } | { kind: 'failed'; text: string };
+
+/**
+ * "Send test request" for one model: `POST /probe` through the console's server (the only POST it
+ * forwards, build/services.ts); in fixture mode the recorded answer of the fixture's `probes`. The
+ * answer shows beside the button in a status region.
+ */
+function ProbeAction({ model }: { model: GatewayModel }) {
+  const app = useApp();
+  const services = useMemo(readServices, []);
+  const fixture = !app.live && !services;
+  const [probe, setProbe] = useState<Probe>({ kind: 'idle' });
+  const key = modelKey(model);
+  const send = async () => {
+    if (fixture) {
+      const recorded = app.bundle.hosts?.ModelGateway?.gateway?.probes?.[key];
+      setProbe(recorded && typeof recorded.status === 'number' ? { kind: 'done', answer: recorded } : { kind: 'failed', text: `No fixture answers POST /probe for ${key}.` });
+      return;
+    }
+    const gateway = services?.gateway;
+    if (!gateway) {
+      setProbe({ kind: 'failed', text: `${PART_NAME.gateway} has no address: start the console's server with ${PART_VARIABLE.gateway}.` });
+      return;
+    }
+    setProbe({ kind: 'sending' });
+    try {
+      const res = await fetch(`${gateway.base}probe`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: probeBody(model) });
+      const text = await res.text();
+      let body: Json;
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = undefined;
+      }
+      if (body && typeof body === 'object' && !Array.isArray(body)) setProbe({ kind: 'done', answer: { ...body, status: typeof body.status === 'number' ? body.status : res.status } });
+      else setProbe({ kind: 'failed', text: `${PART_NAME.gateway} at ${gateway.address} answered ${res.status}${text.trim() ? `: ${text.trim().slice(0, 200)}` : ''}` });
+    } catch {
+      setProbe({ kind: 'failed', text: `${PART_NAME.gateway} at ${gateway.address} is unreachable` });
+    }
+    for (const listener of probeListeners) listener();
+  };
+  const tone = probe.kind === 'done' ? (probe.answer.status >= 200 && probe.answer.status < 300 ? 'gw-probe-ok' : 'gw-probe-bad') : probe.kind === 'failed' ? 'gw-probe-bad' : '';
+  return (
+    <div className="gw-probe">
+      <Button size="sm" onClick={send} disabled={probe.kind === 'sending'} label={`Send test request to ${key}`}>Send test request</Button>
+      <p role="status" className={`gw-probe-answer ${tone}`.trim()}>
+        {probe.kind === 'done' ? probeText(probe.answer) : probe.kind === 'sending' ? 'Sending…' : probe.kind === 'failed' ? probe.text : ''}
+      </p>
+    </div>
+  );
+}
+
+const CLASS_LABEL: Record<StatusClass, string> = { '2xx': '2xx', '4xx': '4xx', '429': '429', '5xx': '5xx' };
+const STAT_ROUTE_TEXT: Record<StatRoute, string> = { local: ROUTE_TEXT.local, hosted: ROUTE_TEXT.hosted, none: 'No route' };
+const ms = (v: number | null) => (v === null ? '—' : `${fmt.number(v)} ms`);
+
+/**
+ * The gateway's requests from its `GET /stats`: in flight, queued (the gateway has no queue),
+ * the time to first byte p50 and p95 over the last 15 minutes, the requests per minute per route
+ * and status class, and the last requests. Read again after each probe and on Refresh.
+ */
+const GatewayRequests: HostComponent = () => {
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    const listener = () => setRound((r) => r + 1);
+    probeListeners.add(listener);
+    return () => { probeListeners.delete(listener); };
+  }, []);
+  const answer = useAnswer('gateway', '/stats', round);
+  const minuteColumns: Column<MinuteRow>[] = [
+    { label: 'Minute', cell: (r) => <When at={r.minute} /> },
+    { label: 'Route', cell: (r) => STAT_ROUTE_TEXT[r.route] },
+    ...STATUS_CLASSES.map((c): Column<MinuteRow> => ({ label: CLASS_LABEL[c], cell: (r) => fmt.number(r[c]), num: true })),
+  ];
+  const recentColumns: Column<RecentRequest>[] = [
+    { label: 'Time', cell: (r) => { const iso = epochIso(r.at); return iso ? <time dateTime={iso} title={iso}>{clockText(r.at)}</time> : <span className="muted">—</span>; } },
+    { label: 'Route', cell: (r) => (r.route ? STAT_ROUTE_TEXT[r.route as StatRoute] ?? r.route : <span className="muted">No route</span>) },
+    { label: 'Member', cell: (r) => mono(r.member) },
+    { label: 'Model', cell: (r) => mono(r.model) },
+    { label: 'Status', cell: (r) => <Badge tone={r.status >= 200 && r.status < 300 ? 'success' : r.status === 429 ? 'warning' : 'danger'}>{String(r.status)}</Badge> },
+    { label: 'Attempts', cell: (r) => fmt.number(r.attempts), num: true },
+    { label: 'Duration', cell: (r) => ms(r.duration_ms), num: true },
+  ];
+  return (
+    <Answered part="gateway" path="/stats" answer={answer}>
+      {(body) => {
+        const stats = statsOf(body);
+        if (!stats) return <EmptyState message="The gateway's answer to GET /stats holds no counters." />;
+        const rows = minuteRows(stats);
+        return (
+          <div className="gw-use">
+            <dl className="props">
+              <div className="prop"><dt>In flight</dt><dd>{fmt.number(stats.inFlight)}</dd></div>
+              <div className="prop"><dt>Queued</dt><dd>{fmt.number(stats.queued)}</dd></div>
+              <div className="prop"><dt>Time to first byte p50</dt><dd>{ms(stats.p50)}</dd></div>
+              <div className="prop"><dt>Time to first byte p95</dt><dd>{ms(stats.p95)}</dd></div>
+            </dl>
+            {rows.length
+              ? <RowsTable label="Requests per minute" columns={minuteColumns} rows={rows} rowKey={(r) => `${r.minute}-${r.route}`} />
+              : <EmptyState message={`No request in the last ${stats.windowMinutes || 15} minutes.`} />}
+            {stats.recent.length
+              ? <RowsTable label="Recent requests" columns={recentColumns} rows={stats.recent} rowKey={(r) => `${r.at}-${stats.recent.indexOf(r)}`} />
+              : <EmptyState message="The gateway has answered no request since it started." />}
+            <div>
+              <Button size="sm" onClick={() => setRound((r) => r + 1)}>Refresh</Button>
+            </div>
+          </div>
+        );
+      }}
+    </Answered>
+  );
+};
+
 export const gatewayHosts: Record<string, HostComponent> = {
   GatewayUse,
   GatewayModels,
@@ -351,4 +474,5 @@ export const gatewayHosts: Record<string, HostComponent> = {
   PoolMembers,
   PoolSessions,
   GatewayProviders,
+  GatewayRequests,
 };
