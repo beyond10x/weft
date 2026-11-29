@@ -1,18 +1,22 @@
 //! The Claude adapter (`story:provider-claude-adapter`): `contributes: [credentials]`,
 //! `[offerings]` or both; `machines` is refused by name at parse.
 //!
-//! - `credentials`: each entry of `settings.members` (`{secret, model, cap}`) is a member of the
-//!   credential pool, named by its secret. Its state follows its own secret only (the registry,
-//!   [`super::Registry::refresh`]); no call checks a member's credential.
+//! - `credentials`: each entry of `settings.members` (`{secret, model, cap}` or `{secret, models,
+//!   cap}`) is a member of the credential pool for each model it names: with `model` one member
+//!   named by its secret, with `models` (a non-empty list) one member per model, named
+//!   `<secret>.<model>` (`story:claude-provider-via-cli`). Its state follows its own secret only
+//!   (the registry, [`super::Registry::refresh`]); no call checks a member's credential. The model
+//!   gateway calls a member by running the Claude Code CLI, `settings.cli`.
 //! - `offerings`: the hosted API's models, each a `model_endpoint` offering the gateway may route
 //!   to. The check is `GET <base_url>/v1/models` with the provider's own secret as the header
 //!   `x-api-key` and the header `anthropic-version` ([`API_VERSION`]); a `401` or `403` is
 //!   [`Failure::CredentialRefused`]. Each entry of the answer's `data` is one offering: `id` as its
 //!   id, `display_name` as its name.
 //!
-//! Settings: `base_url` (default [`DEFAULT_BASE_URL`]; tests point it at a stub on loopback) and
-//! `members` (required with `credentials`, refused without). A member's secret is a name, never a
-//! value, and is unique in the entry.
+//! Settings: `base_url` (default [`DEFAULT_BASE_URL`]; tests point it at a stub on loopback),
+//! `cli` (the Claude Code CLI the model gateway runs for a member, default [`DEFAULT_CLI`], looked
+//! up on the gateway's `PATH`) and `members` (required with `credentials`, refused without). A
+//! member's secret is a name, never a value, and is unique in the entry.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -39,12 +43,18 @@ pub const API_VERSION: &str = "2023-06-01";
 /// The path of the check and of the offerings.
 pub const MODELS: &str = "/v1/models";
 
+/// The Claude Code CLI the model gateway runs when `settings.cli` names none: `claude` on its
+/// `PATH`.
+pub const DEFAULT_CLI: &str = "claude";
+
 /// The settings of a Claude entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     /// Where the calls go.
     pub base_url: String,
-    /// The members of `credentials`, in the config's order.
+    /// The Claude Code CLI the model gateway runs for a member.
+    pub cli: String,
+    /// The members of `credentials`, in the config's order, one per model a member names.
     pub members: Vec<MemberConfig>,
 }
 
@@ -53,16 +63,18 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// A key other than `base_url` and `members`; a `base_url` that is not an `http://` or
-    /// `https://` URL; `members` missing or empty with `credentials`, or given without it; a
-    /// member that is not an object of a non-empty `secret` and `model` and a positive `cap`, has
-    /// another key, or names a secret an earlier member names.
+    /// A key other than `base_url`, `cli` and `members`; a `base_url` that is not an `http://` or
+    /// `https://` URL; a `cli` that is not a non-empty string; `members` missing or empty with
+    /// `credentials`, or given without it; a member that is not an object of a non-empty
+    /// `secret`, either a non-empty `model` or a non-empty list `models` of distinct non-empty
+    /// models, and a positive `cap`, has another key, or names a secret an earlier member names.
     pub fn read(
         entry: usize,
         settings: &Map<String, Value>,
         contributes: &[Contribution],
     ) -> Result<Self, ConfigError> {
         let mut base_url = DEFAULT_BASE_URL.to_owned();
+        let mut cli = DEFAULT_CLI.to_owned();
         let mut members = None;
         for (key, value) in settings {
             match key.as_str() {
@@ -79,12 +91,25 @@ impl Settings {
                         })?
                         .to_owned();
                 }
+                "cli" => {
+                    cli = value
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .ok_or_else(|| {
+                            ConfigError::field(
+                                entry,
+                                "settings.cli",
+                                "a non-empty string: the Claude Code CLI",
+                            )
+                        })?
+                        .to_owned();
+                }
                 "members" => members = Some(read_members(entry, value)?),
                 other => {
                     return Err(ConfigError::field(
                         entry,
                         format!("settings.{other}"),
-                        "not a setting of claude (base_url, members)",
+                        "not a setting of claude (base_url, cli, members)",
                     ));
                 }
             }
@@ -108,7 +133,11 @@ impl Settings {
             }
             (false, None) => Vec::new(),
         };
-        Ok(Self { base_url, members })
+        Ok(Self {
+            base_url,
+            cli,
+            members,
+        })
     }
 }
 
@@ -124,17 +153,17 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
             ConfigError::field(
                 entry,
                 format!("settings.members[{at}]"),
-                "an object of secret, model and cap",
+                "an object of secret, model (or models) and cap",
             )
         })?;
         if let Some(key) = object
             .keys()
-            .find(|key| !["secret", "model", "cap"].contains(&key.as_str()))
+            .find(|key| !["secret", "model", "models", "cap"].contains(&key.as_str()))
         {
             return Err(ConfigError::field(
                 entry,
                 field(key),
-                "not a field of a member (secret, model, cap)",
+                "not a field of a member (secret, model, models, cap)",
             ));
         }
         let text = |name: &str| {
@@ -148,7 +177,49 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
                 })
         };
         let secret = text("secret")?;
-        let model = text("model")?;
+        // `model`: one member named by its secret; `models`: one member per model, named
+        // `<secret>.<model>`.
+        let served: Vec<(String, String)> = match (object.get("model"), object.get("models")) {
+            (Some(_), Some(_)) => {
+                return Err(ConfigError::field(
+                    entry,
+                    field("models"),
+                    "either model or models, not both",
+                ));
+            }
+            (_, Some(models)) => {
+                let models = models
+                    .as_array()
+                    .filter(|models| !models.is_empty())
+                    .ok_or_else(|| {
+                        ConfigError::field(entry, field("models"), "a non-empty list of models")
+                    })?;
+                let mut seen = HashSet::new();
+                let mut served = Vec::with_capacity(models.len());
+                for (index, model) in models.iter().enumerate() {
+                    let model = model
+                        .as_str()
+                        .filter(|model| !model.is_empty())
+                        .ok_or_else(|| {
+                            ConfigError::field(
+                                entry,
+                                field(&format!("models[{index}]")),
+                                "a non-empty string",
+                            )
+                        })?;
+                    if !seen.insert(model) {
+                        return Err(ConfigError::field(
+                            entry,
+                            field(&format!("models[{index}]")),
+                            format!("`{model}` is named twice"),
+                        ));
+                    }
+                    served.push((format!("{secret}.{model}"), model.to_owned()));
+                }
+                served
+            }
+            (_, None) => vec![(secret.clone(), text("model")?)],
+        };
         let cap = object
             .get("cap")
             .and_then(Value::as_u64)
@@ -163,12 +234,14 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
                 format!("`{secret}` is named twice"),
             ));
         }
-        members.push(MemberConfig {
-            member_id: secret.clone(),
-            secret,
-            model,
-            cap,
-        });
+        for (member_id, model) in served {
+            members.push(MemberConfig {
+                member_id,
+                secret: secret.clone(),
+                model,
+                cap,
+            });
+        }
     }
     Ok(members)
 }

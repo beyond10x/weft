@@ -51,23 +51,32 @@
 //! a granted secret there at the start, `story:local-weft-secret-delivery`). A variable that is
 //! unset or empty is no credential: the invocation answers `credential_missing` with the secret
 //! and the variable, before `CountSession` and without calling the provider;
-//! `CountSession` counts the bound session; the provider is called as the Anthropic Messages API,
-//! `POST <provider>/v1/messages` with `Authorization: Bearer <credential>`, `anthropic-version:
-//! 2023-06-01`, `anthropic-beta: oauth-2025-04-20` and `{"model": <name>, "max_tokens",
-//! "messages"}` (an `input` text becomes one user message); the output is the text of the answer's
-//! `text` blocks, the token counts its `usage.input_tokens` and `usage.output_tokens`. After the
+//! `CountSession` counts the bound session; the provider is called (a member of a claude provider
+//! through the Claude Code CLI, below; a member without a provider at `--provider`) as the
+//! Anthropic Messages API, `POST <provider>/v1/messages` with `Authorization: Bearer
+//! <credential>`, `anthropic-version: 2023-06-01`, `anthropic-beta: oauth-2025-04-20` and
+//! `{"model": <name>, "max_tokens", "messages"}` (an `input` text becomes one user message); the
+//! output is the text of the answer's `text` blocks, the token counts its `usage.input_tokens` and
+//! `usage.output_tokens`. After the
 //! provider's answer the gateway ends the session (`EndSession` with the invocation's tokens and
 //! one invocation), which lowers the member's `live` by one and its `remaining` by those tokens; a
 //! provider call that failed or timed out ends the session too, with no tokens, so the member's
 //! `live` does not stay raised. `cap` therefore bounds a member's sessions at one time, not its
 //! invocations.
 //!
-//! The provider called (`story:provider-members-in-pool`): a member whose row names a
-//! `provider_id` is called at that provider's endpoint from `--providers <file>`, the control
-//! host's providers file (claude: `settings.base_url`, default `https://api.anthropic.com`, over
-//! https), the same Messages API call; a member without one at `--provider`. A `provider_id` the
-//! file gives no claude endpoint answers `provider_failed`, before the credential is read and the
-//! session counted.
+//! The provider called (`story:provider-members-in-pool`, `story:claude-provider-via-cli`): a
+//! member whose row names a `provider_id` of a claude provider of `--providers <file>`, the
+//! control host's providers file, is called by running that provider's Claude Code CLI
+//! (`settings.cli`, default `claude` on the gateway's `PATH`) headless, as [`call_cli`] has it:
+//! `claude -p --output-format json --model <name> --no-session-persistence --tools ""
+//! --strict-mcp-config --setting-sources "" --disable-slash-commands`, the member's credential in
+//! `CLAUDE_CODE_OAUTH_TOKEN`, the prompt on standard input, in an empty directory of its own, with
+//! no system prompt of weft's own; the output is the JSON result's `result`, the token counts its
+//! `usage.input_tokens` and `usage.output_tokens`. A member without a `provider_id` is called at
+//! `--provider`. A `provider_id` the file gives no claude CLI answers `provider_failed`, before the
+//! credential is read and the session counted. The CLI's error after the API refused the
+//! credential (`401`, `403`) counts as the provider's `401`, after a limit (`429`) as its `429`
+//! without `Retry-After` ([`cli_outcome`]).
 //!
 //! A provider that answers `401` or `403` refused the member's credential (cloudspec a910c53,
 //! `story:credential-member-state`): the gateway sends `RecordCredentialRejected {member_id,
@@ -138,8 +147,8 @@ pub struct Config {
     pub pool: String,
     /// The provider's base URL, for a member without a provider.
     pub provider: String,
-    /// The base URL of each provider of `--providers` that the gateway calls, by provider id: the
-    /// claude providers' endpoints ([`provider_routes`]).
+    /// The Claude Code CLI the gateway runs for a member of each provider of `--providers` that it
+    /// calls, by provider id: the claude providers' `settings.cli` ([`provider_routes`]).
     pub providers: BTreeMap<String, String>,
     /// The local model runtime's base URL.
     pub local: Option<String>,
@@ -497,7 +506,7 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
             .as_str()
             .ok_or_else(|| error(502, "pool_failed"))?
             .to_string();
-        let endpoint = endpoint_of(config, row, &session_id, &member_id)?;
+        let upstream = upstream_of(config, row, &session_id, &member_id)?;
         let variable = variable_of(&secret);
         let Some(credential) = std::env::var_os(&variable)
             .and_then(|value| value.into_string().ok())
@@ -519,7 +528,12 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
         )?;
 
         trace.attempt();
-        let provider_answer = call_provider(config, endpoint, &credential, &provider_body);
+        let provider_answer = match upstream {
+            Upstream::Http(endpoint) => {
+                call_provider(config, endpoint, &credential, &provider_body)
+            }
+            Upstream::Cli(program) => call_cli(config, program, &credential, name, &messages),
+        };
         trace.answered();
         let called = match provider_answer {
             Err(Failed::Rejected(reason)) => {
@@ -638,26 +652,35 @@ pub fn listed_model(model: &str) -> String {
     }
 }
 
-/// The base URL the gateway calls for the member of `row`: its provider's endpoint when it names
-/// one, else `--provider`.
+/// What the gateway calls for a member.
+#[derive(Debug, Clone, Copy)]
+enum Upstream<'a> {
+    /// The Messages API at this base URL (`--provider`, for a member without a provider).
+    Http(&'a str),
+    /// The Claude Code CLI at this path ([`call_cli`], for a member of a claude provider).
+    Cli(&'a str),
+}
+
+/// What the gateway calls for the member of `row`: its provider's CLI when it names a provider,
+/// else the Messages API at `--provider`.
 ///
 /// # Errors
 ///
-/// `provider_failed` for a provider `--providers` gives no endpoint of, before any credential is
-/// read or the session counted.
-fn endpoint_of<'a>(
+/// `provider_failed` for a provider `--providers` gives no CLI of, before any credential is read
+/// or the session counted.
+fn upstream_of<'a>(
     config: &'a Config,
     row: &Value,
     session_id: &str,
     member_id: &str,
-) -> Result<&'a str, Response> {
+) -> Result<Upstream<'a>, Response> {
     let Some(provider_id) = row["provider_id"].as_str() else {
-        return Ok(&config.provider);
+        return Ok(Upstream::Http(&config.provider));
     };
     config
         .providers
         .get(provider_id)
-        .map(String::as_str)
+        .map(|program| Upstream::Cli(program))
         .ok_or_else(|| {
             eprintln!(
                 "provider_unknown session={session_id} member={member_id} provider={provider_id}"
@@ -666,14 +689,20 @@ fn endpoint_of<'a>(
         })
 }
 
-/// The routes of the providers of a providers file ([`crate::providers_file`]): the endpoint of
-/// each provider whose adapter is `claude` (the Messages API), by provider id. A provider of
-/// another adapter gets none: the gateway does not speak its API.
+/// The routes of the providers of a providers file ([`crate::providers_file`]): the Claude Code
+/// CLI of each provider whose adapter is `claude` (its `settings.cli`), by provider id. A provider
+/// of another adapter gets none: the gateway does not speak its API.
 pub fn provider_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, String> {
     providers
         .iter()
         .filter(|provider| provider.adapter == claude::ADAPTER)
-        .map(|provider| (provider.provider_id.clone(), provider.endpoint.clone()))
+        .map(|provider| {
+            let cli = provider
+                .cli
+                .clone()
+                .unwrap_or_else(|| claude::DEFAULT_CLI.to_string());
+            (provider.provider_id.clone(), cli)
+        })
         .collect()
 }
 
@@ -781,8 +810,15 @@ enum Failed {
 fn rejection_reason(body: &[u8]) -> &'static str {
     let message = serde_json::from_slice::<Value>(body)
         .ok()
-        .and_then(|body| body["error"]["message"].as_str().map(str::to_lowercase))
+        .and_then(|body| body["error"]["message"].as_str().map(str::to_owned))
         .unwrap_or_default();
+    reason_of(&message)
+}
+
+/// The rejection reason a refusal's message says: `expired` or `revoked` when it says so, else
+/// `unauthorized`. The message is read, never logged.
+fn reason_of(message: &str) -> &'static str {
+    let message = message.to_lowercase();
     if message.contains("expired") {
         "expired"
     } else if message.contains("revoked") {
@@ -798,11 +834,20 @@ fn rejection_reason(body: &[u8]) -> &'static str {
 fn error_type(body: &[u8]) -> String {
     serde_json::from_slice::<Value>(body)
         .ok()
-        .and_then(|body| body["error"]["type"].as_str().map(str::to_owned))
-        .filter(|kind| {
-            kind.len() <= 64 && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
+        .and_then(|body| identifier(&body["error"]["type"]))
         .unwrap_or_else(|| "-".to_owned())
+}
+
+/// `value` when it is a word that may be logged (at most 64 ASCII letters, digits and `_`).
+fn identifier(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|kind| {
+            !kind.is_empty()
+                && kind.len() <= 64
+                && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .map(str::to_owned)
 }
 
 /// The seconds of a provider answer's `Retry-After` header; [`DEFAULT_RETRY_AFTER_SECONDS`] when
@@ -879,6 +924,260 @@ fn call_provider(
     }
 }
 
+/// The CLI's variable for an OAuth token, the one a subscription's setup-token goes in.
+const CLI_TOKEN_VARIABLE: &str = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/// The gateway's environment variables the CLI is given as they are: the program lookup, the
+/// locale, the time zone, and a proxy with its certificates. No other variable of the gateway
+/// reaches it: no `ANTHROPIC_API_KEY`, no other member's credential, no `HOME` of the gateway's
+/// user.
+const CLI_KEPT_VARIABLES: [&str; 13] = [
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TZ",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+];
+
+/// The arguments the CLI runs with for `model`: headless (`-p`), one JSON result, the model, no
+/// session written to disk, no built-in tool (`--tools ""`), no MCP server (`--strict-mcp-config`
+/// without `--mcp-config`), no settings file of the user, the project or the directory
+/// (`--setting-sources ""`), no skill or command. No system prompt of weft's own.
+pub fn cli_args(model: &str) -> [&str; 12] {
+    [
+        "-p",
+        "--output-format",
+        "json",
+        "--model",
+        model,
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--setting-sources",
+        "",
+        "--disable-slash-commands",
+    ]
+}
+
+/// The prompt of `messages`: the text of each message ([`text_of`]), those that have any joined
+/// by a blank line. An `input` text is one message, so it is the prompt as it is.
+fn prompt_of(messages: &Value) -> String {
+    messages
+        .as_array()
+        .map(|messages| {
+            messages
+                .iter()
+                .map(|message| text_of(&message["content"]))
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_default()
+}
+
+/// The empty working directory of one run of the CLI, mode 0700 under the gateway's temporary
+/// directory, also its `HOME`; removed with what the CLI wrote into it when dropped.
+struct CliDir(std::path::PathBuf);
+
+impl CliDir {
+    fn new() -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "weft-gateway-cli-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        // A directory left by an earlier gateway of the same process id is not this run's.
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self(path))
+    }
+}
+
+impl Drop for CliDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Calls `model` for a member of a claude provider by running the Claude Code CLI `program`
+/// (`story:claude-provider-via-cli`): [`cli_args`], the member's `credential` in
+/// [`CLI_TOKEN_VARIABLE`], the prompt ([`prompt_of`]) on standard input, the variables of
+/// [`CLI_KEPT_VARIABLES`] and no other of the gateway's, in an empty directory of its own
+/// ([`CliDir`]). The CLI's standard error is not read; its output is never logged. The CLI has no
+/// output token bound, so an invocation's `max_tokens` does not reach it.
+///
+/// The answer is the JSON result the CLI prints ([`cli_outcome`]). A CLI that does not start or
+/// prints no JSON object fails `provider_failed`; one that has not ended within `--timeout-ms` is
+/// killed and answers `504` `timeout`.
+fn call_cli(
+    config: &Config,
+    program: &str,
+    credential: &str,
+    model: &str,
+    messages: &Value,
+) -> Result<(String, i64, i64), Failed> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    let failed = || Failed::Answer(error(502, "provider_failed"));
+    let dir = CliDir::new().map_err(|failure| {
+        eprintln!(
+            "provider_failed error=cli_directory kind={:?}",
+            failure.kind()
+        );
+        failed()
+    })?;
+    let mut command = Command::new(program);
+    command
+        .args(cli_args(model))
+        .current_dir(&dir.0)
+        .env_clear();
+    for name in CLI_KEPT_VARIABLES {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("HOME", &dir.0)
+        .env(CLI_TOKEN_VARIABLE, credential)
+        .env("DISABLE_AUTOUPDATER", "1")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let deadline = Instant::now() + config.timeout;
+    let mut child = command.spawn().map_err(|failure| {
+        eprintln!(
+            "provider_failed error=cli_not_started kind={:?}",
+            failure.kind()
+        );
+        failed()
+    })?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let prompt = prompt_of(messages).into_bytes();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&prompt);
+        });
+    }
+    let (send, received) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let _ = stdout.read_to_end(&mut out);
+            let _ = send.send(out);
+        });
+    }
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            waited => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match waited {
+                    Ok(_) => {
+                        eprintln!("provider_timeout error=cli_timeout");
+                        Failed::Answer(refusal(504, "timeout"))
+                    }
+                    Err(failure) => {
+                        eprintln!("provider_failed error=cli_wait kind={:?}", failure.kind());
+                        failed()
+                    }
+                });
+            }
+        }
+    };
+    let exit = status
+        .code()
+        .map_or_else(|| "signal".to_owned(), |code| code.to_string());
+    // A process the CLI started may hold its output open after it ended: wait for the rest of the
+    // timeout at most.
+    let wait = deadline
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(100));
+    let out = received.recv_timeout(wait).unwrap_or_default();
+    let text = String::from_utf8_lossy(&out);
+    let answer = serde_json::from_str::<Value>(text.trim())
+        .ok()
+        .or_else(|| {
+            text.lines()
+                .rev()
+                .find(|line| !line.trim().is_empty())
+                .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        })
+        .filter(Value::is_object);
+    let Some(answer) = answer else {
+        eprintln!("provider_failed exit={exit} error_type=-");
+        return Err(failed());
+    };
+    cli_outcome(&answer, &exit)
+}
+
+/// The outcome of the CLI's JSON result (`claude -p --output-format json`: `type` `result`,
+/// `subtype`, `is_error`, `result`, `usage`, and after an API error `api_error_status` and
+/// `api_error_type`).
+///
+/// - `is_error` false and `subtype` `success`: the `result` text and `usage.input_tokens` and
+///   `usage.output_tokens`.
+/// - An error with `api_error_status` `401` or `403`, or `api_error_type` `authentication_error`
+///   or `permission_error`, or with no status a `result` that says the credential is not taken
+///   (`invalid api key`, `please run /login`, `not logged in`): [`Failed::Rejected`], the reason
+///   from the `result` text ([`reason_of`]).
+/// - An error with `api_error_status` `429`, `api_error_type` `rate_limit_error`, or a `result`
+///   that says `usage limit reached`: [`Failed::Limited`] for
+///   [`DEFAULT_RETRY_AFTER_SECONDS`] (the CLI gives no `Retry-After`), logged `provider_limited`
+///   with the error's type.
+/// - Anything else fails `provider_failed`, logged with the exit, the status and the error's type
+///   (`api_error_type`, else `subtype`), never the `result` text.
+fn cli_outcome(answer: &Value, exit: &str) -> Result<(String, i64, i64), Failed> {
+    let failed = || Failed::Answer(error(502, "provider_failed"));
+    let is_error = answer["is_error"].as_bool() != Some(false) || answer["subtype"] != "success";
+    if !is_error {
+        if let (Some(output), Some(input_tokens), Some(output_tokens)) = (
+            answer["result"].as_str(),
+            answer["usage"]["input_tokens"].as_i64(),
+            answer["usage"]["output_tokens"].as_i64(),
+        ) {
+            return Ok((output.to_owned(), input_tokens, output_tokens));
+        }
+        eprintln!("provider_failed exit={exit} error_type=no_result");
+        return Err(failed());
+    }
+    let status = answer["api_error_status"].as_u64();
+    let kind = identifier(&answer["api_error_type"])
+        .or_else(|| identifier(&answer["subtype"]))
+        .unwrap_or_else(|| "-".to_owned());
+    let text = answer["result"].as_str().unwrap_or_default().to_lowercase();
+    let refused_text = status.is_none()
+        && ["invalid api key", "please run /login", "not logged in"]
+            .iter()
+            .any(|words| text.contains(words));
+    if matches!(status, Some(401 | 403))
+        || matches!(kind.as_str(), "authentication_error" | "permission_error")
+        || refused_text
+    {
+        return Err(Failed::Rejected(reason_of(&text)));
+    }
+    if status == Some(429) || kind == "rate_limit_error" || text.contains("usage limit reached") {
+        eprintln!("provider_limited status=429 error_type={kind}");
+        return Err(Failed::Limited(DEFAULT_RETRY_AFTER_SECONDS));
+    }
+    let status = status.map_or_else(|| "-".to_owned(), |status| status.to_string());
+    eprintln!("provider_failed exit={exit} status={status} error_type={kind}");
+    Err(failed())
+}
+
 /// Ends the bound session `session_id` of `member_id` with the `tokens` it spent and its one
 /// invocation (`EndSession`).
 fn end_session(
@@ -902,8 +1201,9 @@ fn end_session(
 /// Runs the program: `model-gateway --listen <address> --pool <url> --provider <url>
 /// [--providers <file>] [--local <url> --local-models <name>@<version>[=<runtime model>],...]
 /// [--max-input-bytes N] [--timeout-ms N]`. `--providers` is the control host's providers file
-/// ([`crate::providers_file`]): the endpoints of its claude providers ([`provider_routes`]). Prints
-/// `listening <address>` once it listens and serves until it is ended.
+/// ([`crate::providers_file`]): the Claude Code CLI of each of its claude providers
+/// ([`provider_routes`]). Prints `listening <address>` once it listens and serves until it is
+/// ended.
 ///
 /// # Errors
 ///

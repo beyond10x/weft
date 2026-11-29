@@ -27,7 +27,7 @@
 #           5. The control host as unit weft-local-control on 127.0.0.1:$WEFT_LOCAL_PORT,
 #              placement Hosts, over the state file weft.db, with its secret store (the backend
 #              ClusterStore: an encrypted file and its key of mode 0600 in secrets/), the
-#              providers of deploy/local/providers.json (copied to providers.json in the state
+#              providers of the providers file (copied to providers.json in the state
 #              directory on every up, which the control host reads again every second;
 #              --providers). The providers' secrets are read as the Platform secrets of the open
 #              scope marked as the platform's (step 5 of apply opens it; cloudspec 7cc0c24).
@@ -95,11 +95,12 @@
 #              ClusterOperator, under which the control host issues the identity document of a
 #              start that gets secrets. "cluster-has-trust-domain" counts as done.
 #           7. When a file of the binding's stem is <stem>.members.json (the members of the
-#              credential pool): first deploy/local/providers.json is copied again to the state
+#              credential pool): first the providers file is copied again to the state
 #              directory's providers.json (which the binding gives pool and gateway with
 #              --providers), and each member of a provider there that contributes credentials
-#              is added to the copied members file with its provider_id (the provider's name),
-#              member_id and secret (the member's secret), model and cap, and printed; the pool
+#              is added to the copied members file, once per model it serves, with its
+#              provider_id (the provider's name), member_id (its secret; with models,
+#              <secret>.<model> for each), secret, model and cap, and printed; the pool
 #              adds the file's members at its start (AddMember). Then each secret the submission
 #              grants (cloudspec 7cc0c24: generate weft writes a variable of a host process from a
 #              secret as a grant on its part, such as model-credential-a as MODEL_CREDENTIAL_A of
@@ -153,9 +154,12 @@
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
-# remote cloudspec is fetched from (default https://github.com/beyond10x/cloudspec). The daemon's
-# socket is in $XDG_RUNTIME_DIR/weft-local/. A bad argument exits 2, a failed step 1; apply exits
-# 1 when a part did not start or the invoke failed.
+# remote cloudspec is fetched from (default https://github.com/beyond10x/cloudspec);
+# WEFT_LOCAL_PROVIDERS, the providers file (default deploy/local/providers.local.json when it
+# exists, which is not committed and holds the operator's own members, else the committed
+# example deploy/local/providers.json). The daemon's socket is in $XDG_RUNTIME_DIR/weft-local/. A
+# bad argument exits 2, a failed step 1; apply exits 1 when a part did not start or the invoke
+# failed.
 set -u
 LC_ALL=C
 export LC_ALL
@@ -513,12 +517,23 @@ start_control() {
   say "the control host answers on $url"
 }
 
-# deploy/local/providers.json copied to providers.json in the state directory, which the control
-# host reads (--providers) and reads again every second: names of secrets only, never a value.
+# The providers file copied to providers.json in the state directory, which the control host reads
+# (--providers) and reads again every second: names of secrets only, never a value. It is
+# $WEFT_LOCAL_PROVIDERS when set, else deploy/local/providers.local.json when it exists (not
+# committed: the operator's own members, so their account names stay out of the repository), else
+# the committed example deploy/local/providers.json.
 providers_file() {
-  install -m 0600 "$root/deploy/local/providers.json" "$dir/providers.json.new" &&
+  if [ -n "${WEFT_LOCAL_PROVIDERS:-}" ]; then
+    source_file=$WEFT_LOCAL_PROVIDERS
+  elif [ -f "$root/deploy/local/providers.local.json" ]; then
+    source_file=$root/deploy/local/providers.local.json
+  else
+    source_file=$root/deploy/local/providers.json
+  fi
+  install -m 0600 "$source_file" "$dir/providers.json.new" &&
     mv -f "$dir/providers.json.new" "$dir/providers.json" ||
-    fail "could not copy $root/deploy/local/providers.json to $dir/providers.json"
+    fail "could not copy $source_file to $dir/providers.json"
+  say "providers: $source_file"
 }
 
 operator_steps() {
@@ -797,10 +812,11 @@ trust_domain_step() {
   keep trust_domain_id "${id:-existing}"
 }
 
-# Step 7 of apply, first: when the binding has a members file, deploy/local/providers.json copied
-# again to providers.json in the state directory, and each member of a provider there that
-# contributes credentials added to the copied members file: member_id and secret the member's
-# secret, its model and cap, provider_id the provider's name, unless the file names that member
+# Step 7 of apply, first: when the binding has a members file, the providers file (providers_file)
+# copied again to providers.json in the state directory, and each member of a provider there that
+# contributes credentials added to the copied members file, once for each model it serves:
+# member_id the member's secret (with models, <secret>.<model> for each), secret the member's
+# secret, the model and cap, provider_id the provider's name, unless the file names that member
 # already. The pool adds the members of that file at its start (AddMember), with their
 # provider_id, so a pool that starts again holds them again; grant_steps grants their secrets.
 provider_members() {
@@ -809,8 +825,11 @@ provider_members() {
   providers_file
   added=$(jq -c --slurpfile p "$dir/providers.json" '(map(.member_id)) as $ids
     | [$p[0][] | select(any(.contributes[]?; . == "credentials")) | .name as $id
-      | (.settings.members // [])[] | select(.secret as $s | $ids | index($s) | not)
-      | {member_id: .secret, secret, model, cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
+      | (.settings.members // [])[] | . as $m
+      | (if has("models") then .models[] | {member_id: "\($m.secret).\(.)", model: .}
+         else {member_id: .secret, model} end)
+      | select(.member_id as $s | $ids | index($s) | not)
+      | {member_id, secret: $m.secret, model, cap: $m.cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
     "$members" 2> /dev/null) || fail "$members or $dir/providers.json is no JSON list"
   [ "$added" != '[]' ] || return 0
   jq -c --argjson a "$added" '. + $a' "$members" > "$members.new" && mv -f "$members.new" "$members" ||
@@ -864,7 +883,8 @@ EOF
   members=$work/$stem.members.json
   if [ -f "$members" ]; then
     listed=
-    for secret in $(jq -r '.[].secret' "$members" 2> /dev/null); do
+    # Each secret once: the members of one secret's models share it.
+    for secret in $(jq -r '.[].secret' "$members" 2> /dev/null | awk '!seen[$0]++'); do
       case " $granted " in *" $secret "*) continue ;; esac
       [ -n "$listed" ] || listed=$(curl -fsS --max-time 10 "$url/weft/views/Secrets?scope_id=$scope_id") ||
         fail "the Secrets view does not answer"

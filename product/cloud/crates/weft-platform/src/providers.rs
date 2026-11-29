@@ -175,7 +175,8 @@ impl SecretSource for NoSecretStore {
 }
 
 /// One instance type a provider of `machines` offers: its devices' kind, how many of them one
-/// instance holds at most, and each one's memory.
+/// instance holds at most, and each one's memory. A count or memory the provider does not state
+/// is unknown (`None`, `null` in the route's row), not a failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MachineType {
     /// The provider's id of the type.
@@ -184,10 +185,10 @@ pub struct MachineType {
     pub name: String,
     /// The kind of device (the GPU model as the provider names it).
     pub device_kind: String,
-    /// The most devices of the kind one instance holds.
-    pub count: u64,
-    /// The memory of one device, in GB as the provider states it.
-    pub memory_gb: u64,
+    /// The most devices of the kind one instance holds; `None` when the provider does not say.
+    pub count: Option<u64>,
+    /// The memory of one device, in GB as the provider states it; `None` when it does not say.
+    pub memory_gb: Option<u64>,
 }
 
 impl MachineType {
@@ -274,7 +275,8 @@ pub trait Adapter: Send + Sync {
 /// the credential serves and the live sessions it takes at most.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberConfig {
-    /// The member's id: its secret's name.
+    /// The member's id: its secret's name, or `<secret>.<model>` for each model of a config
+    /// member that names a list of models (Claude's `models`).
     pub member_id: String,
     /// The secret that holds the credential, by name; never a value.
     pub secret: String,
@@ -334,13 +336,15 @@ impl ProviderConfig {
         }
     }
 
-    /// Every secret name the provider needs: its own, then each member's.
+    /// Every secret name the provider needs: its own, then each member's, each once.
     pub fn secret_names(&self) -> Vec<String> {
-        self.secret
-            .iter()
-            .cloned()
-            .chain(self.members().into_iter().map(|member| member.secret))
-            .collect()
+        let mut names: Vec<String> = self.secret.iter().cloned().collect();
+        for member in self.members() {
+            if !names.contains(&member.secret) {
+                names.push(member.secret);
+            }
+        }
+        names
     }
 }
 

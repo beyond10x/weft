@@ -1,6 +1,7 @@
 //! The one integration-test binary of weft-testkit.
 
 mod architecture_groups;
+mod claude_cli;
 mod cloudspec_apply;
 mod cloudspec_apply_args;
 mod cloudspec_goldens;

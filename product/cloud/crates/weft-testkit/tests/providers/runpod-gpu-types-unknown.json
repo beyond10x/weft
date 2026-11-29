@@ -1,0 +1,1 @@
+{"data":{"gpuTypes":[{"id":"AMD Instinct MI300X OAM","displayName":"MI300X","memoryInGb":192,"maxGpuCount":null},{"id":"NVIDIA H200","displayName":"H200 SXM","memoryInGb":null,"maxGpuCount":null},{"id":"NVIDIA GeForce RTX 4090","displayName":"RTX 4090","memoryInGb":24,"maxGpuCount":8}]}}
