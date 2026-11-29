@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T03:40:00Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-2dd4ca8",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec, 2026-11-29: pin blocks to 2dd4ca8 in the same story as the model-gateway-host golden; under the operator's standing goal model-gateway"
+  }
+}

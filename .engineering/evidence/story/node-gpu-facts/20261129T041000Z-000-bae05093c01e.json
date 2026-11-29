@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T04:10:00Z",
+  "actor": "human:operator",
+  "artifact": "story:node-gpu-facts",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, typed in the cloudspec session on 2026-11-29 and relayed by cloudspec: detect host GPUs in weft"
+  }
+}
