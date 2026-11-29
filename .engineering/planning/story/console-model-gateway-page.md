@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:console-model-gateway-page
 kind: story
-status: active
+status: implemented
 title: The console shows how to use the model gateway, its pool members, sessions, capacity and providers
 relations:
 - decomposes: epic:model-gateway
@@ -15,10 +15,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/consoles.md
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:37:07Z", actor: "human:operator", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-29T09:37:08Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:26:44Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

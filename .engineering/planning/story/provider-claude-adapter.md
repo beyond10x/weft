@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:provider-claude-adapter
 kind: story
-status: active
+status: implemented
 title: A Claude adapter in the provider registry contributes credentials and offerings
 relations:
 - decomposes: epic:model-gateway
@@ -20,10 +20,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: website/docs/run/
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:37:08Z", actor: "human:operator", revision: 8}
 - {from: "proposed", to: "active", at: "2026-11-29T09:37:08Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T10:45:42Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
