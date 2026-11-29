@@ -541,8 +541,18 @@ gateway restarts:
 | `recent` | The last 50 requests, newest first: `at` (seconds since the epoch), `route`, `member`, `model`, `status`, `attempts`, `duration_ms`. |
 
 The gateway counts `POST /invoke`, `POST /invoke_streaming` and `POST /probe`, but not `GET
-/models` or `GET /stats`. A provider that answers `429` makes the gateway answer `429` with the
-refusal `limit_exceeded`. The gateway ends the session with nothing spent and tries no other member.
+/models` or `GET /stats`. It counts each request once, by the status the client got; each provider
+call is one of its `attempts`.
+
+A provider that answers `429` has limited that member. The gateway records the limit at the pool:
+the member has no quota left until the provider's `Retry-After` seconds have passed, or 60 seconds
+when the provider sends no number. It ends the session with nothing spent and tries once more on
+another member. The client gets `200` when that member answers. When the pool has no other member
+free, or the provider answers `429` again, the client gets `429` with the refusal
+`limit_exceeded`, `held_until` (the earliest time a member of the model is free again) and the
+header `Retry-After`. A request that got `200` on the second member counts as `2xx` with 2
+attempts.
+
 These field names are weft's own. cloudspec's KPIs of a `model_endpoint` replace them when its field
 list arrives.
 

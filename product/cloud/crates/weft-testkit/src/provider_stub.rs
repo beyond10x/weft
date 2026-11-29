@@ -33,6 +33,7 @@ pub struct Stub {
     calls: AtomicU64,
     rejected: Vec<String>,
     limited: Vec<String>,
+    retry_after: Option<u64>,
 }
 
 fn api_error(status: u16, kind: &str, message: &str) -> Response {
@@ -80,6 +81,14 @@ impl Stub {
                 .collect(),
             ..Self::default()
         }
+    }
+
+    /// This stub with a `Retry-After: <seconds>` header on each `429` it answers; without it the
+    /// `429` carries no such header.
+    #[must_use]
+    pub fn retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after = Some(seconds);
+        self
     }
 
     /// A stub that waits `delay` before each answer.
@@ -130,7 +139,11 @@ impl Stub {
         }
         if self.limited.iter().any(|limited| limited == credential) {
             eprintln!("invoke credential=limited");
-            return api_error(429, "rate_limit_error", "rate limited");
+            let answer = api_error(429, "rate_limit_error", "rate limited");
+            return match self.retry_after {
+                Some(seconds) => answer.with_header("Retry-After", &seconds.to_string()),
+                None => answer,
+            };
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let Some(messages) = body["messages"].as_array() else {
