@@ -1132,6 +1132,11 @@ actors:
       # to a part of the platform and revokes that grant, acting on its own.
       - weft.secrets.GrantPlatformSecret
       - weft.secrets.RevokePlatformGrant
+      # cloudspec 3f39b49 (story:groups-and-storage-gaps): a cluster-wide bucket is on no node, so
+      # the control plane reports it provisioned and the objects it holds. NodeAgent keeps
+      # ReportBucketProvisioned, which weft granted it before.
+      - weft.resources.ReportBucketProvisioned
+      - weft.resources.ReportBucketObjects
       # catalog: every Report*.
       - weft.services.ReportServiceInstanceReady
       - weft.services.ReportServiceInstanceDegraded

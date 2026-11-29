@@ -705,6 +705,11 @@ errors:
     summary: No group of this formation has this id, and nothing changed.
   - name: weft.architecture.GroupNameTaken
     summary: The formation already has a group of this name, and nothing was created.
+  # story:groups-and-storage-gaps
+  - name: weft.architecture.GroupParentNotAdmitted
+    summary: The parent names the group itself, or neither a group of the formation nor the formation's scope, and nothing was created.
+  - name: weft.architecture.GroupHoldsGroups
+    summary: A group of the formation names this group as its parent, and nothing was removed.
 
   # story:tiers
   - name: weft.architecture.NoSuchTier
@@ -1496,15 +1501,19 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
+      # story:groups-and-storage-gaps: the one answer to a component no row carries. A
+      # `no-such-component` branch (`when_related: {via: input.component_id, exists: false}`) sat
+      # beside it and could never answer, since this one answers first; it is gone, and the
+      # component's own row is read as the subject (`foreign-component`).
       - name: unknown-component
         unknown_instance: true
         error: weft.architecture.NoSuchComponent
-      - name: no-such-component
-        when_related: {via: input.component_id, exists: false}
+      - name: foreign-component
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchComponent
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Scope isolation: a row of another scope answers like a missing one, after the existence
       # checks and before its state is read.
       - name: formation-of-other-scope
@@ -1513,9 +1522,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-component
-        when_related: {via: input.component_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchComponent
       - name: bordered
         updates: weft.architecture.Component
         instance: component_id
@@ -2591,6 +2597,13 @@ commands:
             formation_id: input.formation_id
 
   # story:subsystem-groups: a group of parts, with a summary and the part it sits in.
+  # story:groups-and-storage-gaps: `parent` names a group of the same formation or the formation's
+  # own scope (the scope the request acts in), never the group itself; absent, the group sits at
+  # the top. Any other name is refused (`parent-itself`, `unknown-parent`), as the architecture
+  # check refuses a group whose `in` names another part (docs/layers/composition.md section
+  # Groups). The three accepting branches differ only in what the parent names.
+  # OPEN: a formation sits in one scope, so a group in a scope part of the document other than
+  # the formation's own is refused here. Owner to confirm when a formation spans scopes.
   - name: weft.architecture.CreateGroup
     naming:
       display: Create a group
@@ -2606,8 +2619,16 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
+      - name: parent-itself
+        when: {all: [{parent: {defined: true}}, parent == name]}
+        error: weft.architecture.GroupParentNotAdmitted
       - name: no-such-formation
         when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
+      # The scope is read for its name (`created-in-scope`); a scope no row carries answers like
+      # a missing formation, as the scope a request acts in always exists.
+      - name: no-such-scope
+        when_related: {via: input.scope_id, exists: false}
         error: weft.architecture.NoSuchFormation
       - name: formation-of-other-scope
         when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
@@ -2625,6 +2646,7 @@ commands:
           exists: true
         error: weft.architecture.GroupNameTaken
       - name: created
+        when: {parent: {defined: false}}
         creates: weft.architecture.Group
         instance: group_id
         sets:
@@ -2639,9 +2661,52 @@ commands:
             group_id: {generated: true}
             formation_id: input.formation_id
             name: input.name
+      - name: created-in-group
+        when_related:
+          entity: weft.architecture.Group
+          where:
+            all:
+              - formation_id == input.formation_id
+              - name == input.parent
+          exists: true
+        creates: weft.architecture.Group
+        instance: group_id
+        sets:
+          formation_id: input.formation_id
+          name: input.name
+          summary: input.summary
+          parent: input.parent
+          tier: input.tier
+        emits: [weft.architecture.GroupCreated]
+        payload:
+          weft.architecture.GroupCreated:
+            group_id: {generated: true}
+            formation_id: input.formation_id
+            name: input.name
+      - name: created-in-scope
+        when_related: {via: input.scope_id, predicate: name == input.parent}
+        creates: weft.architecture.Group
+        instance: group_id
+        sets:
+          formation_id: input.formation_id
+          name: input.name
+          summary: input.summary
+          parent: input.parent
+          tier: input.tier
+        emits: [weft.architecture.GroupCreated]
+        payload:
+          weft.architecture.GroupCreated:
+            group_id: {generated: true}
+            formation_id: input.formation_id
+            name: input.name
+      - name: unknown-parent
+        error: weft.architecture.GroupParentNotAdmitted
 
   # story:subsystem-groups: removing a group changes nothing that runs; the parts that sat in it
   # are the document's to move.
+  # story:groups-and-storage-gaps: a group that another group of the formation names as its parent
+  # is not removed (`holds-groups`), so no group is left naming a removed one; the inner groups
+  # are removed or moved first. A refusal, not a cascade.
   - name: weft.architecture.RemoveGroup
     naming:
       display: Remove a group
@@ -2653,15 +2718,18 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
+      # story:groups-and-storage-gaps: the one answer to a group no row carries. A `no-such-group`
+      # branch (`when_related: {via: input.group_id, exists: false}`) sat beside it and could never
+      # answer, since this one answers first; it is gone. `foreign-group` reads the group's own
+      # row as a row set by its identity, since ESS 0.99.18 admits no `when_subject` guard beside
+      # the row set of `holds-groups`, and a related row read by `via` needs the unreachable
+      # `exists: false` branch.
       - name: unknown-group
         unknown_instance: true
         error: weft.architecture.NoSuchGroup
-      - name: no-such-group
-        when_related: {via: input.group_id, exists: false}
-        error: weft.architecture.NoSuchGroup
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       - name: formation-of-other-scope
         when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
         error: weft.architecture.NoSuchFormation
@@ -2669,8 +2737,24 @@ commands:
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
       - name: foreign-group
-        when_related: {via: input.group_id, predicate: formation_id != input.formation_id}
+        when_related:
+          entity: weft.architecture.Group
+          where:
+            all:
+              - group_id == input.group_id
+              - formation_id != input.formation_id
+          exists: true
         error: weft.architecture.NoSuchGroup
+      - name: holds-groups
+        when_related:
+          entity: weft.architecture.Group
+          where:
+            all:
+              - formation_id == input.formation_id
+              - defined(parent)
+              - parent == subject.name
+          exists: true
+        error: weft.architecture.GroupHoldsGroups
       - name: removed
         deletes: weft.architecture.Group
         instance: group_id

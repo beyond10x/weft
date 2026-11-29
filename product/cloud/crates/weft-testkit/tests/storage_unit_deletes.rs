@@ -4,9 +4,16 @@
 //! and `DeleteBucket` (`ess/cloud/5-workloads/claims.yaml`), sent as Deployer to a control host
 //! in this process.
 //!
-//! No command of this system creates a volume or a filesystem yet, and none releases a claim or
-//! reports a unit provisioned: those rows and states are written through the storage port, as
-//! `release_steps.rs` seeds its plan. Every refusal writes no row and publishes nothing.
+//! cloudspec 3f39b49 (`story:groups-and-storage-gaps`): a unit still `Provisioning` is deleted
+//! too (`cancelled`), a late report on it is refused `deleted-before-report`, an `Active` binding
+//! that holds a filesystem or bucket refuses its delete (`held-by-a-binding`), a bucket's object
+//! count is reported by the control plane (`ReportBucketProvisioned`, `ReportBucketObjects`) and
+//! read by `DeleteBucket` (`not-empty`, `count-unknown`), and `CreateBucket` refuses a name it does
+//! not admit (`name-not-admitted`).
+//!
+//! No command of this system creates a volume or a filesystem yet, and none releases a claim:
+//! those rows and states are written through the storage port, as `release_steps.rs` seeds its
+//! plan. Every refusal writes no row and publishes nothing.
 
 use serde_json::{json, Value};
 use weft_impl::behaviour::{
@@ -14,7 +21,7 @@ use weft_impl::behaviour::{
 };
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
-use weft_testkit::steps::DEPLOYER;
+use weft_testkit::steps::{CONTROL_PLANE, DEPLOYER, NODE_AGENT};
 use weft_testkit::InProcess;
 use weft_types::claims::{
     BindingData, BindingSnapshot, BindingState, ClaimData, ClaimHolder, ClaimSnapshot, ClaimState,
@@ -34,6 +41,10 @@ const CREATE_BUCKET: &str = "weft.resources.CreateBucket";
 const DELETE_VOLUME: &str = "weft.claims.DeleteVolume";
 const DELETE_FILESYSTEM: &str = "weft.claims.DeleteFilesystem";
 const DELETE_BUCKET: &str = "weft.claims.DeleteBucket";
+const REPORT_BUCKET_PROVISIONED: &str = "weft.resources.ReportBucketProvisioned";
+const REPORT_BUCKET_OBJECTS: &str = "weft.resources.ReportBucketObjects";
+const REPORT_VOLUME_PROVISIONED: &str = "weft.resources.ReportVolumeProvisioned";
+const REPORT_FILESYSTEM_PROVISIONED: &str = "weft.resources.ReportFilesystemProvisioned";
 
 /// The unit a seeded claim names.
 #[derive(Clone, Copy)]
@@ -41,6 +52,17 @@ enum Unit<'a> {
     Volume(&'a str),
     Filesystem(&'a str),
     Bucket(&'a str),
+}
+
+impl Unit<'_> {
+    /// The volume, filesystem and bucket identities a claim or binding of the unit names.
+    fn ids(self) -> (Option<VolumeId>, Option<FilesystemId>, Option<BucketId>) {
+        match self {
+            Unit::Volume(of) => (Some(VolumeId(Uuid(of.to_owned()))), None, None),
+            Unit::Filesystem(of) => (None, Some(FilesystemId(Uuid(of.to_owned()))), None),
+            Unit::Bucket(of) => (None, None, Some(BucketId(Uuid(of.to_owned())))),
+        }
+    }
 }
 
 /// A control host with no rows, and the scope its caller acts in.
@@ -69,9 +91,22 @@ impl World {
     /// `command` as Deployer with `caller` is refused with `outcome` and `error`, and no volume,
     /// filesystem, bucket, claim or binding row changes, and no event is logged.
     fn refuses_as(&self, caller: &Value, command: &str, input: &Value, outcome: &str, error: &str) {
+        self.refuses_by(DEPLOYER, caller, command, input, outcome, error);
+    }
+
+    /// As `refuses_as`, sent as `actor`.
+    fn refuses_by(
+        &self,
+        actor: &str,
+        caller: &Value,
+        command: &str,
+        input: &Value,
+        outcome: &str,
+        error: &str,
+    ) {
         let before = rows(&self.ports());
         let seq = self.host.last_seq();
-        let body = answers(&self.host, caller, command, input, outcome);
+        let body = answers_by(&self.host, actor, caller, command, input, outcome);
         assert_eq!(body["error"], json!(error), "{command} {input}: {body}");
         assert_eq!(rows(&self.ports()), before, "{command} {input} wrote a row");
         assert_eq!(
@@ -87,11 +122,43 @@ impl World {
 
     /// `command` answers `deleted`, logs exactly `event` and publishes it with `payload`.
     fn deletes(&self, command: &str, input: &Value, event: &str, payload: &Value) {
+        self.moves(command, input, "deleted", event, payload);
+    }
+
+    /// `command` answers `cancelled` (a unit still `Provisioning`), with the same event as
+    /// `deleted`.
+    fn cancels(&self, command: &str, input: &Value, event: &str, payload: &Value) {
+        self.moves(command, input, "cancelled", event, payload);
+    }
+
+    fn moves(&self, command: &str, input: &Value, outcome: &str, event: &str, payload: &Value) {
         let seq = self.host.last_seq();
-        let body = self.answers(command, input, "deleted");
+        let body = self.answers(command, input, outcome);
         assert_eq!(events_after(&self.host, seq), vec![event.to_owned()]);
         assert_eq!(body["published"][0]["event"], json!(event), "{body}");
         assert_eq!(body["published"][0]["payload"], *payload, "{body}");
+    }
+
+    /// `command` as the control plane: the body, which answers `outcome`.
+    fn control_plane(&self, command: &str, input: &Value, outcome: &str) -> Value {
+        answers_by(
+            &self.host,
+            CONTROL_PLANE,
+            &json!({}),
+            command,
+            input,
+            outcome,
+        )
+    }
+
+    /// `ReportBucketProvisioned` of bucket `id` with result `Ready`, as the control plane: the
+    /// bucket is `Available` with an object count of 0.
+    fn provision_bucket(&self, id: &str) {
+        self.control_plane(
+            REPORT_BUCKET_PROVISIONED,
+            &json!({"bucket_id": id, "result": "Ready"}),
+            "provisioned",
+        );
     }
 
     /// A volume of `scope` in `state`, written through the storage port: its identity.
@@ -126,9 +193,9 @@ impl World {
         id
     }
 
-    /// A bucket of `scope` named `name` in `state`, written through the storage port: its
-    /// identity.
-    fn bucket(&self, scope: &str, name: &str, state: BucketState) -> String {
+    /// A bucket of `scope` named `name` in `state` with object count `count`, written through the
+    /// storage port: its identity.
+    fn bucket(&self, scope: &str, name: &str, state: BucketState, count: Option<i64>) -> String {
         let id = mint();
         self.ports().put_row(Row::Bucket(BucketSnapshot {
             state,
@@ -136,28 +203,17 @@ impl World {
                 bucket_id: BucketId(Uuid(id.clone())),
                 scope_id: ScopeId(Uuid(scope.to_owned())),
                 name: name.to_owned(),
+                object_count: count,
             },
         }));
         id
-    }
-
-    /// The bucket `id` moved to `state` through the storage port: the provisioner's report,
-    /// `ReportBucketProvisioned`, has no behaviour yet.
-    fn set_bucket_state(&self, id: &str, state: BucketState) {
-        let mut row = bucket_row(&self.ports(), id);
-        row.state = state;
-        self.ports().put_row(Row::Bucket(row));
     }
 
     /// A claim of the world's scope in `state` naming `unit`, written through the storage port:
     /// its identity.
     fn claim(&self, unit: Unit<'_>, state: ClaimState) -> String {
         let id = mint();
-        let (volume_id, filesystem_id, bucket_id) = match unit {
-            Unit::Volume(of) => (Some(VolumeId(Uuid(of.to_owned()))), None, None),
-            Unit::Filesystem(of) => (None, Some(FilesystemId(Uuid(of.to_owned()))), None),
-            Unit::Bucket(of) => (None, None, Some(BucketId(Uuid(of.to_owned())))),
-        };
+        let (volume_id, filesystem_id, bucket_id) = unit.ids();
         self.ports().put_row(Row::Claim(ClaimSnapshot {
             state,
             data: ClaimData {
@@ -190,9 +246,11 @@ impl World {
         self.ports().put_row(Row::Claim(row));
     }
 
-    /// A binding of `claim` in `state` naming the volume `volume`: its identity.
-    fn binding(&self, claim: &str, volume: &str, state: BindingState) -> String {
+    /// A binding of `claim` in `state` naming `unit`, as `BindClaim` copies it from the claim: its
+    /// identity.
+    fn binding(&self, claim: &str, unit: Unit<'_>, state: BindingState) -> String {
         let id = mint();
+        let (volume_id, filesystem_id, bucket_id) = unit.ids();
         self.ports().put_row(Row::Binding(BindingSnapshot {
             state,
             data: BindingData {
@@ -201,7 +259,9 @@ impl World {
                 node_id: None,
                 zone: None,
                 device_ids: Vec::new(),
-                volume_id: Some(VolumeId(Uuid(volume.to_owned()))),
+                volume_id,
+                filesystem_id,
+                bucket_id,
                 address: None,
             },
         }));
@@ -234,9 +294,21 @@ fn caller(scope_id: &str) -> Value {
 
 /// `command` sent as Deployer with `caller`: the body, which answers `outcome`.
 fn answers(host: &InProcess, caller: &Value, command: &str, input: &Value, outcome: &str) -> Value {
+    answers_by(host, DEPLOYER, caller, command, input, outcome)
+}
+
+/// `command` sent as `actor` with `caller`: the body, which answers `outcome`.
+fn answers_by(
+    host: &InProcess,
+    actor: &str,
+    caller: &Value,
+    command: &str,
+    input: &Value,
+    outcome: &str,
+) -> Value {
     let answer = host
         .client()
-        .command(command, DEPLOYER, caller.clone(), input.clone())
+        .command(command, actor, caller.clone(), input.clone())
         .expect("the control host answers");
     assert_eq!(
         answer.body["outcome"],
@@ -304,8 +376,8 @@ fn bucket_row(ports: &Ports, id: &str) -> BucketSnapshot {
 
 /// Acceptance 1 and Outcome 1: `CreateBucket` creates a `Provisioning` bucket of the caller's
 /// scope and publishes `BucketCreated`; a second create of the same name, from this scope or
-/// another, answers `name-taken`; the bucket, once provisioned, is deleted and `BucketDeleted`
-/// read; a `Deleted` bucket holds its name no more.
+/// another, answers `name-taken`; the bucket, once the control plane reports it provisioned (count
+/// 0), is deleted and `BucketDeleted` read; a `Deleted` bucket holds its name no more.
 #[test]
 fn a_bucket_is_created_its_name_is_taken_and_it_is_deleted() {
     let w = World::new();
@@ -340,6 +412,10 @@ fn a_bucket_is_created_its_name_is_taken_and_it_is_deleted() {
         (row.data.scope_id.0 .0.as_str(), row.data.name.as_str()),
         (w.scope.as_str(), name)
     );
+    assert_eq!(
+        row.data.object_count, None,
+        "no count before the provisioner reports"
+    );
 
     w.refuses(
         CREATE_BUCKET,
@@ -356,15 +432,12 @@ fn a_bucket_is_created_its_name_is_taken_and_it_is_deleted() {
         "weft.resources.BucketNameTaken",
     );
 
-    // A bucket still being created is not one `delete` starts from.
-    w.refuses(
-        DELETE_BUCKET,
-        &delete_bucket(&bucket, &w.scope),
-        "wrong-state",
-        "weft.claims.StateConflict",
+    w.provision_bucket(&bucket);
+    let row = bucket_row(&w.ports(), &bucket);
+    assert_eq!(
+        (row.state, row.data.object_count),
+        (BucketState::Available, Some(0))
     );
-
-    w.set_bucket_state(&bucket, BucketState::Available);
     w.deletes(
         DELETE_BUCKET,
         &delete_bucket(&bucket, &w.scope),
@@ -445,7 +518,7 @@ fn a_claimed_filesystem_is_deleted_only_after_its_claim_is_released() {
 fn a_claimed_bucket_is_deleted_only_after_its_claim_is_released() {
     let w = World::new();
     let bucket = w.create_bucket("media");
-    w.set_bucket_state(&bucket, BucketState::Available);
+    w.provision_bucket(&bucket);
     let claim = w.claim(Unit::Bucket(&bucket), ClaimState::Pending);
     let input = delete_bucket(&bucket, &w.scope);
 
@@ -469,9 +542,9 @@ fn a_claimed_bucket_is_deleted_only_after_its_claim_is_released() {
 
 /// Outcome 2, `DeleteVolume` in the contract's order: `not-callers-scope` before the volume is
 /// looked up, `no-such-volume`, `volume-of-other-scope` before its state, `has-writer` before a
-/// claim, `read-by-a-binding` while an `Active` binding names it, `wrong-state` from
-/// `Provisioning` and `Deleted`; a `Failed` volume is deleted, and a claim or binding of another
-/// volume holds none.
+/// claim, `read-by-a-binding` while an `Active` binding names it, `wrong-state` from `Deleted`,
+/// `cancelled` from `Provisioning` (cloudspec 3f39b49); a `Failed` volume is deleted, and a claim
+/// or binding of another volume holds none.
 #[test]
 fn delete_volume_refuses_each_outcome_in_contract_order() {
     let w = World::new();
@@ -511,7 +584,7 @@ fn delete_volume_refuses_each_outcome_in_contract_order() {
 
     let read = w.volume(&scope, VolumeState::Available);
     let released = w.claim(Unit::Volume(&read), ClaimState::Released);
-    let binding = w.binding(&released, &read, BindingState::Active);
+    let binding = w.binding(&released, Unit::Volume(&read), BindingState::Active);
     w.refuses(
         DELETE_VOLUME,
         &delete_volume(&read, &scope),
@@ -532,18 +605,32 @@ fn delete_volume_refuses_each_outcome_in_contract_order() {
         "weft.claims.StateConflict",
     );
 
+    // cloudspec 3f39b49: a volume still `Provisioning` is cancelled, with the event of `deleted`,
+    // and the late report of its node agent is refused `deleted-before-report`.
     let provisioning = w.volume(&scope, VolumeState::Provisioning);
-    w.refuses(
+    w.cancels(
         DELETE_VOLUME,
         &delete_volume(&provisioning, &scope),
-        "wrong-state",
-        "weft.claims.StateConflict",
+        "weft.resources.VolumeDeleted",
+        &json!({"volume_id": provisioning}),
+    );
+    assert_eq!(
+        volume_state(&w.ports(), &provisioning),
+        VolumeState::Deleted
+    );
+    w.refuses_by(
+        NODE_AGENT,
+        &json!({}),
+        REPORT_VOLUME_PROVISIONED,
+        &json!({"volume_id": provisioning, "result": "Ready"}),
+        "deleted-before-report",
+        "weft.resources.UnitDeleted",
     );
 
     let failed = w.volume(&scope, VolumeState::Failed);
     let elsewhere = w.volume(&scope, VolumeState::Available);
     let claim = w.claim(Unit::Volume(&elsewhere), ClaimState::Pending);
-    w.binding(&claim, &elsewhere, BindingState::Active);
+    w.binding(&claim, Unit::Volume(&elsewhere), BindingState::Active);
     w.deletes(
         DELETE_VOLUME,
         &delete_volume(&failed, &scope),
@@ -553,8 +640,9 @@ fn delete_volume_refuses_each_outcome_in_contract_order() {
 }
 
 /// Outcome 2, `DeleteFilesystem` in the contract's order: `not-callers-scope`,
-/// `no-such-filesystem`, `filesystem-of-other-scope` before its use, `claimed`, `wrong-state`
-/// from `Provisioning` and `Deleted`; a `Failed` filesystem is deleted.
+/// `no-such-filesystem`, `filesystem-of-other-scope` before its use, `claimed`, `cancelled` from
+/// `Provisioning` (cloudspec 3f39b49), `wrong-state` from `Deleted`; a `Failed` filesystem is
+/// deleted.
 #[test]
 fn delete_filesystem_refuses_each_outcome_in_contract_order() {
     let w = World::new();
@@ -590,12 +678,26 @@ fn delete_filesystem_refuses_each_outcome_in_contract_order() {
         "weft.claims.UnitInUse",
     );
 
+    // cloudspec 3f39b49: a filesystem still `Provisioning` is cancelled, and the late report on
+    // it is refused `deleted-before-report`.
     let provisioning = w.filesystem(&scope, FilesystemState::Provisioning);
-    w.refuses(
+    w.cancels(
         DELETE_FILESYSTEM,
         &delete_filesystem(&provisioning, &scope),
-        "wrong-state",
-        "weft.claims.StateConflict",
+        "weft.resources.FilesystemDeleted",
+        &json!({"filesystem_id": provisioning}),
+    );
+    assert_eq!(
+        filesystem_state(&w.ports(), &provisioning),
+        FilesystemState::Deleted
+    );
+    w.refuses_by(
+        NODE_AGENT,
+        &json!({}),
+        REPORT_FILESYSTEM_PROVISIONED,
+        &json!({"filesystem_id": provisioning, "result": "Ready"}),
+        "deleted-before-report",
+        "weft.resources.UnitDeleted",
     );
 
     let failed = w.filesystem(&scope, FilesystemState::Failed);
@@ -614,8 +716,8 @@ fn delete_filesystem_refuses_each_outcome_in_contract_order() {
 }
 
 /// Outcome 2, `DeleteBucket` in the contract's order: `not-callers-scope`, `no-such-bucket`,
-/// `bucket-of-other-scope` before its use, `claimed`; `not-empty` is never taken (no object store
-/// reports a bucket's objects), so a `Failed` bucket is deleted, and `wrong-state` answers from
+/// `bucket-of-other-scope` before its use, `claimed`; a `Failed` bucket with no object count is
+/// deleted (`count-unknown` reads an `Available` one only), and `wrong-state` answers from
 /// `Deleted`.
 #[test]
 fn delete_bucket_refuses_each_outcome_in_contract_order() {
@@ -635,7 +737,7 @@ fn delete_bucket_refuses_each_outcome_in_contract_order() {
         "no-such-bucket",
         not_found,
     );
-    let claimed = w.bucket(&scope, "claimed", BucketState::Available);
+    let claimed = w.bucket(&scope, "claimed", BucketState::Available, None);
     w.claim(Unit::Bucket(&claimed), ClaimState::Pending);
     let other = mint();
     w.refuses_as(
@@ -652,7 +754,7 @@ fn delete_bucket_refuses_each_outcome_in_contract_order() {
         "weft.claims.UnitInUse",
     );
 
-    let failed = w.bucket(&scope, "failed", BucketState::Failed);
+    let failed = w.bucket(&scope, "failed", BucketState::Failed, None);
     w.deletes(
         DELETE_BUCKET,
         &delete_bucket(&failed, &scope),
@@ -665,4 +767,200 @@ fn delete_bucket_refuses_each_outcome_in_contract_order() {
         "wrong-state",
         "weft.claims.StateConflict",
     );
+}
+
+/// cloudspec 3f39b49, the cancel of a `Provisioning` unit: a bucket made by `CreateBucket` and
+/// deleted before its provisioner reports answers `cancelled` with `BucketDeleted` and is
+/// `Deleted`; the control plane's late `ReportBucketProvisioned` is refused
+/// `deleted-before-report` and the bucket stays `Deleted`.
+#[test]
+fn a_provisioning_bucket_is_cancelled_and_its_late_report_refused() {
+    let w = World::new();
+    let bucket = w.create_bucket("staging");
+
+    w.cancels(
+        DELETE_BUCKET,
+        &delete_bucket(&bucket, &w.scope),
+        "weft.resources.BucketDeleted",
+        &json!({"bucket_id": bucket}),
+    );
+    assert_eq!(bucket_row(&w.ports(), &bucket).state, BucketState::Deleted);
+
+    w.refuses_by(
+        CONTROL_PLANE,
+        &json!({}),
+        REPORT_BUCKET_PROVISIONED,
+        &json!({"bucket_id": bucket, "result": "Ready"}),
+        "deleted-before-report",
+        "weft.resources.UnitDeleted",
+    );
+    assert_eq!(bucket_row(&w.ports(), &bucket).state, BucketState::Deleted);
+}
+
+/// cloudspec 3f39b49, held-by-a-binding: an `Active` binding that holds a filesystem or a bucket
+/// refuses its delete although its claim is `Released`; once the binding is released, the unit
+/// is deleted.
+#[test]
+fn an_active_binding_holds_its_filesystem_and_bucket() {
+    let w = World::new();
+    let scope = w.scope.clone();
+    let in_use = "weft.claims.UnitInUse";
+
+    let filesystem = w.filesystem(&scope, FilesystemState::Available);
+    let claim = w.claim(Unit::Filesystem(&filesystem), ClaimState::Released);
+    let binding = w.binding(&claim, Unit::Filesystem(&filesystem), BindingState::Active);
+    w.refuses(
+        DELETE_FILESYSTEM,
+        &delete_filesystem(&filesystem, &scope),
+        "held-by-a-binding",
+        in_use,
+    );
+    w.set_binding_state(&binding, BindingState::Released);
+    w.deletes(
+        DELETE_FILESYSTEM,
+        &delete_filesystem(&filesystem, &scope),
+        "weft.resources.FilesystemDeleted",
+        &json!({"filesystem_id": filesystem}),
+    );
+
+    let bucket = w.bucket(&scope, "held", BucketState::Available, Some(0));
+    let claim = w.claim(Unit::Bucket(&bucket), ClaimState::Released);
+    let binding = w.binding(&claim, Unit::Bucket(&bucket), BindingState::Active);
+    w.refuses(
+        DELETE_BUCKET,
+        &delete_bucket(&bucket, &scope),
+        "held-by-a-binding",
+        in_use,
+    );
+    w.set_binding_state(&binding, BindingState::Released);
+    w.deletes(
+        DELETE_BUCKET,
+        &delete_bucket(&bucket, &scope),
+        "weft.resources.BucketDeleted",
+        &json!({"bucket_id": bucket}),
+    );
+}
+
+/// cloudspec 3f39b49, the object count: the control plane reports a bucket provisioned (count 0)
+/// and then its objects (`BucketObjectsReported`); `DeleteBucket` refuses `not-empty` while the
+/// last count is above 0, and an `Available` bucket with no count (one stored before the field)
+/// `count-unknown` until a count is reported. A negative count is refused `invalid-count`.
+#[test]
+fn delete_bucket_reads_the_reported_object_count() {
+    let w = World::new();
+    let bucket = w.create_bucket("photos");
+    w.provision_bucket(&bucket);
+    let input = delete_bucket(&bucket, &w.scope);
+
+    let seq = w.host.last_seq();
+    let body = w.control_plane(
+        REPORT_BUCKET_OBJECTS,
+        &json!({"bucket_id": bucket, "object_count": 3}),
+        "recorded",
+    );
+    assert_eq!(
+        events_after(&w.host, seq),
+        vec!["weft.resources.BucketObjectsReported"]
+    );
+    assert_eq!(
+        body["published"][0]["payload"],
+        json!({"bucket_id": bucket, "object_count": 3}),
+        "{body}"
+    );
+    assert_eq!(bucket_row(&w.ports(), &bucket).data.object_count, Some(3));
+    w.refuses(
+        DELETE_BUCKET,
+        &input,
+        "not-empty",
+        "weft.claims.BucketNotEmpty",
+    );
+    w.refuses_by(
+        CONTROL_PLANE,
+        &json!({}),
+        REPORT_BUCKET_OBJECTS,
+        &json!({"bucket_id": bucket, "object_count": -1}),
+        "invalid-count",
+        "weft.resources.InvalidAmount",
+    );
+
+    w.control_plane(
+        REPORT_BUCKET_OBJECTS,
+        &json!({"bucket_id": bucket, "object_count": 0}),
+        "recorded",
+    );
+    w.deletes(
+        DELETE_BUCKET,
+        &input,
+        "weft.resources.BucketDeleted",
+        &json!({"bucket_id": bucket}),
+    );
+
+    let unknown = w.bucket(&w.scope, "unknown", BucketState::Available, None);
+    let input = delete_bucket(&unknown, &w.scope);
+    w.refuses(
+        DELETE_BUCKET,
+        &input,
+        "count-unknown",
+        "weft.claims.BucketCountUnknown",
+    );
+    w.control_plane(
+        REPORT_BUCKET_OBJECTS,
+        &json!({"bucket_id": unknown, "object_count": 0}),
+        "recorded",
+    );
+    w.deletes(
+        DELETE_BUCKET,
+        &input,
+        "weft.resources.BucketDeleted",
+        &json!({"bucket_id": unknown}),
+    );
+}
+
+/// cloudspec 3f39b49, name-not-admitted: `CreateBucket` admits 1 to 63 characters of lower-case
+/// letters, digits, `-` and `.`; any other name is refused `BucketNameNotAdmitted`, after
+/// `not-callers-scope` and before `name-taken` (a stored bucket of a name no longer admitted
+/// does not make the name taken).
+#[test]
+fn create_bucket_refuses_a_name_it_does_not_admit() {
+    let w = World::new();
+    let refused = "weft.resources.BucketNameNotAdmitted";
+
+    w.refuses(
+        CREATE_BUCKET,
+        &create_bucket(&mint(), ""),
+        "not-callers-scope",
+        "weft.resources.NotFound",
+    );
+    let too_long = "a".repeat(64);
+    for name in [
+        "",
+        too_long.as_str(),
+        "Logs",
+        "my_bucket",
+        "a b",
+        "a/b",
+        "caf\u{e9}",
+        "tab\t",
+        "del\u{7f}",
+    ] {
+        w.refuses(
+            CREATE_BUCKET,
+            &create_bucket(&w.scope, name),
+            "name-not-admitted",
+            refused,
+        );
+    }
+    w.bucket(&w.scope, "Stored", BucketState::Available, Some(0));
+    w.refuses(
+        CREATE_BUCKET,
+        &create_bucket(&w.scope, "Stored"),
+        "name-not-admitted",
+        refused,
+    );
+
+    let longest = format!("{}9", "a.b-".repeat(15)) + "xy";
+    assert_eq!(longest.chars().count(), 63);
+    w.create_bucket(&longest);
+    w.create_bucket("0.logs-1");
+    w.create_bucket("x");
 }
