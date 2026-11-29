@@ -2,7 +2,8 @@
 //! `model-gateway-host` ([`crate::credential_pool`], [`crate::model_gateway`]) and their tests.
 //!
 //! One request per connection: every answer carries `Connection: close` and a `Content-Length`,
-//! and a request body is read by its `Content-Length`. No TLS, no chunked encoding, no keep-alive:
+//! and a request body is read by its `Content-Length`; a request without one has no body (RFC 9112
+//! § 6.3), and an answer without one ends where its connection closes. No TLS, no chunked encoding, no keep-alive:
 //! the programs serve and call on loopback only.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -108,7 +109,7 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Request> {
     let path = target.split('?').next().unwrap_or(target).to_string();
     let method = method.to_string();
     let headers = read_headers(reader)?;
-    let body = read_body(reader, &headers)?;
+    let body = read_body(reader, &headers, Side::Request)?;
     Ok(Request {
         method,
         path,
@@ -134,11 +135,30 @@ fn read_headers(reader: &mut impl BufRead) -> io::Result<Vec<(String, String)>> 
     }
 }
 
-fn read_body(reader: &mut impl BufRead, headers: &[(String, String)]) -> io::Result<Vec<u8>> {
-    let length = headers
-        .iter()
-        .find(|(name, _)| name == "content-length")
-        .map(|(_, value)| value.parse::<usize>())
+/// Which message a body belongs to: its length rule differs when neither `Content-Length` nor
+/// `Transfer-Encoding` is sent (RFC 9112 § 6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// A request: no length means no body (the client waits for the answer on the same
+    /// connection, so reading to its close would wait until the client gives up).
+    Request,
+    /// An answer: no length means the body ends where the connection closes.
+    Answer,
+}
+
+fn read_body(
+    reader: &mut impl BufRead,
+    headers: &[(String, String)],
+    side: Side,
+) -> io::Result<Vec<u8>> {
+    let header = |wanted: &str| {
+        headers
+            .iter()
+            .find(|(name, _)| name == wanted)
+            .map(|(_, value)| value)
+    };
+    let length = header("content-length")
+        .map(|value| value.parse::<usize>())
         .transpose()
         .map_err(|_| invalid("a content length that is not a number"))?;
     match length {
@@ -148,6 +168,10 @@ fn read_body(reader: &mut impl BufRead, headers: &[(String, String)]) -> io::Res
             reader.read_exact(&mut body)?;
             Ok(body)
         }
+        None if side == Side::Request && header("transfer-encoding").is_some() => {
+            Err(invalid("a request body in a transfer encoding is not read"))
+        }
+        None if side == Side::Request => Ok(Vec::new()),
         None => {
             let mut body = Vec::new();
             reader.take(MAX_BODY as u64).read_to_end(&mut body)?;
@@ -253,7 +277,7 @@ pub fn request(
         .and_then(|code| code.parse().ok())
         .ok_or_else(|| invalid("not an HTTP answer"))?;
     let headers = read_headers(&mut reader)?;
-    let body = read_body(&mut reader, &headers)?;
+    let body = read_body(&mut reader, &headers, Side::Answer)?;
     Ok(Answer { status, body })
 }
 

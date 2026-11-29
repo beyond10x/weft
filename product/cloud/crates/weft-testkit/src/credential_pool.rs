@@ -6,17 +6,19 @@
 //! Paths:
 //!
 //! - `POST /commands/<Command>` with the command's input as a JSON object: `AddMember`,
-//!   `RecordLimit`, `CountSession`, `OpenSession`, `BindSession`, `ReleaseSession`. The answer is
-//!   `200 {"outcome": "<outcome>", "row": <the entity's row>}`; the outcome is the domain's
-//!   (`added`, `recorded`, `counted`, `opened`, `held`, `bound`, `released`).
+//!   `RecordLimit`, `CountSession`, `OpenSession`, `BindSession`, `ReleaseSession`, `EndSession`,
+//!   `ExpireSession`. The answer is `200 {"outcome": "<outcome>", "row": <the entity's row>}`; the
+//!   outcome is the domain's (`added`, `recorded`, `counted`, `opened`, `held`, `bound`,
+//!   `released`, `ended`, `expired`). `EndSession` and `ExpireSession` answer the member's row, the
+//!   entity they update.
 //! - `GET /views/Members`, `GET /views/Sessions`: `200` and a JSON list of rows, ordered by id. A
 //!   row holds the view's fields and, for a session, its lifecycle `state` (`Pending`, `Held`,
-//!   `Bound`).
+//!   `Bound`, `Ended`).
 //!
 //! Refusals answer `{"error": "<code>"}`: the domain's errors as `409` (`not_pending`,
-//! `hold_not_over`); a member or session that does not exist as `404` (`unknown_member`,
-//! `unknown_session`), an id that does exist on a create as `409` (`exists`), an unknown command or
-//! view as `404`, an input that does not read as `400` (`bad_input`).
+//! `hold_not_over`, `not_bound`, `not_idle`); a member or session that does not exist as `404`
+//! (`unknown_member`, `unknown_session`), an id that does exist on a create as `409` (`exists`),
+//! an unknown command or view as `404`, an input that does not read as `400` (`bad_input`).
 //!
 //! A member names its secret by name; the pool never holds a value. A timestamp is a count of
 //! seconds since the Unix epoch, and `now` is the pool's clock.
@@ -25,8 +27,18 @@
 //! (`live < cap`) and quota left or a window that has reset (`remaining > 0` or `resets_at <= now`)
 //! qualify; the session is bound to the first by fewest live sessions, then most remaining quota,
 //! then member id. When none qualifies the session is held until the earliest `resets_at` of a
-//! member of the model (ordered by `resets_at`, then member id). Binding does not count the session
-//! as live: the caller sends `CountSession`, as the domain has it.
+//! member of the model (ordered by `resets_at`, then member id). Binding records the input's
+//! `used_at` on the session and does not count it as live: the caller sends `CountSession`, as the
+//! domain has it.
+//!
+//! A bound session ends (cloudspec 25a0a68, unit session-end). `EndSession {session_id, member_id,
+//! tokens_spent, invocations_spent}` is refused `not_bound` unless the session is `Bound` to that
+//! member (an unknown session included); otherwise the session moves to `Ended` with what it spent,
+//! and the member's `live` falls by 1 and its `remaining` by `tokens_spent` (the domain sets
+//! `subject.remaining - input.tokens_spent`, with no floor). `ExpireSession {session_id,
+//! member_id}` is refused `not_bound` the same way, then `not_idle` while the session's `used_at`
+//! is less than 30 minutes before `now`; otherwise the session moves to `Ended` and the member's
+//! `live` falls by 1, its `remaining` unchanged.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -50,7 +62,8 @@ pub struct Member {
     pub live: i64,
     /// The live sessions the member takes at most.
     pub cap: i64,
-    /// The quota left in the current window, as last measured.
+    /// The tokens left in the current window, as the provider last reported them, less what
+    /// sessions ended since spent.
     pub remaining: i64,
     /// When the current window of the quota ends.
     pub resets_at: i64,
@@ -79,6 +92,8 @@ pub enum SessionState {
     Held,
     /// Bound to a member.
     Bound,
+    /// Ended by its caller, or expired when idle.
+    Ended,
 }
 
 impl SessionState {
@@ -87,9 +102,13 @@ impl SessionState {
             Self::Pending => "Pending",
             Self::Held => "Held",
             Self::Bound => "Bound",
+            Self::Ended => "Ended",
         }
     }
 }
+
+/// The pool's idle limit: a bound session unused this long expires (`ExpireSession`).
+pub const IDLE_LIMIT_SECONDS: i64 = 30 * 60;
 
 /// A caller's session for one model.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +121,12 @@ pub struct Session {
     pub member_id: Option<String>,
     /// The earliest reset of a member of the model, while the session is held.
     pub held_until: Option<i64>,
+    /// When the session was bound.
+    pub used_at: Option<i64>,
+    /// The tokens the session spent, recorded when it ended.
+    pub tokens_spent: Option<i64>,
+    /// The invocations the session made, recorded when it ended.
+    pub invocations_spent: Option<i64>,
     /// The lifecycle state.
     pub state: SessionState,
 }
@@ -110,8 +135,14 @@ impl Session {
     fn row(&self) -> Value {
         json!({
             "session_id": self.session_id, "model": self.model, "member_id": self.member_id,
-            "held_until": self.held_until, "state": self.state.name(),
+            "held_until": self.held_until, "used_at": self.used_at,
+            "tokens_spent": self.tokens_spent, "invocations_spent": self.invocations_spent,
+            "state": self.state.name(),
         })
+    }
+
+    fn bound_to(&self, member_id: &str) -> bool {
+        self.state == SessionState::Bound && self.member_id.as_deref() == Some(member_id)
     }
 }
 
@@ -131,6 +162,14 @@ const NOT_PENDING: Refused = Refused {
 const HOLD_NOT_OVER: Refused = Refused {
     status: 409,
     code: "hold_not_over",
+};
+const NOT_BOUND: Refused = Refused {
+    status: 409,
+    code: "not_bound",
+};
+const NOT_IDLE: Refused = Refused {
+    status: 409,
+    code: "not_idle",
 };
 const UNKNOWN_MEMBER: Refused = Refused {
     status: 404,
@@ -183,6 +222,8 @@ impl Pool {
             "OpenSession" => self.open_session(input),
             "BindSession" => self.bind_session(input, now),
             "ReleaseSession" => self.release_session(input, now),
+            "EndSession" => self.end_session(input, now, false),
+            "ExpireSession" => self.end_session(input, now, true),
             _ => Err(UNKNOWN_COMMAND),
         }
     }
@@ -225,6 +266,9 @@ impl Pool {
             model: text(input, "model")?,
             member_id: None,
             held_until: None,
+            used_at: None,
+            tokens_spent: None,
+            invocations_spent: None,
             state: SessionState::Pending,
         };
         if self.sessions.contains_key(&session.session_id) {
@@ -238,6 +282,7 @@ impl Pool {
     fn bind_session(&mut self, input: &Value, now: i64) -> Result<Value, Refused> {
         let session_id = text(input, "session_id")?;
         let model = text(input, "model")?;
+        let used_at = int(input, "used_at")?;
         let session = self.sessions.get_mut(&session_id).ok_or(UNKNOWN_SESSION)?;
         if session.state != SessionState::Pending {
             return Err(NOT_PENDING);
@@ -257,6 +302,7 @@ impl Pool {
             Some(member) => {
                 session.state = SessionState::Bound;
                 session.member_id = Some(member.member_id.clone());
+                session.used_at = Some(used_at);
                 Ok(answer("bound", session.row()))
             }
             None => {
@@ -285,6 +331,44 @@ impl Pool {
         }
         session.state = SessionState::Pending;
         Ok(answer("released", session.row()))
+    }
+
+    /// `EndSession` (`expire` false) and `ExpireSession` (`expire` true): the outcomes in the
+    /// domain's order, `not-bound`, then for an expiry `not-idle`, then the member's update with
+    /// the session moved to `Ended`.
+    fn end_session(&mut self, input: &Value, now: i64, expire: bool) -> Result<Value, Refused> {
+        let session_id = text(input, "session_id")?;
+        let member_id = text(input, "member_id")?;
+        let spent = if expire {
+            None
+        } else {
+            Some((
+                int(input, "tokens_spent")?,
+                int(input, "invocations_spent")?,
+            ))
+        };
+        let session = self
+            .sessions
+            .get_mut(&session_id)
+            .filter(|session| session.bound_to(&member_id))
+            .ok_or(NOT_BOUND)?;
+        if expire
+            && session
+                .used_at
+                .is_some_and(|used_at| used_at > now - IDLE_LIMIT_SECONDS)
+        {
+            return Err(NOT_IDLE);
+        }
+        let member = self.members.get_mut(&member_id).ok_or(UNKNOWN_MEMBER)?;
+        session.state = SessionState::Ended;
+        member.live -= 1;
+        if let Some((tokens_spent, invocations_spent)) = spent {
+            session.tokens_spent = Some(tokens_spent);
+            session.invocations_spent = Some(invocations_spent);
+            member.remaining -= tokens_spent;
+        }
+        let outcome = if expire { "expired" } else { "ended" };
+        Ok(answer(outcome, member.row()))
     }
 }
 

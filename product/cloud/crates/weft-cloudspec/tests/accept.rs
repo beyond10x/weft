@@ -417,20 +417,20 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(accepted("snippet").placement("jobs"), None);
 }
 
-/// cloudspec 2dd4ca8 (`story:cloudspec-pin-2dd4ca8`): the model-gateway-host golden carries its
-/// binding `model-gateway-host-a`, which gives each process its command and the pool its
-/// environment file; cloudspec maps all 17 objects, the two commands and the pool's environment
-/// file with `source: binding`.
+/// cloudspec 25a0a68 (`story:local-model-runtime`): the model-gateway-host golden carries its
+/// binding `model-gateway-host-a`, which gives each of the three processes (gateway, local-models,
+/// pool) its command and the pool its environment file; cloudspec maps all 23 objects, the three
+/// commands and the pool's environment file with `source: binding`.
 #[test]
-fn model_gateway_host_is_accepted_with_its_binding_and_17_mapped() {
+fn model_gateway_host_is_accepted_with_its_binding_and_23_mapped() {
     let s = accepted("model-gateway-host");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85"
+        "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74"
     );
     assert_eq!(
         s.binding_digest(),
-        "sha256:758e77c83937620ee3979f3fd97957edbb687bb17a69576cbbcf5790e10673ef"
+        "sha256:4581faee4f72962a5310c88a59f21d57d9aa4c0a499d4939001a519d566916ed"
     );
     let binding = s.binding().expect("model-gateway-host has a binding");
     assert_eq!(binding["binding"], "model-gateway-host-a");
@@ -440,7 +440,7 @@ fn model_gateway_host_is_accepted_with_its_binding_and_17_mapped() {
     );
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 17, "mapped_with_loss": 0, "refused": 0})
+        &json!({"mapped": 23, "mapped_with_loss": 0, "refused": 0})
     );
     let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
     let mut from_binding: Vec<&str> = steps.last().expect("a coverage step")["entries"]
@@ -455,6 +455,7 @@ fn model_gateway_host_is_accepted_with_its_binding_and_17_mapped() {
         from_binding,
         [
             "parts.gateway.command",
+            "parts.local-models.command",
             "parts.pool.command",
             "parts.pool.environment_files[0]"
         ]
@@ -465,7 +466,7 @@ fn model_gateway_host_is_accepted_with_its_binding_and_17_mapped() {
     );
     assert_eq!(
         s.source_digest(),
-        "sha256:d8bf4116fabc00682d691be6503f142fa9e74443051d35b1ac541321001e9f5d"
+        "sha256:0280d29ecbfd704ecf24fe3eb8e58f1693a294f4ae93c0488edad0b9a382dd5f"
     );
 }
 
