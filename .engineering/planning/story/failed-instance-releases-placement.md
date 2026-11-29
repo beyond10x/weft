@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:failed-instance-releases-placement
 kind: story
-status: active
+status: implemented
 title: An instance that fails or ends unknown releases its placement, so the node's capacity comes back
 relations:
 - decomposes: epic:walking-skeleton
@@ -22,10 +22,11 @@ scope:
   path: tools/synth-input.sh
 - confidence: cited
   path: tools/test-generated.sh
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T16:21:55Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-29T16:21:55Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T17:12:11Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-3f39b49
 kind: story
-status: active
+status: implemented
 title: 'weft vendors cloudspec''s blocks at 3f39b49: group and storage outcomes weft asked for'
 relations:
 - decomposes: epic:cloud-blocks
@@ -23,10 +23,11 @@ scope:
   path: tests/fixtures/
 - confidence: cited
   path: website/docs/
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T15:35:51Z", actor: "human:operator", revision: 9}
 - {from: "proposed", to: "active", at: "2026-11-29T15:35:51Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T17:12:10Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
