@@ -297,7 +297,7 @@ live pod was read, stopped or resumed.
 
 | Setting | Required | Means |
 |---|---|---|
-| `members` | with `credentials`, refused without | A non-empty list of `{secret, model, cap}` or `{secret, models, cap}`. With `model`, the entry is one member of the credential pool, named by its secret (the member id), with the model the credential serves. With `models` (a non-empty list, no model twice), it is one member per model, named `<secret>.<model>`, all with the same secret. `cap` is the live sessions each member takes at most (a positive integer). A secret named twice, or both `model` and `models`, is refused. |
+| `members` | with `credentials`, refused without | A non-empty list of `{secret, model, cap}` or `{secret, models, cap}`. With `model`, the entry is one member of the credential pool, named by its secret (the member id), with the model the credential serves. With `models` (a non-empty list, no model twice), it is one member per model, named `<secret>.<model>`, all with the same secret. `cap` is the live sessions each member takes at most (a positive integer). A member may name `account` (a DNS label of 1 to 56 characters) instead of `secret`: its secret is `claude-<account>`, which the control host creates once, without a value, as a `Platform` secret that the provider manages. An entry with both `secret` and `account`, or with neither, is refused. A secret named twice, or both `model` and `models`, is refused. |
 | `cli` | no | The Claude Code CLI the model gateway runs to call a member, default `claude` on the gateway's `PATH`. |
 | `base_url` | no | The hosted API of `offerings`, default `https://api.anthropic.com`. |
 
@@ -318,6 +318,45 @@ live pod was read, stopped or resumed.
   `model_endpoint` offering: its `id`, and its `display_name` as the name. The test stub answers a
   body written by hand to the documented shape; no request went to the hosted API.
 
+## Member secrets
+
+The control host grants the secret of each member of a Claude provider that is not `Retired` to
+the part `gateway` of the platform: a `Defined` workload of the platform's scope whose identity
+ends in `/gateway`. The secret becomes the variable of its name, so `claude-token-a` becomes
+`CLAUDE_TOKEN_A` (`story:claude-member-secrets`; `weft-bin`'s `member_grants.rs`). The control
+host sends `weft.secrets.GrantPlatformSecret` as `weft.actors.ControlPlane` once the platform's
+scope holds the secret. It does this on the next tick after the providers file changes. It never
+grants the same secret, part and variable twice. An active grant from an apply or one made by
+hand is left alone. When a member leaves the file, the control host revokes the grant it made
+(`weft.secrets.RevokePlatformGrant`). A grant revoked by hand stays revoked while the member stays
+in the file. A refused command is tried again after a wait that doubles. The gateway gets a newly
+granted value at its next start. These are the two member-grant steps of cloudspec's component
+`credential-pool`. Their rows are the members of the providers file, not
+`weft.credentials.MemberDelivery` records: no component of weft holds that entity, and the
+control host writes a `weft-not-run/1` line for it.
+
+A member may name an account label instead of a secret:
+
+```yaml
+- name: claude
+  adapter: claude
+  contributes: [credentials]
+  settings:
+    members:
+      - {account: acct0, models: [claude-opus-5-5], cap: 2}
+```
+
+Its secret is `claude-<account>`. The control host creates that secret once, as a `Platform`
+secret of the platform's scope with no value (`weft.secrets.CreateSecret` as
+`weft.actors.ControlPlane`). If a secret of that name already exists, it is used as it is. The
+operator enters the value as for any secret. The provider manages the secret. `GET
+/weft/managed-secrets` lists the managed secrets as `{"rows": [{"name": "claude-acct0",
+"managed_by": "claude"}]}`, for `weft.actors.ClusterOperator` and for a caller acting in the
+platform's scope. Every other caller gets `403`. The list holds names only, never a value. The
+secrets page of the account console hides these secrets until **Show managed secrets** is on, and
+then names the provider of each under Managed by. `tools/local-weft.sh apply` adds an account
+member to the pool's members file with the secret `claude-<account>`.
+
 ## Route
 
 `GET /weft/providers` answers `{"rows": [...]}`, one row per provider:
@@ -329,13 +368,15 @@ live pod was read, stopped or resumed.
 ```
 
 A claude row of `credentials` lists its members, each with `member_id`, `secret`, `model`, `cap`,
-`state` and `reason`; `secret` is `null` when the entry names none:
+`state`, `reason`, `account` (the label, or `null`) and `managed` (`true` for a member named by
+account). `secret` is `null` when the entry names none:
 
 ```json
 {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "secret": null,
  "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [],
  "members": [{"member_id": "claude-token-a", "secret": "claude-token-a",
-   "model": "claude-sonnet-4-5", "cap": 4, "state": "Registered", "reason": "secret-missing"}]}
+   "model": "claude-sonnet-4-5", "cap": 4, "state": "Registered", "reason": "secret-missing",
+   "account": null, "managed": false}]}
 ```
 
 It answers only the caller `weft.actors.ClusterOperator` (`403` for any other caller and for no
@@ -361,6 +402,10 @@ operation.
   `provider_id` (the provider's name), and pool and gateway read this file with `--providers`
   (`story:provider-members-in-pool`). The pool takes a provider of the file as Ready; the
   registry's state does not reach it.
+- OPEN: `managed_by` ([Member secrets](#member-secrets)). cloudspec's `weft.secrets.Secret` has
+  no field that names the provider that manages a secret. weft therefore derives it from the
+  providers file and does not store it. The field is asked of cloudspec: an optional `managed_by`
+  on `Secret`, an input of `CreateSecret`, and a column of the view `Secrets`.
 - OPEN: whether Runpod's GraphQL API takes the key as a bearer header for these queries. Runpod
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.

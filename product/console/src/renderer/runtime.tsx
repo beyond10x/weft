@@ -24,8 +24,11 @@ export interface HostProps {
   label?: string;
   /** Host data of fixture mode (`fixtures/<app>/hosts/<Host>.yaml`); none in live mode (live.ts). */
   data?: Json;
+  /** What a section-scope slot reports as the section's rows (`header.total`), for a host marked `reportsRows`. */
+  report?: (r: { status: ReadStatus; rows: Json[]; total: number }) => void;
 }
-export type HostComponent = ComponentType<HostProps>;
+/** A host component; `reportsRows`: it reports the rows it shows itself, not the rows of the slot's `reads`. */
+export type HostComponent = ComponentType<HostProps> & { reportsRows?: boolean };
 
 export interface ConfirmOptions {
   title: string;

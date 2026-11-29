@@ -1300,11 +1300,20 @@ bindings:
   # weft owns weft.credentials, and the part `pool` of model-gateway-host runs no level step. weft
   # writes its record at start (cloudspec-step-refusal/1, reason step_loop_deferred, cloudspec
   # a910c53; weft-testkit credential_pool, REFUSED_STEPS). cloudspec 6be94bc adds two level steps
-  # of that component as ControlPlane every PT5S (credentials.UngrantedDeliveries ->
-  # secrets.GrantPlatformSecret, credentials.RetiredGrants -> secrets.RevokePlatformGrant).
-  # weft-control accepts both commands, but the views read credentials.MemberDelivery, which no
-  # component of weft holds: the pool writes their records too, reason
-  # member_deliveries_not_served.
+  # of that component as ControlPlane every PT5S; since story:claude-member-secrets (the owner,
+  # 2026-11-29, option A: weft-control owns the member-secret delivery) they are weft-control's:
+  #   (members) credentials.UngrantedDeliveries -> secrets.GrantPlatformSecret -> ControlPlane
+  #   (members) credentials.RetiredGrants        -> secrets.RevokePlatformGrant -> ControlPlane
+  #             (weft-bin member_grants, on each tick of the control host. The views read
+  #             credentials.MemberDelivery, which no component of weft holds, so the rows are the
+  #             members of the control host's providers file: each member secret of a claude
+  #             provider is granted to the platform's part `gateway` as EnvVar at the variable of
+  #             its name, and the grant a removed member's secret holds is revoked. The control
+  #             host writes weft-not-run/1 for MemberDelivery. A member named by account gets its
+  #             Platform secret claude-<account> by secrets.CreateSecret as ControlPlane.)
+  # OPEN (cloudspec): weft.secrets.Secret has no field that names the provider managing a secret;
+  # the control host derives it from its providers file and stores it nowhere. The story asks
+  # cloudspec for an Optional field (managed_by) on Secret, CreateSecret and the Secrets view.
   #
   # Stamped time (hardening pass 5, tools/check-stamped-time.sh): an input of type
   # weft.shared.StampedAt is weft-control's clock. A step above stamps it from the actor's clock;

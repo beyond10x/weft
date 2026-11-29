@@ -45,6 +45,11 @@
 //! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
 //! again every second.
 //!
+//! The member secrets of the providers' claude members are granted to the platform's part
+//! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
+//! named by account is made ([`weft_bin::member_grants`], `story:claude-member-secrets`); `GET
+//! /weft/managed-secrets` lists the secrets a provider manages.
+//!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
 //! instance through an environment file of mode 0600. A store that does not open stops the start
@@ -71,6 +76,7 @@ use std::time::Duration;
 
 use std::sync::OnceLock;
 
+use weft_bin::member_grants;
 use weft_bin::providers::{self, Providers};
 use weft_bin::secrets::StoreSecrets;
 use weft_bin::site::Site;
@@ -293,6 +299,8 @@ fn main() -> ExitCode {
     {
         return ExitCode::FAILURE;
     }
+    host.members()
+        .set(member_grants::member_secrets(&providers.statuses()));
     let host = &host;
     let providers = &providers;
     std::thread::scope(|scope| {
@@ -311,7 +319,11 @@ fn main() -> ExitCode {
                     Err(error) => eprintln!("weft: {error}"),
                     // A value added to the store: the providers are checked again.
                     Ok(false) if now != generation => providers.refresh(),
-                    Ok(_) => {}
+                    Ok(false) => {}
+                    // Changed bytes: the members the next tick grants.
+                    Ok(true) => host
+                        .members()
+                        .set(member_grants::member_secrets(&providers.statuses())),
                 }
                 generation = now;
             }
@@ -319,6 +331,13 @@ fn main() -> ExitCode {
         weft_bin::serve(&listener, |request| -> Reply {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
+            } else if request.path == member_grants::PATH {
+                let answer =
+                    member_grants::answer(host.ports(), host.members(), request, TRUST_CALLERS);
+                let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
+                let actor = caller.as_ref().map(|caller| caller.actor.name());
+                host.log().request(None, actor, answer.status);
+                answer.into()
             } else if request.path == providers::PATH {
                 let answer = providers.answer(request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);

@@ -13,6 +13,7 @@ mod host_paths;
 mod https;
 mod job_run;
 mod machine_failure;
+mod member_grants;
 mod model_gateway_host;
 mod network;
 mod node_devices;
