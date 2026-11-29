@@ -104,8 +104,9 @@
 #              adds the file's members at its start (AddMember). When the providers file names a
 #              pod in a runpod entry's settings.pods, the entry's secret is added to the
 #              submission as a grant to $secret_reader as the variable the gateway reads it from
-#              (runpod-api-key as RUNPOD_API_KEY), unless that part has a grant of it already;
-#              with no pod named the submission stays as generated. Then each secret the submission
+#              (runpod-api-key as RUNPOD_API_KEY), unless that part has a grant of it already,
+#              and so is each pod's key_secret, the key of its vLLM server (pod-a-vllm-key as
+#              POD_A_VLLM_KEY); with no pod named the submission stays as generated. Then each secret the submission
 #              grants (cloudspec 7cc0c24: generate weft writes a variable of a host process from a
 #              secret as a grant on its part, such as model-credential-a as MODEL_CREDENTIAL_A of
 #              gateway in cloudspec's fixtures/weft/model-gateway-host-secrets.yaml), a DNS label,
@@ -850,22 +851,34 @@ provider_members() {
 # variable the gateway reads it from, its name in capitals with - as _ (runpod-api-key as
 # RUNPOD_API_KEY): {secret, mode EnvVar, target, pin Latest}, the grant cloudspec writes for a
 # variable of a host process from a secret. A part that has a grant of that secret already keeps
-# it. With no pod named the submission stays as cloudspec wrote it. Names only: grant_steps makes
-# the secret, the apply grants it (an Active grant of the same secret, identity and variable from
-# an earlier build is kept), and its value stays in the secret store.
+# it. With no pod named the submission stays as cloudspec wrote it. Each pod that names key_secret
+# (story runpod-pod-command: the secret of its vLLM server's API key, which the gateway sends to
+# the pod) gives that secret the same way (pod-a-vllm-key as POD_A_VLLM_KEY). Names only:
+# grant_steps makes the secret, the apply grants it (an Active grant of the same secret, identity
+# and variable from an earlier build is kept), and its value stays in the secret store.
 pod_grants() {
   [ "$(json ".architecture.parts[\"$secret_reader\"].kind // empty" "$submitted")" = process ] || return 0
   providers_file
-  pods=$(jq -r '.[] | select(.adapter == "runpod" and (.secret | type) == "string" and ((.settings.pods // []) | length) > 0)
-    | "\(.secret) \(.name) \(.settings.pods | length)"' "$dir/providers.json" 2> /dev/null) ||
+  # One line per secret, tab-separated, the secret last: <provider> entry <pods> <secret> for the
+  # entry's own, <provider> pod <pod id> <key_secret> for each pod's key.
+  pods=$(jq -r '.[] | select(.adapter == "runpod" and ((.settings.pods // []) | length) > 0) | .name as $n
+    | (if (.secret | type) == "string" then "\($n)\tentry\t\(.settings.pods | length)\t\(.secret)" else empty end),
+      (.settings.pods[] | select(has("key_secret") and .key_secret != null) | "\($n)\tpod\t\(.id)\t\(.key_secret)")' \
+    "$dir/providers.json" 2> /dev/null) ||
     fail "$dir/providers.json is no JSON list"
-  while read -r secret provider count; do
+  tab=$(printf '\t')
+  while IFS=$tab read -r provider kind detail secret; do
     [ -n "$secret" ] || continue
-    case $secret in
-      -* | *- | *[!a-z0-9-]*) fail "the runpod provider $provider names the secret '$secret', and it is not a DNS label (a-z, 0-9, - inside)" ;;
+    case $kind:$secret in
+      pod:-* | pod:*- | pod:*[!a-z0-9-]*) fail "the runpod provider $provider: pod $detail names the secret '$secret' as key_secret, and it is not a DNS label (a-z, 0-9, - inside)" ;;
+      *:-* | *:*- | *:*[!a-z0-9-]*) fail "the runpod provider $provider names the secret '$secret', and it is not a DNS label (a-z, 0-9, - inside)" ;;
     esac
     target=$(printf '%s' "$secret" | tr 'a-z-' 'A-Z_')
-    say "provider $provider names $count pod(s): the gateway reads its secret $secret as $target"
+    if [ "$kind" = pod ]; then
+      say "provider $provider: pod $detail names its key's secret $secret: the gateway reads it as $target"
+    else
+      say "provider $provider names $detail pod(s): the gateway reads its secret $secret as $target"
+    fi
     [ "$(json "any((.architecture.parts[\"$secret_reader\"].grants // [])[]; .secret == \"$secret\")" "$submitted")" = false ] ||
       continue
     jq -c --arg p "$secret_reader" --arg s "$secret" --arg t "$target" \

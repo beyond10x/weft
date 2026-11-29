@@ -5,6 +5,7 @@
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
 //!      [--secret-store <dir>]
 //! weft secret set <name> --control <url> --scope <scope_id>
+//! weft runpod pods|start|stop|terminate …
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -52,6 +53,10 @@
 //! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
 //! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
 //! version only.
+//!
+//! `weft runpod pods|start|stop|terminate` lists, starts, stops and removes a pod on Runpod's
+//! secure cloud whose vLLM server takes an API key ([`weft_bin::runpod`]); the Runpod key comes
+//! from `--key-file` or standard input, never from an argument.
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -175,6 +180,22 @@ fn options() -> Result<Options, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("runpod") {
+        return match weft_bin::runpod::cli(&args[1..]) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(error @ weft_bin::runpod::CliError::Usage(_)) => {
+                eprintln!("weft runpod: {error}\n{}", weft_bin::runpod::USAGE);
+                ExitCode::from(error.code())
+            }
+            Err(error) => {
+                eprintln!("weft runpod: {error}");
+                ExitCode::from(error.code())
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("secret") {
         return match weft_bin::secrets::cli(&args[1..]) {
             Ok(line) => {
@@ -190,7 +211,9 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>");
+            eprintln!(
+                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
+            );
             return ExitCode::from(2);
         }
     };

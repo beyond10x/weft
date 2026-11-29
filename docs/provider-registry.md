@@ -141,20 +141,59 @@ count does not show there.
 ### Pods
 
 `story:runpod-secure-pods`. The adapter can start, stop and remove an on-demand pod that serves one
-model (`Runpod::start_pod`, `stop_pod`, `terminate_pod`). No gateway route and no control host
-command starts or removes a pod. The gateway's scale-down stops and resumes a pod the operator
-named (below). A start costs money, and a live start needs the owner's word.
+model (`Runpod::start_pod`, `start_pod_with_key`, `stop_pod`, `terminate_pod`) and list the
+account's pods (`list_pods`). The operator's command `weft runpod` calls them (below,
+`story:runpod-pod-command`). No gateway route and no control host route starts or removes a pod.
+The gateway's scale-down stops and resumes a pod the operator named (below). A start costs money,
+and a live start needs the owner's word.
 
 | Call | Mutation |
 |---|---|
-| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000", env: [{key: "MODEL_NAME", value: "<model>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId }` |
+| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000 [--max-model-len <n>] [--gpu-memory-utilization <f>]", env: [{key: "MODEL_NAME", value: "<model>"}, {key: "VLLM_API_KEY", value: "<key>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId costPerHr machine { gpuDisplayName } }` |
 | Stop | `podStop(input: {podId}) { id desiredStatus }`: frees the GPU and keeps the volume. |
 | Remove | `podTerminate(input: {podId})`: answers no fields. |
+| List | `query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }`: read-only. |
 
 A start request names `gpu_type_id` (a machine type's id) and `model`, both required. It may also
-name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50) and `container_disk_gb` (20).
+name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50), `container_disk_gb` (20),
+`max_model_len` (a positive whole number) and `gpu_memory_utilization` (above 0, at most 1); the
+last two become vLLM's arguments of the same name, and without them vLLM uses its own defaults.
 The model is a Hugging Face repository or a path in the pod. It goes into the start command, so a
 space, a quote or a control character in it is refused.
+
+The pod's vLLM server takes an API key: `start_pod_with_key` writes it as the pod's environment
+variable `VLLM_API_KEY`, which vLLM's OpenAI server reads when no `--api-key` argument is given,
+and then answers `401` to a request under `/v1` without `Authorization: Bearer <key>`. The key is
+not in `dockerArgs`: Runpod passes `dockerArgs` to the image's entrypoint without a shell, so an
+argument cannot refer to the variable, and the variable alone keeps the key out of the start
+command. Runpod stores it with the pod's environment, where the account's key can read it. A key
+that is empty or holds a space, a quote or a control character is refused before any call.
+
+#### `weft runpod`
+
+```text
+weft runpod pods [--key-file <file>] [--base-url <url>]
+weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
+     [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
+     [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
+weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
+weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
+```
+
+- The Runpod key is read from the file `--key-file` names, else from standard input (one line,
+  without echo on a terminal). It is never an argument. `--base-url` defaults to
+  `https://api.runpod.io/graphql`.
+- `pods` prints a header and one tab-separated line per pod: id, name, GPU, GPU count, status, cost
+  per hour in US dollars, and `secure` or `community` (`-` where Runpod answers nothing).
+- `start` sends one deploy through `start_pod_with_key`, so every guard below holds: no argument
+  names a cloud. `--vllm-key-file` is required: the file's key is the pod's `VLLM_API_KEY`.
+  `--image` is the image (default the entry default, `vllm/vllm-openai:v0.29.0`). It prints four
+  lines: `pod <id>`, `gpu <name>`, `cost_per_hr <dollars>` and `url https://<id>-8000.proxy.runpod.net`.
+- `stop` prints `pod <id> <desired status>`. `terminate` removes the pod and its volume and prints
+  `pod <id> terminated`.
+- No output holds a key or an argument's value. Arguments that do not read, an empty key file, and
+  a start the adapter refuses exit 2 before any request; a request that fails exits 1 with the
+  adapter's reason (`credential-refused`, `unreachable`, `unexpected-answer`).
 
 Every pod runs on Runpod's secure cloud. Four things hold that:
 
@@ -169,9 +208,12 @@ above. It does not show:
 
 - the enum value `SECURE` in GraphQL. The GraphQL examples show only `ALL`; Runpod's REST APIs name
   `SECURE` and `COMMUNITY`, and its schema reference did not load;
-- that `dockerArgs` reaches the image's entrypoint (`vllm serve`) as its arguments.
+- that `dockerArgs` reaches the image's entrypoint (`vllm serve`) as its arguments;
+- that the deploy answers `costPerHr` and `machine { gpuDisplayName }`. The list query answered
+  those fields of a pod on 2026-11-29; the deploy's answer is taken to be the same pod type.
 
-Neither was checked against a live pod.
+None of these was checked against a live pod, and neither was that the image's vLLM reads
+`VLLM_API_KEY` (vLLM's documentation and source say it does).
 
 ### Pod routes and scale-down
 
@@ -195,6 +237,7 @@ model gateway (`--providers <file>`) routes each pod's model to the pod:
 | `model` | yes | The model the pod serves, `<name>@<version>`. The gateway calls the pod with `<name>` as the model. No two pods of an entry serve the same model. |
 | `base_url` | no | The pod's OpenAI-compatible API. Default `https://<id>-8000.proxy.runpod.net/v1`, Runpod's proxy of port 8000. |
 | `gpu_count` | no | The GPUs a resume asks for, default 1. |
+| `key_secret` | no | The name of the secret that holds the pod's vLLM API key (`story:runpod-pod-command`): lower-case letters, digits and `-` inside. The gateway sends the key to the pod as `Authorization: Bearer <key>`. Never a value. |
 
 | Setting of `scale_down` | Default | Means |
 |---|---|---|
@@ -205,9 +248,13 @@ model gateway (`--providers <file>`) routes each pod's model to the pod:
 A key either level does not know is refused at start, and so is `enabled: true` without
 `idle_seconds`.
 
-- The gateway calls `POST <endpoint>/chat/completions` with no credential, as it calls the local
-  runtime. A local route wins over a pod route, and a pod route over a pool member of the same
-  model. `/models` lists the model as `hosted`, and `/stats` counts its requests under the route
+- The gateway calls `POST <endpoint>/chat/completions` as it calls the local runtime. A pod that
+  names `key_secret` gets `Authorization: Bearer <key>` on that call and on `GET <endpoint>/models`,
+  the key read from the gateway's environment variable of that secret (`pod-a-vllm-key` is
+  `POD_A_VLLM_KEY`). While that variable is unset or empty, a request answers `500`
+  `credential_missing` with the secret and the variable, and the pod is not called. A pod without
+  `key_secret` gets no `Authorization` header. A local route wins over a pod route, and a pod route
+  over a pool member of the same model. `/models` lists the model as `hosted`, and `/stats` counts its requests under the route
   `hosted`. A pod that fails answers `502` `pod_failed`.
 - With `scale_down` enabled, one thread checks each pod every 200 ms. A pod that no request called
   for `idle_seconds` is stopped with `podStop`. It is never terminated, so its volume stays.

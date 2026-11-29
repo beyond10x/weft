@@ -41,7 +41,9 @@
 # existing environment file of gateway refuses the apply. A providers file whose runpod entry
 # names a pod adds the grant of runpod-api-key to gateway as RUNPOD_API_KEY to the submission,
 # makes that secret once and applies the changed submission; one with no pod adds none (story
-# runpod-key-to-gateway). No apply starts or stops a unit (the
+# runpod-key-to-gateway). A pod that names key_secret adds the grant of that secret as its
+# variable (pod-a-vllm-key as POD_A_VLLM_KEY) the same way, and a key_secret that is no DNS label
+# refuses the apply before it plans (story runpod-pod-command). No apply starts or stops a unit (the
 # control host has no --secret-scope since cloudspec 7cc0c24); a part of the applied release whose
 # instance failed applies the same file again (story state-upgrade-and-restart). probe sends the
 # gateway's POST /probe for each listed model or the one given, prints status, route, member and
@@ -434,6 +436,35 @@ done
 has "an apply with a pod named" '"name": "runpod-api-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
 grep -qx secret_runpod_api_key=sec-1 "$state/tenant.env" || { echo "FAIL: tenant.env has no line secret_runpod_api_key=sec-1"; fail=1; }
 has "an apply with a pod named" "--data-binary @$state/apply/model-gateway-host.submission.json" "$(grep '/cloudspec/submissions' "$fx/calls")"
+# story runpod-pod-command: a pod that names key_secret (its vLLM server's key) gives the gateway
+# the grant of that secret as its variable (pod-a-vllm-key as POD_A_VLLM_KEY) beside the entry's
+# runpod-api-key, which it holds already; the secret is made once and the changed submission is
+# applied. Names only, never a value.
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "pod-a-vllm-key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-key.json"
+local_providers=$fx/providers-pod-key.json
+: > "$fx/calls"
+run "an apply with a pod naming key_secret" 0 apply "$architecture" "$binding" && {
+  has "an apply with a pod naming key_secret" "provider runpod: pod pod-a names its key's secret pod-a-vllm-key: the gateway reads it as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "secret pod-a-vllm-key: the submission grants it to gateway as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "applied: release r-2" "$out"
+}
+key_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("POD"))]' \
+  "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
+[ "$key_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"},{"mode":"EnvVar","pin":"Latest","secret":"pod-a-vllm-key","target":"POD_A_VLLM_KEY"}]' ] ||
+  { echo "FAIL: an apply with a pod naming key_secret: the gateway's grants are $key_grants"; fail=1; }
+for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod naming key_secret sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+has "an apply with a pod naming key_secret" '"name": "pod-a-vllm-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "Pod_Key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-bad-key.json"
+local_providers=$fx/providers-pod-bad-key.json
+: > "$fx/calls"
+run "an apply with a pod whose key_secret is no DNS label" 1 apply "$architecture" "$binding" &&
+  has "an apply with a pod whose key_secret is no DNS label" "pod pod-a names the secret 'Pod_Key' as key_secret, and it is not a DNS label" "$err"
+[ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply refused for a key_secret planned"; fail=1; }
 local_providers=$fx/providers-no-pods.json
 : > "$fx/calls"
 run "an apply with no pod named" 0 apply "$architecture" "$binding" && lacks "an apply with no pod named" "runpod-api-key" "$out"
