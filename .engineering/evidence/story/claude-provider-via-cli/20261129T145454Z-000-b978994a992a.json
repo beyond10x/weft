@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T14:54:54Z",
+  "actor": "human:operator",
+  "artifact": "story:claude-provider-via-cli",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, 2026-11-29, typed in the coordinating session: the subscription keys are to be sent through the Claude Code CLI, not by direct HTTP; add opus and haiku to the model gateway; add more tokens named by account"
+  }
+}
