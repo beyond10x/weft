@@ -68,6 +68,11 @@
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
 //!   (E2); each also reads the assignment's rows ([`attempt_ports`]) to invoke nothing for an
 //!   assignment with no running process or no open session;
+//! - [`r2_end_assignment_on_failure`] and [`r2_end_assignment_on_exit`]
+//!   (`story:terminal-instance-ends-assignment`: the recorded end of an instance ends its
+//!   assignment without the node), ESS
+//!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
+//!   (E2);
 //! - [`edge_backend_ready`], [`edge_backend_restore`], [`edge_backend_restarting`] and
 //!   [`edge_backend_exited`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
@@ -106,6 +111,8 @@ pub mod r1_create_replica;
 pub mod r1_rollout_submit_job;
 pub mod r1_set_workload_replicas;
 pub mod r1_submit_scheduling_request;
+pub mod r2_end_assignment_on_exit;
+pub mod r2_end_assignment_on_failure;
 pub mod r4_assign;
 pub mod r4_bind_placement;
 pub mod r4_record_placement_assigned;
@@ -160,6 +167,8 @@ pub const ENTRIES: &[&Entry] = &[
     &r4_assign::ENTRY,
     &r4_schedule_instance::ENTRY,
     &r4_record_placement_assigned::ENTRY,
+    &r2_end_assignment_on_failure::ENTRY,
+    &r2_end_assignment_on_exit::ENTRY,
     &telemetry_close_log_streams_on_exit::ENTRY,
     &telemetry_close_log_streams_on_eviction::ENTRY,
     &telemetry_retire_series_on_exit::ENTRY,

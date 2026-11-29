@@ -569,6 +569,7 @@ components:
         - weft.nodes.Detach
         - weft.nodes.Drain
         - weft.nodes.EndAssignment
+        - weft.nodes.EndInstanceAssignment
         - weft.nodes.ExecEnded
         - weft.nodes.Heartbeat
         - weft.nodes.InstanceObserved
@@ -1730,12 +1731,53 @@ bindings:
       assignment_id: event.assignment_id
     delivery: at_least_once
     on_failure:
-      # not-active: harmless; the assignment already ended (a repeated observation) or was released
-      # when its lease ended (R3), and either move freed it.
+      # not-active: harmless; the assignment already ended (a repeated delivery, or its instance's
+      # recorded end between the observation and this delivery: InstanceObserved refuses a Stopped
+      # of an ended assignment, `already-ended`) or was released when its lease ended (R3), and
+      # either move freed it.
       drop: [not-active]
       # no-such-assignment and stop-not-observed cannot follow from this event (InstanceObserved
       # checked the assignment; the event is the stop observation); a transport failure is retried.
       retry: {except: [not-active]}
+
+  # Edge 1 without the node (story:terminal-instance-ends-assignment): the node recorded the
+  # instance's end (InstanceFailed, InstanceExited; cloudspec publishes both and binds them to the
+  # service's live count, workloads.yaml r2-replica-ended-on-*). An instance in Exited or Failed
+  # runs nowhere, so its Active assignment ends without waiting for the node's Stopped
+  # observation: a node that records the end and never comes back no longer keeps the placement
+  # Bound until its lease ends. Keyed by instance_id, the one key the events carry
+  # (nodes.yaml EndInstanceAssignment); its AssignmentEnded runs edge 2 as EndAssignment's does,
+  # and a later Stopped of the instance is refused as already ended. The node agent's own Stopped
+  # report (weft-agent follow/stopped.rs) stays as the repair of a state recorded before these
+  # bindings existed: the event of such an end was delivered then and is not delivered again.
+  - id: r2-end-assignment-on-failure
+    summary: End the assignment of an instance its node recorded failed.
+    when:
+      event: weft.workloads.InstanceFailed
+    invoke:
+      command: weft.nodes.EndInstanceAssignment
+    mapping:
+      instance_id: event.instance_id
+    delivery: at_least_once
+    on_failure: &end-instance-assignment-failure
+      # not-active: harmless; the instance has no Active assignment: its node observed it stopped
+      # first (r2-end-assignment-on-stopped), a repeated delivery ended it, its lease ended (R3),
+      # or it failed before any node took it (workloads.RecordArtifactRejected of a Scheduled
+      # instance whose assignment ended or was released).
+      drop: [not-active]
+      # A transport failure is retried.
+      retry: {except: [not-active]}
+
+  - id: r2-end-assignment-on-exit
+    summary: End the assignment of an instance its node recorded exited.
+    when:
+      event: weft.workloads.InstanceExited
+    invoke:
+      command: weft.nodes.EndInstanceAssignment
+    mapping:
+      instance_id: event.instance_id
+    delivery: at_least_once
+    on_failure: *end-instance-assignment-failure
 
   # Edge 2: the ended assignment frees its placement's units (scheduling.yaml ReleasePlacement).
   - id: r2-release-placement-on-end

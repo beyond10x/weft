@@ -807,10 +807,12 @@ fn a_released_assignment_stops_its_process_with_the_workloads_grace_and_kill_sco
 
 /// A `workloads` port whose stop waits out the rule's grace before the stub stops the workload,
 /// as `HostWorkloads` waits for a process that drains (`story:host-stop-grace`). It counts the
-/// stops begun.
+/// stops begun, and the key of each.
 struct Draining {
     stub: StubWorkloads,
     stopping: AtomicUsize,
+    /// The key of each stop begun, in order.
+    keys: Mutex<Vec<WorkloadKey>>,
     /// When the first stop began.
     began: Mutex<Option<Instant>>,
 }
@@ -833,6 +835,10 @@ impl Workloads for Draining {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get_or_insert_with(Instant::now);
+        self.keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(key.clone());
         self.stopping.fetch_add(1, Ordering::SeqCst);
         std::thread::sleep(rule.grace);
         self.stub.stop(key, rule)
@@ -857,7 +863,8 @@ impl Workloads for Draining {
 /// assignment of one of two processes on the node is released and its stop waits out its grace
 /// of 3 s (`grace: 3s`, kill `Mixed`); meanwhile the other process exits and the agent sees it:
 /// its `kept_down` line is written while the first stop still waits, and the first is reported
-/// stopped once its grace passed.
+/// stopped once its grace passed. The other process's recorded exit ends its assignment
+/// (`story:terminal-instance-ends-assignment`), so it is stopped once too, and neither twice.
 #[test]
 fn a_stop_that_waits_out_its_grace_does_not_hold_up_the_other_processes() {
     let (mut rows, first, second) = seeds::two_processes_on_one_node(
@@ -883,6 +890,7 @@ fn a_stop_that_waits_out_its_grace_does_not_hold_up_the_other_processes() {
     let port: &'static Draining = Box::leak(Box::new(Draining {
         stub: StubWorkloads::new(),
         stopping: AtomicUsize::new(0),
+        keys: Mutex::new(Vec::new()),
         began: Mutex::new(None),
     }));
     let (report, _) = follow(&host, &first.node_id, Some(port), None, "draining");
@@ -942,10 +950,31 @@ fn a_stop_that_waits_out_its_grace_does_not_hold_up_the_other_processes() {
         stops(&port.stub.events()),
         vec![StopRule::new(Duration::from_secs(3), KillScope::Mixed)]
     );
+    // story:terminal-instance-ends-assignment: the other instance's recorded exit ends its
+    // assignment, so the agent stops its process too (a process whose assignment no longer reads
+    // `Active`, the rule of `follow/supervise.rs`). No process's stop begins twice.
+    let begun_for = |placed: &Placed| {
+        port.keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|stopped| **stopped == key(placed))
+            .count()
+    };
+    wait_until(
+        "the stop of the exited process does not begin",
+        || format!("{:?}", port.keys.lock().map(|keys| keys.clone())),
+        || begun_for(&second) > 0,
+    );
     assert_eq!(
-        port.stopping.load(Ordering::SeqCst),
+        begun_for(&first),
         1,
-        "a second stop began"
+        "a second stop of the released process began"
+    );
+    assert_eq!(
+        begun_for(&second),
+        1,
+        "a second stop of the exited process began"
     );
 }
 
