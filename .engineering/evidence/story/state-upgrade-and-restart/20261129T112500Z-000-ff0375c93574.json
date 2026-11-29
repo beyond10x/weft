@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T11:25:00Z",
+  "actor": "human:operator",
+  "artifact": "story:state-upgrade-and-restart",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "defects the restart of the local weft on main d47fa37 found; the operator's standing order to decide implementation forks"
+  }
+}
