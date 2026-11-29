@@ -6,7 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ComponentType } from 'react';
 import { FixtureServer, NoFixture } from './fixtures.ts';
 import type { ReadResult } from './fixtures.ts';
-import { callerHeader, liveRead, readLiveConfig, readerActor } from './live.ts';
+import { callerHeader, commandActor, liveCommand, liveRead, readLiveConfig, readerActor } from './live.ts';
 import { values } from './expr.ts';
 import type { Scope } from './expr.ts';
 import { grantsOf, pageAllowed as allowedPage } from './grants.ts';
@@ -54,6 +54,8 @@ export interface AppCtx {
   setShell: (name: string, v: Json) => void;
   notify: (tone: Tone, title: string, body?: string) => void;
   runCommand: (command: string, input: Record<string, Json>) => void;
+  /** Counts the commands the control host accepted; every read of a section is asked again when it moves. */
+  revision: number;
   confirm: (o: ConfirmOptions) => Promise<boolean>;
   hosts: Record<string, HostComponent>;
   readView: (view: string, params: Record<string, Json>) => Promise<ReadResult>;
@@ -172,7 +174,7 @@ export function useRead(r: Reads | undefined, scope: Scope): ReadState {
     );
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, attempt]);
+  }, [key, attempt, app.revision]);
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
   const cur = st.key === key ? st : { status: (key ? 'loading' : 'idle') as ReadStatus, rows: [], total: 0, error: undefined };
   return { status: cur.status, rows: cur.rows, total: cur.total, error: cur.error, retry, view, params: params ?? {} };
@@ -299,15 +301,31 @@ export function useAppRuntime(bundle: Bundle, route: Route, go: (h: string) => v
   }, []);
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
+  const [revision, setRevision] = useState(0);
   const runCommand = useCallback((command: string, input: Record<string, Json>) => {
     const rec: CommandRecord = { command, input, at: new Date().toISOString() };
     const w = window as unknown as { __weftCommands?: CommandRecord[] };
     (w.__weftCommands ??= []).push(rec);
     const shown = Object.entries(input).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join(', ');
-    // Live mode reads from a control host but sends no command yet (a later story).
-    if (live) notify('info', `${command.split('.').pop()} not sent`, `The console sends no command to the control host yet: ${command}${shown ? ` { ${shown} }` : ''}`);
-    else notify('success', `${command.split('.').pop()} sent`, `Fixture mode, no backend: ${command}${shown ? ` { ${shown} }` : ''}`);
-  }, [notify, live]);
+    const short = command.split('.').pop();
+    if (!live) {
+      notify('success', `${short} sent`, `Fixture mode, no backend: ${command}${shown ? ` { ${shown} }` : ''}`);
+      return;
+    }
+    // Live mode: the control host decides. An accepted command makes every section read again.
+    const who = commandActor(bundle.model, bundle.doc, routeRef.current.page, grants, command);
+    liveCommand(live.base, command, input, callerHeader(bundle.model, who, actor)).then(
+      (a) => {
+        if (a.accepted) {
+          notify('success', `${short}: ${a.outcome}`, `The control host accepted ${command}.`);
+          setRevision((r) => r + 1);
+        } else {
+          notify('danger', `${short} refused: ${a.outcome}`, `The control host answered ${a.status}${a.error ? ` (${a.error})` : ''} for ${command}${shown ? ` { ${shown} }` : ''}.`);
+        }
+      },
+      (e) => notify('danger', `${short} failed`, String((e as Error)?.message ?? e)),
+    );
+  }, [notify, live, bundle, grants, actor]);
 
   const [confirmState, setConfirm] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
   const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setConfirm({ ...o, resolve })), []);
@@ -316,7 +334,7 @@ export function useAppRuntime(bundle: Bundle, route: Route, go: (h: string) => v
   const pageAllowed = useCallback((p: string) => allowedPage(bundle.doc, p, grants), [bundle, grants]);
 
   const app: AppCtx = {
-    bundle, doc: bundle.doc, server, live: !!live, actor, route, go, setQuery, shell, setShell, notify, runCommand, confirm, hosts, readView, peekView, grants, may, pageAllowed,
+    bundle, doc: bundle.doc, server, live: !!live, actor, route, go, setQuery, shell, setShell, notify, runCommand, revision, confirm, hosts, readView, peekView, grants, may, pageAllowed,
   };
   return { app, toasts, dismiss, confirmState, closeConfirm: (ok: boolean) => { confirmState?.resolve(ok); setConfirm(null); } };
 }

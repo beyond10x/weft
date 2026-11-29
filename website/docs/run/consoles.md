@@ -9,9 +9,10 @@ components live in [`product/console`](https://github.com/beyond10x/weft/tree/ma
 
 :::note[Fixture data]
 By default the consoles answer every read from fixture files. They can read from a running
-control host instead ([Read from a control host](#read-from-a-control-host)). They send no
-command in either mode: a command you send, such as Drain or Scale, shows what it would send and
-changes nothing. The names, ids and hosts in the fixtures are invented.
+control host instead ([Read from a control host](#read-from-a-control-host)). On fixture data a
+command you send, such as Drain or Scale, shows what it would send and changes nothing. On a
+control host the console sends it, and the control host accepts or refuses it. The names, ids and
+hosts in the fixtures are invented.
 :::
 
 ## Operator console
@@ -108,6 +109,12 @@ serves no view for these sections yet, so they show the error state:
 - the alerts on the account Overview (`weft.observability.Alerts`);
 - the log streams of an instance (`weft.observability.InstanceLogStreams`);
 - the deploy gates of an environment (`weft.pipelines.DeployGatesOfEnvironment`).
+
+A command is sent as `POST /weft/commands/<Command>` with its input as the body. It names the
+page's actor in `X-Weft-Caller` when that actor is granted the command, otherwise the first held
+actor that is. A message shows the outcome the control host answered. After an accepted command
+every section of the page reads again. A refusal changes nothing. A command the control host has
+no behaviour for answers 501, and the message shows that status and the reason.
 
 The log tail of an instance shows no lines in this mode: the lines come over the exec channel,
 which the console does not open.
@@ -209,7 +216,9 @@ that scrolls sideways without a shadow on the hidden side or without keyboard fo
 For the control host mode, Playwright starts `preview` against a recorded control host on
 loopback (`product/console/e2e/live-stub.ts`). It checks that the Overview, Nodes, node detail,
 Formations and Workloads pages show that control host's rows and not the fixture rows, and that
-each request names the page's actor. It also checks that a control host that cannot be reached
+each request names the page's actor. On a formation's pages it checks the workloads, links and
+border routes, and that Remove on a link or a component sends the command and the row is gone
+afterwards, while a component a link still names is refused and stays. It also checks that a control host that cannot be reached
 shows the error state.
 
 For the model gateway page, Playwright starts `preview` against a recorded gateway and pool
