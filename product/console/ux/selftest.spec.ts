@@ -1,7 +1,8 @@
 // Self-tests of the harness, on fixed shapes, no console: the gate probes find what they exist for,
-// the one-call read gives what the separate checks give, the load shift follows its formula, the
-// ratchet fails on each of its cases, and the core imports nothing from the console's source (only
-// the adapter knows the consoles, ui-iteration-loop § 1).
+// the one-call read gives what the separate checks give, the browser sees only the committed fonts
+// (`fonts.ts`), the load shift follows its formula, the ratchet fails on each of its cases, and the
+// core imports nothing from the console's source (only the adapter knows the consoles,
+// ui-iteration-loop § 1).
 
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -82,6 +83,27 @@ test('L2 self-test: gate 5 finds a colour pair that fails contrast', async ({ pa
   await page.setContent('<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Title</h1><p style="color:#bbb;background:#fff">faint text</p></main></body></html>');
   const ids = (await axe(page)).filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => v.id);
   expect(ids).toContain('color-contrast');
+});
+
+test('fonts self-test: the browser renders every family with the committed fonts only, the same on every machine', async ({ page }) => {
+  // A family installed on one machine only (Inter here, not on the forge), the generic families,
+  // and a family no machine has: each resolves to a committed font, never to a system font.
+  const families = ['Inter', 'system-ui', 'sans-serif', 'serif', 'Roboto', 'no such family', 'monospace', "'JetBrains Mono', ui-monospace, monospace"];
+  await page.setContent(
+    `<body>${families.map((f, i) => `<p id="f${i}" style="font-family:${f.replace(/"/g, '&quot;')}">1,088.64 Width</p>`).join('')}</body>`,
+  );
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  const { root } = await cdp.send('DOM.getDocument');
+  const used: string[] = [];
+  for (let i = 0; i < families.length; i += 1) {
+    const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: `#f${i}` });
+    const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+    used.push(`${families[i]}: ${fonts.map((f) => f.familyName).join(', ')}`);
+  }
+  const mono = new Set([6, 7]);
+  expect(used).toEqual(families.map((f, i) => `${f}: ${mono.has(i) ? 'DejaVu Sans Mono' : 'DejaVu Sans'}`));
 });
 
 test('L3 self-test: the load shift is the moved share of the viewport times the farthest move, from the loading state', async ({ page }) => {

@@ -43,7 +43,13 @@ none is written before the specification of what it implements.
   ux/ratchet.ts update` after a full run), a missing value, or a value worse than the baseline on
   the main branch of origin without a `decision` id fails. The run writes its output under
   target/console/ux. Each test ends within 60 s, the run within 120 s; a new page or task adds its
-  baseline values in the same change.
+  baseline values in the same change. The browser of the ux run and of `product/console/e2e/` sees only the fonts
+  committed in `product/console/ux/fonts/` (DejaVu Sans and DejaVu Sans Mono 2.37, the forge
+  runner's fallback for the consoles' stacks): `product/console/ux/fonts.ts` writes a fontconfig
+  file under target/console that the Playwright configs pass as `FONTCONFIG_FILE`, and a self-test
+  fails when a family resolves to any other font. Text widths are then the same on every machine; a
+  host font (Inter on a machine that has it installed; the forge has not) no longer hides an
+  overflow the forge finds.
 - `target/generated/`: the code ESS synthesizes from `ess/`, not committed; `tools/synth.sh`
   writes `target/generated/`, cached by the digest of its sources. Crates use it through path dependencies, so a cargo
   command in the root workspace fails with "failed to read
