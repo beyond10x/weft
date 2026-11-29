@@ -417,20 +417,22 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(accepted("snippet").placement("jobs"), None);
 }
 
-/// cloudspec 25a0a68 (`story:local-model-runtime`): the model-gateway-host golden carries its
-/// binding `model-gateway-host-a`, which gives each of the three processes (gateway, local-models,
-/// pool) its command and the pool its environment file; cloudspec maps all 23 objects, the three
-/// commands and the pool's environment file with `source: binding`.
+/// cloudspec 0b54f0c (`story:local-model-runtime`, `story:binding-environment`): the
+/// model-gateway-host golden carries its binding `model-gateway-host-a`, which gives each of the
+/// three processes (gateway, local-models, pool) its command, the pool its environment file and
+/// local-models the variable `MODELS_DIR`; cloudspec maps all 25 objects, the three commands, the
+/// pool's environment file and the variable with `source: binding`, and writes the variable into
+/// the part's `environment`.
 #[test]
-fn model_gateway_host_is_accepted_with_its_binding_and_23_mapped() {
+fn model_gateway_host_is_accepted_with_its_binding_and_25_mapped() {
     let s = accepted("model-gateway-host");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74"
+        "sha256:84a09c4d75c43ae2fa0de605a1b85728491cf0008c4967b106704fef235d6089"
     );
     assert_eq!(
         s.binding_digest(),
-        "sha256:4581faee4f72962a5310c88a59f21d57d9aa4c0a499d4939001a519d566916ed"
+        "sha256:e7d54c37b5ae7dfa9ff38ddd447520e480679c0a76b340f051087b9eef75a487"
     );
     let binding = s.binding().expect("model-gateway-host has a binding");
     assert_eq!(binding["binding"], "model-gateway-host-a");
@@ -439,8 +441,16 @@ fn model_gateway_host_is_accepted_with_its_binding_and_23_mapped() {
         json!(["/etc/example/pool.env"])
     );
     assert_eq!(
+        binding["programs"]["local-models"]["environment"],
+        json!({"MODELS_DIR": "/srv/example/models"})
+    );
+    assert_eq!(
+        s.architecture()["parts"]["local-models"]["environment"],
+        json!({"MODELS_DIR": "/srv/example/models"})
+    );
+    assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 23, "mapped_with_loss": 0, "refused": 0})
+        &json!({"mapped": 25, "mapped_with_loss": 0, "refused": 0})
     );
     let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
     let mut from_binding: Vec<&str> = steps.last().expect("a coverage step")["entries"]
@@ -456,6 +466,7 @@ fn model_gateway_host_is_accepted_with_its_binding_and_23_mapped() {
         [
             "parts.gateway.command",
             "parts.local-models.command",
+            "parts.local-models.environment.MODELS_DIR",
             "parts.pool.command",
             "parts.pool.environment_files[0]"
         ]
@@ -466,7 +477,7 @@ fn model_gateway_host_is_accepted_with_its_binding_and_23_mapped() {
     );
     assert_eq!(
         s.source_digest(),
-        "sha256:0280d29ecbfd704ecf24fe3eb8e58f1693a294f4ae93c0488edad0b9a382dd5f"
+        "sha256:05fdc6d9a140ac0c2259ee56c5f4eb1c1d43ef039a6cfecff99e58f96d17330b"
     );
 }
 

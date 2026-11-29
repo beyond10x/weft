@@ -1,9 +1,9 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 25a0a68, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 0b54f0c, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
-//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 25a0a68,
-//! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`) through
+//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 0b54f0c,
+//! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`, `story:binding-environment`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -31,8 +31,10 @@ use weft_types::workloads::{
     ShapeSettings, Stop, Upgrade, UpgradeKind, WorkloadData,
 };
 
+use weft_platform::local::stub::{StubEvent, StubWorkloads};
+
 use crate::cloudspec_apply_args::volumes;
-use crate::host_paths::operator;
+use crate::host_paths::{self, operator};
 
 /// The pool the `process` golden places its scope `node` on.
 const POOL: &str = "build";
@@ -662,15 +664,15 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(releases[0].state, ReleaseState::Planned, "{releases:?}");
 }
 
-/// The `model-gateway-host` golden (cloudspec 25a0a68, binding `model-gateway-host-a`) is
+/// The `model-gateway-host` golden (cloudspec 0b54f0c, binding `model-gateway-host-a`) is
 /// submitted, planned, made `Ready` and applied. Its three process parts become three `Daemon`
 /// workloads of package kind `Process`, isolation `None`, run as the deploying user on host
-/// `workstation`, each with one `Main` process running the command the binding names and the
-/// environment files of its part: `gateway` runs `/usr/bin/true --listen 127.0.0.1:8400` and
-/// reads `${home}/.config/model-gateway/credentials.env` (named by the architecture),
-/// `local-models` runs `/usr/bin/true --listen 127.0.0.1:8402` and reads none, `pool` runs
-/// `/usr/bin/true --listen 127.0.0.1:8401` and reads `/etc/example/pool.env` (named by the
-/// binding). Each serves its TCP port on loopback; the gateway's egress
+/// `workstation`, each with one `Main` process running the command the binding names, the
+/// environment and the environment files of its part: `gateway` runs `/usr/bin/true --listen
+/// 127.0.0.1:8400` and reads `${home}/.config/model-gateway/credentials.env` (named by the
+/// architecture), `local-models` runs `/usr/bin/true --listen 127.0.0.1:8402` with `MODELS_DIR`
+/// (named by the binding) and reads no file, `pool` runs `/usr/bin/true --listen 127.0.0.1:8401`
+/// and reads `/etc/example/pool.env` (named by the binding). Each serves its TCP port on loopback; the gateway's egress
 /// `models.provider.example:443` is its egress claim, and the only one: the optional GPU of
 /// `local-models` is no claim (cloudspec maps it to the node's own device inventory).
 #[test]
@@ -724,10 +726,12 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         path: path.to_owned(),
         optional: None,
     };
-    for (name, command, environment_files, port, tcp) in [
+    let none = BTreeMap::new;
+    for (name, command, environment, environment_files, port, tcp) in [
         (
             "gateway",
             words(&["/usr/bin/true", "--listen", "127.0.0.1:8400"]),
+            none(),
             Some(vec![file("${home}/.config/model-gateway/credentials.env")]),
             "models",
             8400,
@@ -735,6 +739,7 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         (
             "local-models",
             words(&["/usr/bin/true", "--listen", "127.0.0.1:8402"]),
+            BTreeMap::from([("MODELS_DIR".to_owned(), "/srv/example/models".to_owned())]),
             None,
             "models",
             8402,
@@ -742,6 +747,7 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         (
             "pool",
             words(&["/usr/bin/true", "--listen", "127.0.0.1:8401"]),
+            none(),
             Some(vec![file("/etc/example/pool.env")]),
             "sessions",
             8401,
@@ -771,6 +777,7 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         );
         assert_eq!(workload.processes[0].role, ProcessRole::Main, "{name}");
         assert_eq!(workload.processes[0].command, command, "{name}");
+        assert_eq!(workload.processes[0].environment, environment, "{name}");
         assert_eq!(workload.environment_files, environment_files, "{name}");
         assert_eq!(
             served(workload),
@@ -794,4 +801,102 @@ fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_
         .map(|rule| (rule.host.clone(), rule.port))
         .collect();
     assert_eq!(allowed, vec![("models.provider.example".to_owned(), 443)]);
+}
+
+/// `story:binding-environment`: the `model-gateway-host` golden's binding gives `local-models` the
+/// variable `MODELS_DIR` (`programs.local-models.environment`, coverage `source: binding`).
+/// Applied on a node of the hosts pool whose session reports a deployer, the instance of
+/// `local-models` carries it in its process's environment as the control host records it, and the
+/// node agent hands it to the `workloads` port (the in-memory stub here, substrate on a host) in
+/// the start's environment. The golden's scope `workstation` is placed on that node by its
+/// identity; nothing else of the golden changes.
+#[test]
+fn a_variable_the_binding_gives_local_models_reaches_its_started_process() {
+    let golden: serde_json::Value =
+        serde_json::from_slice(&cloudspec::golden("model-gateway-host")).expect("JSON");
+    let from_binding = golden["coverage"]["steps"]
+        .as_array()
+        .and_then(|steps| steps.last())
+        .and_then(|step| step["entries"].as_array())
+        .into_iter()
+        .flatten()
+        .any(|entry| {
+            entry["object"] == "parts.local-models.environment.MODELS_DIR"
+                && entry["source"] == "binding"
+        });
+    assert!(
+        from_binding,
+        "the golden's coverage marks no MODELS_DIR from the binding"
+    );
+
+    let dir = weft_testkit::TempDir::new();
+    let (deployer, _home) = host_paths::deployer(dir.path());
+    let w = host_paths::World::new();
+    operator(
+        &w.client,
+        "weft.inventory.DefineResourceClass",
+        json!({
+            "class_name": "egress",
+            "category": "Network",
+            "unit": "Count",
+            "divisible": false,
+            "sharing": ["Exclusive"],
+            "scope": "Cluster",
+            "lifetime": "Independent",
+        }),
+        "defined",
+    );
+    let node = w.node(&w.hosts, &deployer);
+    let mut doc = golden;
+    doc["architecture"]["parts"]["workstation"]["placement"]["host"] = json!(node);
+    doc["digests"]["architecture"] = json!(weft_cloudspec::digest(
+        weft_cloudspec::canonical(&doc["architecture"]).as_bytes()
+    ));
+    let bytes = serde_json::to_vec_pretty(&doc).expect("a JSON value writes");
+    let answer = w.process.apply(&w.client, &bytes);
+    assert_eq!(answer.status, 202, "{}", answer.body);
+    let local_models = host_paths::workload_of(&answer.body, "local-models");
+
+    let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
+    let report = dir.path().join("report.jsonl");
+    host_paths::follow(&w, &node, stub, &report);
+    let started = || {
+        stub.events()
+            .into_iter()
+            .filter_map(|event| match event {
+                StubEvent::Started { spec, .. } => Some(*spec),
+                _ => None,
+            })
+            .find(|spec| spec.argv.last().map(String::as_str) == Some("127.0.0.1:8402"))
+    };
+    host_paths::wait_until(
+        "the local-models process was not started",
+        || {
+            format!(
+                "{:?} {:?} {:?}",
+                w.instances_of(&local_models),
+                stub.events(),
+                host_paths::lines(&report)
+            )
+        },
+        || started().is_some(),
+    );
+    let instances = w.instances_of(&local_models);
+    assert_eq!(instances.len(), 1, "{instances:?}");
+    assert_eq!(
+        instances[0]["processes"][0]["environment"]["MODELS_DIR"],
+        json!("/srv/example/models"),
+        "{instances:?}"
+    );
+    let spec = started().expect("the local-models start");
+    assert_eq!(
+        spec.argv,
+        ["/usr/bin/true", "--listen", "127.0.0.1:8402"],
+        "{spec:?}"
+    );
+    assert_eq!(
+        spec.env.get("MODELS_DIR").map(String::as_str),
+        Some("/srv/example/models"),
+        "{spec:?}"
+    );
 }
