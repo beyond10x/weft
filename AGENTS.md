@@ -120,6 +120,10 @@ none is written before the specification of what it implements.
   `b10x-docs-site.yml` (deploys). Build and check it as the forge's job "Build documentation"
   does: `slot --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the Playwright
   browser, the build, the ux run of `website/ux/` with its baseline ratchet, the typecheck).
+  Its install lives in the target directory, and `tools/docs-site.sh` writes
+  `website/node_modules` as a link to it: a slot build node keeps the job's target directory
+  between jobs and removes the other ignored paths of the checkout, so npm ci runs only when its
+  inputs changed (`tools/test-docs-site-install.sh`).
   `task check` runs it through `tools/check.d/45-docs-site.sh` when `website/` changed. The
   forge's npm 10 fetches the git dependency `@beyond10x/docs-system` without a setting; npm 12
   refuses it unless `website/.npmrc` (`allow-git=root`) allows it. Never change the user's or the

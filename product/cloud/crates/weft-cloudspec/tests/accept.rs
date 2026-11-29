@@ -1,9 +1,11 @@
 //! The five goldens are accepted, with the digests cloudspec wrote, recomputed here.
 
 use serde_json::{json, Value};
-use weft_cloudspec::{canonical, digest, Placement, Submission};
+use weft_cloudspec::{
+    canonical, digest, is_scope, is_workload, Placement, Submission, SCOPE_KIND, WORKLOAD_KINDS,
+};
 
-use crate::golden;
+use crate::{bytes, golden, golden_value};
 
 /// `sha256:` of the canonical JSON `null`: the binding digest of a submission without a binding.
 const NO_BINDING: &str = "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b";
@@ -74,9 +76,73 @@ fn workstation_is_accepted_with_its_split_binding() {
     naming.sort();
     assert_eq!(naming, ["operator", "worker"]);
     assert_eq!(
-        s.source_digest(),
-        "sha256:64385213c4fee2af137ba7da197d7a8a2cf18b5ca037f3d78ec8fe531ba40c85"
+        weft_counts(&s),
+        &json!({"mapped": 4, "mapped_with_loss": 0, "refused": 34})
     );
+    // Since cloudspec 08fb5d0 (`story:cloudspec-goldens-ports`): the fields that need a runtime
+    // port weft's target does not serve, each inside a part the coverage refuses as a whole.
+    assert_eq!(
+        not_served(&s),
+        [
+            ("parts.tree.per", "volumes"),
+            ("parts.builds.image", "images"),
+            ("parts.gateway.image", "images"),
+            ("parts.operator.package", "images"),
+            ("parts.worker.package", "images"),
+            ("parts.core.image", "images"),
+            ("parts.builds.secrets", "secret-store"),
+            ("parts.gateway.secrets", "secret-store"),
+            ("parts.operator.secrets", "secret-store"),
+            ("parts.worker.secrets", "secret-store"),
+            ("parts.core.secrets", "secret-store"),
+            ("parts.gateway.needs", "managed-services"),
+        ]
+    );
+    assert_inside_refused_parts(&s);
+    assert_eq!(
+        s.source_digest(),
+        "sha256:60a58913c9d606ccb3d5be6b12ce40558c6831c3fd5f22eece6f2a34055284bf"
+    );
+}
+
+/// The `(object, port)` of each `port_not_served` entry of the last coverage step, in the step's
+/// order (`story:cloudspec-goldens-ports`): a field of a part that needs a runtime port weft's
+/// target does not serve. Each such entry is `refused`, so the apply reads its object as every
+/// refused object (`weft-bin` `cloudspec_apply.rs`, `Refused`).
+fn not_served(s: &Submission) -> Vec<(&str, &str)> {
+    let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
+    steps.last().expect("a coverage step")["entries"]
+        .as_array()
+        .expect("coverage entries")
+        .iter()
+        .filter(|entry| entry["rule"] == "port_not_served")
+        .map(|entry| {
+            assert_eq!(entry["status"], "refused", "{entry}");
+            (
+                entry["object"].as_str().expect("an object"),
+                entry["port"].as_str().expect("a port"),
+            )
+        })
+        .collect()
+}
+
+/// Each `port_not_served` object of `s` lies inside a part (`parts.<key>.<field>`) the coverage
+/// refuses as a whole, so none of them reaches a workload in these goldens.
+fn assert_inside_refused_parts(s: &Submission) {
+    let refused = weft_objects(s, "refused");
+    for (object, _) in not_served(s) {
+        let mut path = object.splitn(3, '.');
+        let part = format!(
+            "{}.{}",
+            path.next().expect("parts"),
+            path.next().expect("a key")
+        );
+        assert!(path.next().is_some(), "{object} names a field of a part");
+        assert!(
+            refused.contains(&part.as_str()),
+            "{object}: {part} is mapped"
+        );
+    }
 }
 
 /// The objects of the last coverage step with `status`, in the step's order.
@@ -257,8 +323,11 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
 
 /// The workload-config golden: a service and an agent, each refused as a whole (weft runs
 /// neither kind), with their text environment and arguments mapped and every secret refused.
+/// Since cloudspec 08fb5d0 (`story:cloudspec-goldens-ports`) the coverage also refuses the fields
+/// that need a runtime port weft's target does not serve: each part's image or package (`images`)
+/// and its environment and secret files (`secret-store`); 15 refused.
 #[test]
-fn workload_config_is_accepted_with_9_refused_in_the_weft_step() {
+fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
     let s = accepted("workload-config");
     assert_eq!(
         s.architecture_digest(),
@@ -269,7 +338,7 @@ fn workload_config_is_accepted_with_9_refused_in_the_weft_step() {
     assert_eq!(s.architecture()["architecture"], "workload-config");
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 5, "mapped_with_loss": 0, "refused": 9})
+        &json!({"mapped": 5, "mapped_with_loss": 0, "refused": 15})
     );
     assert_eq!(
         weft_objects(&s, "mapped"),
@@ -285,8 +354,20 @@ fn workload_config_is_accepted_with_9_refused_in_the_weft_step() {
     assert!(refused.contains(&"parts.api"), "{refused:?}");
     assert!(refused.contains(&"parts.assistant"), "{refused:?}");
     assert_eq!(
+        not_served(&s),
+        [
+            ("parts.api.image", "images"),
+            ("parts.assistant.package", "images"),
+            ("parts.api.environment", "secret-store"),
+            ("parts.api.secret_files", "secret-store"),
+            ("parts.assistant.environment", "secret-store"),
+            ("parts.assistant.secret_files", "secret-store"),
+        ]
+    );
+    assert_inside_refused_parts(&s);
+    assert_eq!(
         s.source_digest(),
-        "sha256:898516f1d9dd3db718cc298557b0b39f745095a83e2c2e15eb5fadb21645ee6b"
+        "sha256:166de30372cab6a03d5518afeb02bbf0e27f90c31a8af5c7dd85da2808c0d25c"
     );
 }
 
@@ -334,4 +415,78 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(s.placement("node-daemon"), None);
     assert_eq!(s.placement("no-such-part"), None);
     assert_eq!(accepted("snippet").placement("jobs"), None);
+}
+
+/// `story:cloudspec-parts-by-kind`, outcome 2: weft's one list of workload kinds is cloudspec's
+/// block `workloads` (service, process, agent, frontend, snippet, ess_system). A part with no
+/// `block` is a workload part by one of them and a scope part by `kind: scope`; a part that names
+/// its `block` is told by it (`cloudspec-architecture/1`: an actor of kind `agent`, as the
+/// host-daemon golden's `session`, is no workload).
+#[test]
+fn a_part_is_told_by_its_block_or_else_by_its_kind() {
+    assert_eq!(
+        WORKLOAD_KINDS,
+        [
+            "service",
+            "process",
+            "agent",
+            "frontend",
+            "snippet",
+            "ess_system"
+        ]
+    );
+    for kind in WORKLOAD_KINDS {
+        let part = json!({"kind": kind});
+        assert!(is_workload(&part), "{part}");
+        assert!(!is_scope(&part), "{part}");
+        let part = json!({"block": "workloads", "kind": kind});
+        assert!(is_workload(&part), "{part}");
+    }
+    assert_eq!(SCOPE_KIND, "scope");
+    for part in [json!({"kind": "scope"}), json!({"block": "scope"})] {
+        assert!(is_scope(&part), "{part}");
+        assert!(!is_workload(&part), "{part}");
+    }
+    let session = &golden_value("host-daemon")["architecture"]["parts"]["session"];
+    assert_eq!(
+        (&session["block"], &session["kind"]),
+        (&json!("actors"), &json!("agent"))
+    );
+    for part in [
+        session.clone(),
+        json!({"kind": "human"}),
+        json!({"kind": "volume"}),
+        json!({}),
+    ] {
+        assert!(!is_workload(&part) && !is_scope(&part), "{part}");
+    }
+}
+
+/// `story:cloudspec-parts-by-kind`: the host-daemon golden with its parts told by `kind` alone
+/// (each `block` dropped, a scope part given `kind: scope`, as `cloudspec-architecture/2` writes
+/// parts) places its scopes as the golden does, and a workload part is still no scope.
+#[test]
+fn the_placement_of_a_scope_part_told_by_kind_alone_is_read_by_name() {
+    let mut doc = golden_value("host-daemon");
+    for part in doc["architecture"]["parts"]
+        .as_object_mut()
+        .expect("parts")
+        .values_mut()
+    {
+        let part = part.as_object_mut().expect("a part is an object");
+        if part.remove("block") == Some(json!("scope")) {
+            part.insert("kind".to_owned(), json!("scope"));
+        }
+    }
+    doc["digests"]["architecture"] = json!(digest(canonical(&doc["architecture"]).as_bytes()));
+    let s = Submission::read(&bytes(&doc)).unwrap_or_else(|r| panic!("refused: {r:?}"));
+    assert_eq!(
+        s.placement("workstation"),
+        Some(Placement::Host("workstation".to_owned()))
+    );
+    assert_eq!(
+        s.placement("build-node"),
+        Some(Placement::Pool("build".to_owned()))
+    );
+    assert_eq!(s.placement("node-daemon"), None);
 }

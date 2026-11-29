@@ -2,7 +2,7 @@
 /target
 /.engineering/drafts/
 /sim/out/
-/website/node_modules/
+/website/node_modules
 /website/build/
 /website/.docusaurus/
 /product/console/node_modules/

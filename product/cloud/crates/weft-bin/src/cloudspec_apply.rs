@@ -41,8 +41,9 @@
 //!   carries the parity in its `node_selector` ([`parity_entries`]), and the Scheduler's step
 //!   places its instances only on nodes whose named facts equal the other scopes' nodes';
 //! - `weft.deployments.ApplyPlan`, as the caller;
-//! - for each part with `block: workloads` and `kind: snippet` or `kind: process` whose
-//!   `parts.<key>` the coverage does not mark `refused`, in key order, as the caller:
+//! - for each workload part ([`weft_cloudspec::is_workload`]) of `kind: snippet` or
+//!   `kind: process` whose `parts.<key>` the coverage does not mark `refused`, in key order, as
+//!   the caller:
 //!   `weft.architecture.AddComponent` named
 //!   after the key (a component of the formation with that name is reused),
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
@@ -97,7 +98,7 @@ const SAME: &str = "same";
 
 /// The profile weft gives every workload of one part kind.
 pub struct Profile {
-    /// The part kind (`kind` of a part with `block: workloads`).
+    /// The part kind (`kind` of a workload part, [`weft_cloudspec::is_workload`]).
     pub part_kind: &'static str,
     /// The name of the runtime: the registered one of this name runs the workload.
     pub runtime: &'static str,
@@ -446,13 +447,14 @@ fn links(submission: &Submission) -> Vec<Value> {
         .collect()
 }
 
-/// The ports the part `key` serves: the `ports` of a part with `block: workloads`, as its
-/// coverage maps them (a refused part serves none, a refused `parts.<key>.ports[<n>]` is not
-/// served); none for any other part (an actor serves nothing).
+/// The ports the part `key` serves: the `ports` of a workload part
+/// ([`weft_cloudspec::is_workload`]), as its coverage maps them (a refused part serves none, a
+/// refused `parts.<key>.ports[<n>]` is not served); none for any other part (an actor serves
+/// nothing).
 fn served(submission: &Submission, key: &str) -> Vec<Value> {
     Refused::of(submission)
         .part(submission, key)
-        .filter(|part| part.get("block").and_then(Value::as_str) == Some("workloads"))
+        .filter(weft_cloudspec::is_workload)
         .and_then(|part| part.get("ports").and_then(Value::as_array).cloned())
         .unwrap_or_default()
 }
@@ -1015,7 +1017,7 @@ fn parts(submission: &Submission, profile: &Profile) -> Vec<(String, Value)> {
         .into_iter()
         .flatten()
         .filter(|(_, part)| {
-            part.get("block").and_then(Value::as_str) == Some("workloads")
+            weft_cloudspec::is_workload(part)
                 && part.get("kind").and_then(Value::as_str) == Some(profile.part_kind)
         })
         .filter_map(|(key, _)| Some((key.clone(), refused.part(submission, key)?)))

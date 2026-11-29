@@ -16,19 +16,25 @@
 # read or changed here.
 #
 #   tools/docs-site.sh            install, build, ux, typecheck; exits with the first failure
+#   tools/docs-site.sh --install  the install only (npm ci or its skip); the self-test
+#                                 tools/test-docs-site-install.sh runs it
 #   tools/docs-site.sh --changed  reads changed paths on stdin, one per line; exits 0 when one of
 #                                 them is under website/ or is this script (the site must be
 #                                 checked), 1 otherwise
 #
-# npm ci runs only when node_modules is missing or the digest of package.json, package-lock.json,
-# .npmrc and the node and npm versions changed (target/website/npm-ci.sha256). Runs the builds and
-# tests itself, so it runs under slot (`slot --timeout 15m task docs-site`, or inside
+# npm ci runs only when target/website/node_modules is missing or the digest of package.json,
+# package-lock.json, .npmrc and the node and npm versions changed (target/website/npm-ci.sha256).
+# The install lives in target/website/node_modules and website/node_modules is a link to it: a
+# slot job may run on a build node, which keeps the job's target directory between jobs but
+# removes every ignored path of the checkout outside it (website/node_modules among them) before
+# the next job, so an install in website/ never survived and npm ci ran in every gate. Runs the
+# builds and tests itself, so it runs under slot (`slot --timeout 15m task docs-site`, or inside
 # `slot task check`).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 
 case "${1:-}" in
-  "") ;;
+  "" | --install) ;;
   --changed)
     while IFS= read -r path; do
       case "$path" in
@@ -37,11 +43,12 @@ case "${1:-}" in
     done
     echo "docs site unchanged"
     exit 1 ;;
-  *) echo "usage: tools/docs-site.sh [--changed] < paths" >&2; exit 2 ;;
+  *) echo "usage: tools/docs-site.sh [--install | --changed < paths]" >&2; exit 2 ;;
 esac
 
 cd "$root"
 site=website
+modules=target/website/node_modules
 stamp=target/website/npm-ci.sha256
 unset WEFT_DOCS_BASE_URL
 
@@ -61,13 +68,20 @@ start=$(date +%s)
 mkdir -p target/website
 want=$( { cat "$site/package.json" "$site/package-lock.json" "$site/.npmrc"; node --version; npm --version; } | sha256sum | cut -d' ' -f1)
 have=$(cat "$stamp" 2> /dev/null || true)
-if [ ! -d "$site/node_modules" ] || [ "$want" != "$have" ]; then
+# website/node_modules is only the link to the install; a directory there is an install of the
+# layout before (or of a run of npm by hand) and is replaced.
+if [ -L "$site/node_modules" ]; then rm -f "$site/node_modules"; else rm -rf "$site/node_modules"; fi
+if [ ! -d "$modules" ] || [ "$want" != "$have" ]; then
   rm -f "$stamp"
+  rm -rf "$modules"
   step "npm ci" npm --prefix "$site" ci --no-audit --no-fund
+  mv "$site/node_modules" "$modules"
   echo "$want" > "$stamp"
 else
-  echo "docs-site: npm ci skipped, node_modules matches $stamp"
+  echo "docs-site: npm ci skipped, $modules matches $stamp"
 fi
+ln -s ../"$modules" "$site/node_modules"
+[ "${1:-}" = --install ] && exit 0
 if [ "${CI:-}" = true ]; then
   step "playwright install" sh -c "cd '$site' && npx playwright install --with-deps --only-shell chromium"
 else
