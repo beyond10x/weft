@@ -121,8 +121,12 @@ none is written before the specification of what it implements.
   copied from spindle), published at `https://beyond10x.github.io/weft/` by
   `.github/workflows/pages.yml` (builds on pull requests and `main`, uploads on `main`) and
   `b10x-docs-site.yml` (deploys). Build and check it as the forge's job "Build documentation"
-  does: `slot --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the Playwright
-  browser, the build, the ux run of `website/ux/` with its baseline ratchet, the typecheck).
+  does: `slot --tokens 7 --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the
+  Playwright browser, the build, the ux run of `website/ux/` with its baseline ratchet, the
+  typecheck). Outside CI the ux run starts 6 workers (`UX_WORKERS`, read by
+  `website/playwright.config.ts`; the forge's job keeps 2), so the job holds 7 slots: one per
+  worker, one for the build, the server and the browser (§ Rules for the specification, the gate
+  command).
   Its install lives in the target directory, and `tools/docs-site.sh` writes
   `website/node_modules` as a link to it: a slot build node keeps the job's target directory
   between jobs and removes the other ignored paths of the checkout, so npm ci runs only when its
@@ -182,6 +186,18 @@ none is written before the specification of what it implements.
 - `ess specify validate --path ess --strict-requires` is the gate, run as `slot task check` (the
   slot hook refuses a bare `task check`). `tools/check-domain.sh` calls `ess` directly and runs
   without `slot`.
+- A change under `website/` or to `tools/docs-site.sh` makes the gate run the docs site
+  (`tools/check.d/45-docs-site.sh`), whose ux run starts 6 Playwright workers and Chromium. Run
+  that gate as `slot --tokens 7 --timeout 30m sh -c 'tools/test-setup.d/10-generated.sh && task
+  check'`. The step cannot claim the slots itself: a `slot` call inside a running slot job starts
+  no job and claims no slot, it runs on the outer job's slots (`SLOT_JOB` unchanged, measured on
+  slot 0.45.0). A job's slot count bounds no CPU on a build node (no cgroup limit per job); the
+  workers are what made the run fast. Measured 2026-11-29 on a build node at load 47 of 32 CPUs:
+  2 workers took 96 s with `--tokens 1` and 104 s with `--tokens 4` (over the run's 105 s
+  limit), 4 workers 67 to 73 s, 6 workers 51 to 52 s. `--tokens 7` tells the pool what the run
+  uses: one slot per worker, one for the build, the server and the browser.
+  `tools/check.d/46-docs-site-tokens.sh` fails when a documented `--tokens` differs from the
+  workers plus one. CI has no slot: `pages.yml` runs the ux run with the config's 2 workers.
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks

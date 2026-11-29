@@ -6,6 +6,11 @@
 import { defineConfig } from '@playwright/test';
 import { BUILD, PORT } from './ux/adapter.ts';
 
+// Workers: UX_WORKERS, else 2 (the forge's job, `pages.yml`). `tools/docs-site.sh` sets 6 outside
+// CI: on a loaded build node 2 workers took 96 to 104 s, 6 took 51 to 52 s.
+const workers = Number(process.env.UX_WORKERS ?? 2);
+if (!Number.isInteger(workers) || workers < 1) throw new Error(`UX_WORKERS must be a positive integer, got ${process.env.UX_WORKERS}`);
+
 export default defineConfig({
   testDir: './ux',
   testMatch: '*.spec.ts',
@@ -13,7 +18,7 @@ export default defineConfig({
   testIgnore: '**/.out/**',
   outputDir: './ux/.out/test-results',
   fullyParallel: true,
-  workers: 2,
+  workers,
   timeout: 60_000,
   // The run stops itself before the outer `timeout 120` kills it, so a run over its budget still
   // fails with the ten slowest tests printed.
