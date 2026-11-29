@@ -337,6 +337,77 @@ fn nothing_the_coverage_refuses_inside_a_mapped_part_reaches_its_workload() {
     assert_eq!(port_names(daemon), vec!["web".to_owned()], "{daemon:?}");
 }
 
+/// A `port_not_served` entry (cloudspec 08fb5d0, `story:cloudspec-goldens-ports`) is a refused
+/// entry like any other: a field of a part that needs a runtime port weft's target does not serve,
+/// written as cloudspec writes it (`note`, `object`, `port`, `rule: port_not_served`, `status:
+/// refused`). In the goldens each such field lies in a part refused as a whole; here the part is
+/// mapped. A process part with an environment, two volumes and two environment files, whose
+/// coverage names `environment` (port `secret-store`) and `volumes` (port `volumes`) not served,
+/// defines its workload with no environment and no volume, and with both environment files.
+#[test]
+fn nothing_a_port_not_served_entry_names_reaches_its_workload() {
+    let mut host = ControlHost::start();
+    let client = host.client();
+    let world = ProcessWorld::new(&client);
+    let mut part = cloudspec::process_part();
+    part["volumes"] = json!([
+        {"host_path": "/srv/a", "mount": "same", "mode": "rw"},
+        {"host_path": "/srv/b", "mount": "same", "mode": "ro"},
+    ]);
+    part["environment_files"] = json!([
+        {"path": "/etc/poold/env"},
+        {"path": "/etc/poold/local.env", "optional": true},
+    ]);
+    let mut doc: Value = serde_json::from_slice(&cloudspec::submission_with_part("daemon", &part))
+        .expect("the submission is JSON");
+    let entries = doc["coverage"]["steps"][0]["entries"]
+        .as_array_mut()
+        .expect("coverage entries");
+    for (field, port, id) in [
+        ("environment", "secret-store", "C6"),
+        ("volumes", "volumes", "N5"),
+    ] {
+        entries.push(json!({
+            "note": format!(
+                "part daemon field {field} needs the runtime port {port} ({id}), which generate weft does not serve"
+            ),
+            "object": format!("parts.daemon.{field}"),
+            "port": port,
+            "rule": "port_not_served",
+            "status": "refused",
+        }));
+    }
+    let bytes = serde_json::to_vec_pretty(&doc).expect("a JSON value writes");
+    let answer = world.apply(&client, &bytes);
+    assert_eq!(answer.status, 202, "{}", answer.body);
+
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let workloads = workloads(&ports);
+    let daemon = &workloads["daemon"];
+    assert_eq!(daemon.processes[0].command, vec!["poold", "serve"]);
+    assert_eq!(
+        daemon.processes[0].environment,
+        BTreeMap::new(),
+        "{daemon:?}"
+    );
+    assert_eq!(volumes(daemon), Vec::new(), "{daemon:?}");
+    assert_eq!(
+        daemon.environment_files,
+        Some(vec![
+            EnvironmentFile {
+                path: "/etc/poold/env".to_owned(),
+                optional: None,
+            },
+            EnvironmentFile {
+                path: "/etc/poold/local.env".to_owned(),
+                optional: Some(true),
+            },
+        ]),
+        "{daemon:?}"
+    );
+}
+
 /// The class of outcome 2 among the single rules cloudspec 0319367 maps
 /// (`story:cloudspec-goldens-single-rules`): what its coverage still refuses inside a mapped
 /// process part is not applied, and the rest of each rule is. A process part with limits of 500
