@@ -5,7 +5,7 @@ description: Validate weft's ESS specification with ess, and run the checks of t
 
 ## With ess
 
-Install `ess` 0.99.18, the version `ess/ess-inputs.yaml` requires
+Install `ess` 0.99.21, the version `ess/ess-inputs.yaml` requires
 ([install ess](https://beyond10x.github.io/ess/docs/start/install)). From the repository root:
 
 ```shell-session

@@ -511,7 +511,7 @@ impl RefusedStep {
 /// The level steps of `credential-pool` the pool does not run, each written as its record on the
 /// pool's standard error before it listens (cloudspec a910c53, `story:step-refusal-record`: a
 /// runtime runs each step or writes its record). Reason `step_loop_deferred`: the ESS generators
-/// of 0.99.18 refuse the step under that name, and the pool follows them. A `Pending` session stays
+/// of 0.99.21 refuse the step under that name, and the pool follows them. A `Pending` session stays
 /// `Pending` until a caller sends `BindSession`, as the gateway does. Reason
 /// `member_deliveries_not_served` (cloudspec 6be94bc, `story:member-secret-grants`): the two grant
 /// steps read the member deliveries `weft.credentials.DeliverMemberSecret` writes, and no component

@@ -3,7 +3,8 @@
 //!
 //! - the storage port on SQLite: one `…Storage` implementation on `Ports` per entity the
 //!   generated memory store (`weft-server/src/memory.rs`) keeps, its table named by the entity's
-//!   qualified name, and the `Row` enum `seed` writes through;
+//!   qualified name, and the `Row` enum `seed` writes through; an entity whose table a module of
+//!   `src/` keeps by hand (`pub const TABLE`, [`hand_ports`]) gets a port that forwards to it;
 //! - the codec of every type a stored row reaches (`weft-types/src/*.rs`), from which the rows
 //!   are written to and read from their tables, and of the events the hand-run bindings hold
 //!   ([`HELD_EVENTS`]);
@@ -25,12 +26,14 @@ fn main() {
     let memory_path = crates.join("weft-server/src/memory.rs");
     let types_dir = crates.join("weft-types/src");
     let behaviours_dir = manifest.join("src/behaviours");
-    for path in [&memory_path, &types_dir, &behaviours_dir] {
+    let src_dir = manifest.join("src");
+    for path in [&memory_path, &types_dir, &behaviours_dir, &src_dir] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
 
     let memory = read(&memory_path);
     let storages = storages(&memory);
+    let hand = hand_ports(&src_dir);
     let obligations = obligations(&memory);
     let behaviours = behaviour_files(&behaviours_dir);
     for name in &behaviours {
@@ -45,7 +48,7 @@ fn main() {
     // lint, and the modules of the hand-written behaviours, which it includes at the crate root.
     let mut generated = String::new();
     generated.push_str("// Written by build.rs from target/generated; see its header.\n\n");
-    write_storage(&mut generated, &storages);
+    write_storage(&mut generated, &storages, &hand);
     write_codecs(&mut generated, &types, &storages);
     write_stubs(&mut generated, &obligations, &behaviours);
     let mut by_hand = String::new();
@@ -240,7 +243,41 @@ fn behaviour_files(dir: &Path) -> BTreeSet<String> {
     names
 }
 
-fn write_storage(out: &mut String, storages: &[Storage]) {
+/// The entities whose table a module of `src/` keeps by hand, entity to module: a top-level
+/// `src/<module>.rs` with the line `pub const TABLE: &str = "<entity>";` (`src/links.rs` keeps
+/// `weft.architecture.Link` with the port that carries each link). Once the generated code
+/// reads or writes such an entity (RemoveLink is generated from cloudspec 6f71abf on), its storage
+/// port forwards to the module's `get`, `put`, `delete` and `list`, so the generated behaviour
+/// reads the rows the module wrote, in the module's codec; the codec of the generated types
+/// over the same table refuses those rows.
+fn hand_ports(src: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(src)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", src.display()))
+    {
+        let path = entry.expect("a directory entry").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("rs") {
+            continue;
+        }
+        let module = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("a UTF-8 file name")
+            .to_owned();
+        for line in read(&path).lines() {
+            let Some(rest) = line.strip_prefix("pub const TABLE: &str = \"") else {
+                continue;
+            };
+            let entity = rest.trim_end_matches("\";").to_owned();
+            if let Some(other) = found.insert(entity.clone(), module.clone()) {
+                panic!("src/{other}.rs and src/{module}.rs both keep the table {entity}");
+            }
+        }
+    }
+    found
+}
+
+fn write_storage(out: &mut String, storages: &[Storage], hand: &BTreeMap<String, String>) {
     out.push_str("/// The qualified name of every entity with a table, one table each.\npub const ENTITIES: &[&str] = &[\n");
     for storage in storages {
         let _ = writeln!(out, "    {:?},", storage.entity);
@@ -277,6 +314,23 @@ fn write_storage(out: &mut String, storages: &[Storage]) {
             list,
             ..
         } = storage;
+        if let Some(module) = hand.get(entity) {
+            let _ = write!(
+                out,
+                "impl {trait_path} for Ports {{\n\
+                 fn get(&self, identity: &{identity}) -> Option<{snapshot}> {{ crate::{module}::get(self, identity) }}\n\
+                 fn put(&mut self, snapshot: {snapshot}) {{ crate::{module}::put(self, snapshot) }}\n\
+                 fn delete(&mut self, identity: &{identity}) {{ crate::{module}::delete(self, identity) }}\n"
+            );
+            if *list {
+                let _ = writeln!(
+                    out,
+                    "fn list(&self) -> Vec<{snapshot}> {{ crate::{module}::list(self) }}"
+                );
+            }
+            out.push_str("}\n\n");
+            continue;
+        }
         let _ = write!(
             out,
             "impl {trait_path} for Ports {{\n\
