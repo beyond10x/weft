@@ -129,7 +129,7 @@ navigation:
     - {name: scheduling, label: Scheduling, icon: calendar, pages: [scheduling, placements, priority_classes]}
     - {name: tenancy, label: Tenancy, icon: users, pages: [tenants, quotas]}
     - {name: platform, label: Platform, icon: layers, pages: [platform]}
-  hidden: [nodes.detail, tenants.detail]
+  hidden: [nodes.detail, tenants.detail, model_gateway]
 
 pages:
   # ── Control plane ────────────────────────────────────────────────────────────────────────
@@ -942,6 +942,8 @@ pages:
     title: Platform
     nav: {synonyms: [runtimes, translators, trust, secrets backends]}
     actor: weft.actors.ClusterOperator
+    header:
+      switch: [platform, model_gateway]
     layout:
       columns:
         - {name: left, sections: [runtimes, translators], width: normal}
@@ -1001,3 +1003,52 @@ pages:
         fields:
           - {field: new_signing_key_ref, label: New signing key, help: {text: The reference of the key that signs identity documents after the rotation.}}
         submit: {label: Rotate}
+
+  # ── Model gateway (story console-model-gateway-page) ─────────────────────────────────────
+  # The formation model-gateway-host: its gateway (GET /models) and credential pool
+  # (GET /views/Members, GET /views/Sessions) are services with HTTP answers of their own, not
+  # views of the ESS model, so each section is a host slot (src/hosts/gateway.tsx). The console's
+  # server reaches them at WEFT_GATEWAY_URL and WEFT_POOL_URL (build/services.ts); the providers
+  # come from the control host's GET /weft/providers, which is no ESS view either.
+  # Reached by the tabs of the Platform page (header switch), not by an entry of its own: one more
+  # entry makes the sidebar scroll at a height of 720 px.
+  model_gateway:
+    kind: dashboard_page
+    title: Model gateway
+    nav: {label: Model gateway, synonyms: [models, gateway, credentials, pool, capacity, tokens, providers, curl]}
+    actor: weft.actors.ClusterOperator
+    header:
+      switch: [platform, model_gateway]
+      help: {text: "How to call the model gateway, the models it serves, the capacity and members of its credential pool, the sessions, and the providers."}
+    sections:
+      - {name: board, remove: true}
+      - name: use
+        title: Use the gateway
+        host: GatewayUse
+        reason: "The gateway is a service of a formation (GET /models, POST /invoke), not an ESS view; the curl requests are built from its address and models"
+        stands_in_for: none
+      - name: models
+        title: Models
+        host: GatewayModels
+        reason: "The models of the gateway's GET /models and the route each takes; no ESS view lists them"
+        stands_in_for: none
+      - name: capacity
+        title: Capacity
+        host: PoolCapacity
+        reason: "Computed from the credential pool's Members (GET /views/Members of the pool, not the control host) until the view cloud.credentials.Capacity exists"
+        stands_in_for: none
+      - name: members
+        title: Pool members
+        host: PoolMembers
+        reason: "The credential pool's view Members, answered by the pool itself (GET /views/Members), not by the control host"
+        stands_in_for: none
+      - name: sessions
+        title: Sessions
+        host: PoolSessions
+        reason: "The credential pool's view Sessions, answered by the pool itself (GET /views/Sessions), not by the control host"
+        stands_in_for: none
+      - name: providers
+        title: Providers
+        host: GatewayProviders
+        reason: "The control host's provider registry (GET /weft/providers) is no ESS view yet"
+        stands_in_for: none

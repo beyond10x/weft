@@ -278,7 +278,10 @@ fn an_invocation_is_bound_to_the_member_the_order_rule_picks() {
     assert_eq!(status, 200, "list_models: {models}");
     assert_eq!(
         models,
-        json!({"models": [{"name": "m", "version": "1"}, {"name": "other", "version": "1"}]})
+        json!({"models": [
+            {"name": "m", "version": "1", "upstream": "hosted"},
+            {"name": "other", "version": "1", "upstream": "hosted"},
+        ]})
     );
 
     // Both members of m@1 have no live session; b has more quota left than a.
@@ -425,7 +428,10 @@ fn the_gateway_answers_the_refusals_of_the_contract() {
     let (_, models) = get(&host.gateway.url(), "/models");
     assert_eq!(
         models,
-        json!({"models": [{"name": "m", "version": "1"}, {"name": "m", "version": "2"}]})
+        json!({"models": [
+            {"name": "m", "version": "1", "upstream": "hosted"},
+            {"name": "m", "version": "2", "upstream": "hosted"},
+        ]})
     );
 
     let (status, refused) = host.invoke("m", "1", "seventeen bytes!!");
@@ -518,20 +524,26 @@ fn the_provider_stub_program_answers_a_messages_call_with_a_credential() {
 fn a_local_name_goes_to_the_local_runtime_without_a_credential_and_a_remote_name_through_the_pool()
 {
     let resets = now() + 3600;
+    // Member t serves tiny@2 too: the local route wins, in the list as in the invocation.
     let host = Host::start(
-        &[member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 500, resets)],
+        &[
+            member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 500, resets),
+            member("t", "MODEL_CREDENTIAL_C", "tiny@2", 4, 500, resets),
+        ],
         Duration::ZERO,
         &["--local-models", "local-chat@1=chat-small-1,tiny@2"],
     );
 
+    // Each model names its upstream (story console-model-gateway-page): `local` for a local
+    // route, `hosted` for a model only the pool's members serve.
     let (status, models) = get(&host.gateway.url(), "/models");
     assert_eq!(status, 200, "list_models: {models}");
     assert_eq!(
         models,
         json!({"models": [
-            {"name": "local-chat", "version": "1"},
-            {"name": "m", "version": "1"},
-            {"name": "tiny", "version": "2"},
+            {"name": "local-chat", "version": "1", "upstream": "local"},
+            {"name": "m", "version": "1", "upstream": "hosted"},
+            {"name": "tiny", "version": "2", "upstream": "local"},
         ]})
     );
 

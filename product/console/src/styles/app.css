@@ -462,6 +462,18 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--c
 .logtail-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .logtail-lines ol { list-style: none; margin: 0; padding: 0; }
 
+/* ── Model gateway (src/hosts/gateway.tsx) ─────────────────────────────────────────────── */
+
+.gw-use { display: flex; flex-direction: column; gap: 0.8rem; min-width: 0; }
+.gw-code { background: var(--color-neutral_fill); padding: 0.05rem 0.35rem; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.gw-curl { min-width: 0; }
+.gw-curl-head { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
+/* Long lines wrap where they must; a copy keeps the request's own line breaks. */
+.gw-pre {
+  margin: 0; padding: 0.6rem 0.8rem; border-radius: var(--radius-md); background: var(--color-raised);
+  border: 1px solid var(--color-line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+}
+
 .divider { border: 0; border-top: 1px solid var(--color-line); margin: 0.5rem 0; }
 .node-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .node-stack { display: flex; flex-direction: column; gap: 0.75rem; }

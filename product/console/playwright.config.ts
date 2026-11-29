@@ -19,7 +19,7 @@ const port = Number(process.env.CONSOLE_E2E_PORT);
 
 export default defineConfig({
   testDir: 'e2e',
-  testMatch: ['consoles.spec.ts', 'live.spec.ts'],
+  testMatch: ['consoles.spec.ts', 'live.spec.ts', 'gateway.spec.ts'],
   timeout: 60_000,
   globalTimeout: 100_000,
   expect: { timeout: 10_000 },

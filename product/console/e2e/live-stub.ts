@@ -2,7 +2,9 @@
 // `GET /weft/views/<View>` the way weft's control host does (`{"rows": [...]}`, the response
 // schema `<view>.Response` of its OpenAPI document), with the rows below and `{"rows": []}` for
 // every other view. A view's query params select rows whose field of that name equals them, as a
-// view's filter `param.<name>` does. Every request is kept with its parsed `X-Weft-Caller` header.
+// view's filter `param.<name>` does. `GET /weft/providers` answers the rows of PROVIDERS to the
+// ClusterOperator and 403 to any other caller, as weft-bin's providers.rs does. Every request is
+// kept with its parsed `X-Weft-Caller` header.
 // The rows are invented and differ from every fixture row; test/bundles.test.ts holds them to the
 // fields of their views.
 
@@ -44,6 +46,15 @@ export const RECORDED: Record<string, Row[]> = {
   ],
 };
 
+/**
+ * The rows of `GET /weft/providers` (weft-platform's ProviderStatus::to_json): one provider whose
+ * secret does not resolve, one Ready with an offering. A secret by name only.
+ */
+export const PROVIDERS: Row[] = [
+  { name: 'rec-gpu-cloud', adapter: 'runpod', contributes: ['machines', 'offerings'], secret: 'REC_PROVIDER_KEY', state: 'Registered', reason: 'secret-missing', machines: [], offerings: [] },
+  { name: 'rec-ready-cloud', adapter: 'runpod', contributes: ['offerings'], secret: 'REC_PROVIDER_KEY_READY', state: 'Ready', reason: null, machines: [], offerings: [{ contract: 'model_endpoint', id: 'rec-offering-1', name: 'rec-offering' }] },
+];
+
 export interface SeenRequest {
   method: string;
   path: string;
@@ -69,6 +80,15 @@ export function startControlStub(): Promise<ControlStub> {
     let caller: SeenRequest['caller'];
     try { caller = JSON.parse(String(req.headers['x-weft-caller'] ?? '')); } catch { caller = undefined; }
     seen.push({ method: req.method ?? 'GET', path: url.pathname, query, caller });
+    if (req.method === 'GET' && url.pathname === '/weft/providers') {
+      // As weft-bin's providers.rs: the ClusterOperator only, else 403.
+      if (caller?.actor !== 'weft.actors.ClusterOperator') {
+        res.writeHead(403, { 'content-type': 'application/json' }).end(JSON.stringify({ refusal: 'not granted: only weft.actors.ClusterOperator reads /weft/providers' }));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ rows: PROVIDERS }));
+      return;
+    }
     const m = /^\/weft\/views\/([A-Za-z]+)$/.exec(url.pathname);
     if (req.method !== 'GET' || !m) {
       res.writeHead(404, { 'content-type': 'text/plain' }).end('no such route');

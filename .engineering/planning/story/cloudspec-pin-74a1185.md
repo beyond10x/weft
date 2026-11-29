@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-74a1185
 kind: story
-status: active
+status: implemented
 title: weft vendors cloudspec's blocks at 74a1185 on ess 0.99.18 and refuses IdentityHeld
 relations:
 - decomposes: epic:model-gateway
@@ -24,10 +24,11 @@ scope:
   path: tools/
 - confidence: cited
   path: website/docs/
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T09:00:55Z", actor: "human:operator", revision: 9}
 - {from: "proposed", to: "active", at: "2026-11-29T09:00:55Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T09:59:36Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

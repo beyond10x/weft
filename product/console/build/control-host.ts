@@ -63,8 +63,17 @@ const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'tra
 
 /** Forwards one request to the control host and streams its answer back; 502 with the reason when it cannot be reached. */
 export function proxyToControl(req: IncomingMessage, res: ServerResponse, host: ControlHost): void {
-  const prefix = host.url.pathname.replace(/\/+$/, '');
-  const target = new URL(`${prefix}${req.url ?? '/'}`, host.url.origin);
+  forward(req, res, host.url, req.url ?? '/', `The control host at ${host.url.origin}`);
+}
+
+/**
+ * Forwards one request to `path` below `base` and streams the answer back. When `base` cannot be
+ * reached: 502 with `<label> cannot be reached: <reason>` and the header `x-weft-unreachable: 1`,
+ * which tells the page that the service did not answer (not that it answered 502).
+ */
+export function forward(req: IncomingMessage, res: ServerResponse, base: URL, path: string, label: string): void {
+  const prefix = base.pathname.replace(/\/+$/, '');
+  const target = new URL(`${prefix}${path}`, base.origin);
   const headers: Record<string, string | string[]> = {};
   for (const [k, v] of Object.entries(req.headers)) if (v !== undefined && !HOP_BY_HOP.has(k) && k !== 'host') headers[k] = v;
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
@@ -76,8 +85,8 @@ export function proxyToControl(req: IncomingMessage, res: ServerResponse, host: 
   });
   upstream.setTimeout(30_000, () => upstream.destroy(new Error('no answer within 30 s')));
   upstream.on('error', (e: NodeJS.ErrnoException) => {
-    if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end(`The control host at ${host.url.origin} cannot be reached: ${e.code ?? e.message}`);
+    if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8', 'x-weft-unreachable': '1' });
+    res.end(`${label} cannot be reached: ${e.code ?? e.message}`);
   });
   req.pipe(upstream);
 }

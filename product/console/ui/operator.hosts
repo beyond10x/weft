@@ -2,3 +2,9 @@
 PoolSizeMeter
 TenantQuotaMeter
 QuotaMeter
+GatewayUse
+GatewayModels
+PoolCapacity
+PoolMembers
+PoolSessions
+GatewayProviders
