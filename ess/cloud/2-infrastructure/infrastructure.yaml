@@ -12,7 +12,8 @@
 # "Components" (lines 65-73), "Lowering (how weft itself is deployed)" (lines 576-583), the
 # AccessMode of "2. Access" (lines 146-151), and the priority classes of "10. Scheduling" (line 459).
 # Every command here is the ClusterOperator's (Actors, line 102), except the two a node issues
-# itself: JoinNode and RecordNodeObservation (NodeAgent, line 112). Actors are written by the
+# itself: JoinNode and RecordNodeObservation (NodeAgent, line 112), and RecordNodeMachineFailed,
+# the ControlPlane's (story:infra-machine-failed-placement). Actors are written by the
 # integration pass. The ControlPlane runs the drain of a tenant cluster's dedicated pool
 # (DrainNodePool, DrainNode, RemoveNode, DeleteNodePool; ess/components.yaml, hardening pass 4).
 domain: weft.infrastructure
@@ -48,6 +49,28 @@ types:
   - name: weft.infrastructure.NodeRole
     kind: enum
     variants: [Control, Worker, Both]
+
+  # story:node-pools-in-architecture: the ceiling an autoscaled pool grows to, summed over its
+  # nodes: `cpu` in whole cores, `memory` in whole GiB; each at least 1, at least one of them.
+  - name: weft.infrastructure.PoolLimits
+    kind: struct
+    fields:
+      - name: cpu
+        type: Optional<Integer>
+      - name: memory
+        type: Optional<Integer>
+
+  # story:node-pools-in-architecture: a mark on every node of a pool that keeps off each workload
+  # that does not tolerate it (weft.workloads.Toleration); `PreferNoSchedule` only steers.
+  - name: weft.infrastructure.Taint
+    kind: struct
+    fields:
+      - name: key
+        type: String
+      - name: value
+        type: Optional<String>
+      - name: effect
+        type: weft.shared.TaintEffect
 
 entities:
   # Sketch line 438: "`Cluster`: name, placement, access mode, policy", with its ControlPlane
@@ -112,9 +135,15 @@ entities:
   # OPEN: the role (control, worker, both) of the nodes a pool makes; taken as Worker only
   # (ProvisionPoolNode), so a pool never makes a control node.
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:129
+  # story:node-pools-in-architecture: a pool is fixed (a machine type and sizes) or autoscaled
+  # (instance families the provider picks a machine from, up to its limits); it makes nodes of one
+  # processor arch in one or more zones, each node with the pool's taints.
+  # OPEN: CreateNodePool does not refuse an autoscaled pool without instance families, a fixed
+  # pool without a machine type, or an empty list of zones; the architecture check does
+  # (node_pool_form).
   - name: weft.infrastructure.NodePool
     naming:
-      summary: A template for nodes of one cluster and zone, and the size the pool is asked to hold.
+      summary: A template for nodes of one cluster in one or more zones, fixed or autoscaled, and the size the pool is asked to hold.
     identity:
       name: node_pool_id
       type: weft.shared.NodePoolId
@@ -123,13 +152,35 @@ entities:
         type: weft.shared.CloudId
       - name: name
         type: String
-      - name: zone
-        type: weft.shared.ZoneName
-      # The provider's machine type (an EC2 instance type on `aws`). Carried as text.
+      # story:pool-label-value: the value of the provider's node-group label that selects the
+      # pool's nodes, when it is not the pool's name (a pool named `<cluster>-<group>` whose label
+      # carries `<group>`); absent, the name selects them.
+      - name: label_value
+        type: Optional<String>
+      # The zones the pool's nodes sit in, one or more; each node sits in one of them.
+      - name: zones
+        type: List<weft.shared.ZoneName>
+      # True: the provider adds and removes nodes within the sizes and the limits, picking a
+      # machine of one of the instance families. False: a fixed pool of one machine type.
+      - name: autoscaled
+        type: Boolean
+      # The provider's instance families an autoscaled pool picks its machines from (an EC2
+      # instance family on `aws`), carried as text. Empty on a fixed pool.
+      - name: instance_families
+        type: List<String>
+      - name: arch
+        type: weft.shared.CpuArch
+      # The ceiling an autoscaled pool grows to; absent on a fixed pool.
+      - name: limits
+        type: Optional<weft.infrastructure.PoolLimits>
+      - name: taints
+        type: List<weft.infrastructure.Taint>
+      # The provider's machine type of a fixed pool (an EC2 instance type on `aws`), carried as
+      # text; absent on an autoscaled pool.
       - name: machine_type
-        type: String
+        type: Optional<String>
       # The provider's name of the machine image a pool's node boots (an AMI on `aws`), carried
-      # as text. Never a weft artifact: artifacts sit in layer 3, and layer 1 names none
+      # as text. Never a weft artifact: artifacts sit in layer 4, and layer 2 names none
       # (integration 2026-11-26).
       - name: image
         type: String
@@ -146,11 +197,11 @@ entities:
         target: weft.infrastructure.Cloud
         cardinality: one
         via: cloud_id
-      - name: in_zone
+      - name: in_zones
         kind: references
         target: weft.infrastructure.Zone
-        cardinality: one
-        via: zone
+        cardinality: many
+        via: zones
     invariants:
       - min_size >= 0
       - min_size <= max_size
@@ -179,15 +230,21 @@ entities:
   # Ready. Only a digest-free record is kept here: the token's expiry and whether it was used.
   # The token itself is checked by the implementation (`external:` on JoinNode).
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:202
+  # story:node-name-and-placement-refusals: a node has a name, unique among the nodes of its cloud
+  # that are not gone; ProvisionNode and ProvisionPoolNode refuse a second (name-taken), the only
+  # form of a uniqueness across rows ESS 0.99.2 has. A scope's placement `host:` and `${instance}`
+  # of a `per` part resolve to it (docs/layers.md § Scope placement).
   - name: weft.infrastructure.Node
     naming:
-      summary: One machine of a cluster, its role, its join, and what its node agent observed.
+      summary: One machine of a cluster by name, its role, its join, and what its node agent observed.
     identity:
       name: node_id
       type: weft.shared.NodeId
     fields:
       - name: cloud_id
         type: weft.shared.CloudId
+      - name: name
+        type: String
       - name: zone
         type: weft.shared.ZoneName
       # Absent for a node not made by a pool (a host registered by hand on `hosts`).
@@ -246,10 +303,16 @@ entities:
         - name: remove
           from: [Provisioning, Joining, Draining]
           to: Gone
+        # story:infra-machine-failed-placement: the provider could not make the machine of a
+        # provisioning node (port machines, `make` refused), so the node goes without joining.
+        - name: fail_machine
+          from: [Provisioning]
+          to: Gone
+          summary: The provider could not make the node's machine.
 
   # Sketch line 459 (§10 "`Priority` and `Preemption`"). Cluster-wide, set by the
   # ClusterOperator. Moved here from weft.scheduling (integration 2026-11-26) so that
-  # weft.workloads.Workload (layer 4) and weft.scheduling (layer 5) both reference it downward;
+  # the workload (layer 5) and the scheduling block (layer 6) both reference it downward;
   # the scheduler reads it and copies its value into each request.
   # OPEN: are priority classes cluster-wide (taken) or per tenant? Per tenant would let a tenant
   # preempt only its own instances.
@@ -297,6 +360,10 @@ errors:
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:331
   - name: weft.infrastructure.IsolationWeakened
     summary: The policy would lower the cluster's minimum isolation level, and nothing changed.
+  # story:infra-machine-failed-placement: a control host runs the adapters of one placement, its
+  # component setting `placement` (blocks/components.yaml).
+  - name: weft.infrastructure.PlacementNotServed
+    summary: The control host serves another placement than the one named, and no cloud was created.
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:333
   - name: weft.infrastructure.UnknownCloud
     summary: The named cluster does not exist, and nothing changed.
@@ -324,6 +391,12 @@ errors:
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:349
   - name: weft.infrastructure.UnknownNodePool
     summary: The named node pool does not exist or is deleted, and nothing changed.
+  # story:node-name-and-placement-refusals: a node name is unique within its cloud.
+  - name: weft.infrastructure.NodeNameTaken
+    summary: A node of the cloud that is not gone already has this name, and nothing was created.
+  # story:node-pools-in-architecture: a node of a pool sits in one of the pool's zones.
+  - name: weft.infrastructure.ZoneOutsidePool
+    summary: The named zone is none of the node pool's zones, and nothing changed.
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:351
   - name: weft.infrastructure.InvalidTokenExpiry
     summary: A join token expires in the future and within 24 hours of its issue, and nothing changed.
@@ -385,8 +458,14 @@ events:
       - {name: node_pool_id, type: weft.shared.NodePoolId}
       - {name: cloud_id, type: weft.shared.CloudId}
       - {name: name, type: String}
-      - {name: zone, type: weft.shared.ZoneName}
-      - {name: machine_type, type: String}
+      - {name: label_value, type: Optional<String>}
+      - {name: zones, type: List<weft.shared.ZoneName>}
+      - {name: autoscaled, type: Boolean}
+      - {name: instance_families, type: List<String>}
+      - {name: arch, type: weft.shared.CpuArch}
+      - {name: limits, type: Optional<weft.infrastructure.PoolLimits>}
+      - {name: taints, type: List<weft.infrastructure.Taint>}
+      - {name: machine_type, type: Optional<String>}
       - {name: image, type: String}
       - {name: min_size, type: Integer}
       - {name: max_size, type: Integer}
@@ -428,6 +507,7 @@ events:
     fields:
       - {name: node_id, type: weft.shared.NodeId}
       - {name: cloud_id, type: weft.shared.CloudId}
+      - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
       - {name: role, type: weft.infrastructure.NodeRole}
       - {name: join_token_expires_at, type: Timestamp}
@@ -438,6 +518,7 @@ events:
     fields:
       - {name: node_id, type: weft.shared.NodeId}
       - {name: cloud_id, type: weft.shared.CloudId}
+      - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
       - {name: node_pool_id, type: weft.shared.NodePoolId}
       - {name: join_token_expires_at, type: Timestamp}
@@ -487,6 +568,12 @@ events:
     fields:
       - {name: node_id, type: weft.shared.NodeId}
 
+  # story:infra-machine-failed-placement: the provider's reason, as the port's refusal reads.
+  - name: weft.infrastructure.NodeMachineFailed
+    fields:
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: reason, type: String}
+
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:495
   - name: weft.infrastructure.PriorityClassDefined
     fields:
@@ -513,6 +600,13 @@ commands:
       - {name: placement, type: weft.infrastructure.Placement}
       - {name: policy, type: weft.infrastructure.CloudPolicy}
     outcomes:
+      # story:infra-machine-failed-placement: the control host serves one placement, the setting
+      # `placement` of component `control` (blocks/components.yaml); a guard reads no component
+      # setting, so the implementation answers it from that setting.
+      - name: placement-not-served
+        external: "port machines: the control host serves another placement than input.placement"
+        before_row: true
+        error: weft.infrastructure.PlacementNotServed
       - name: created
         creates: weft.infrastructure.Cloud
         instance: cloud_id
@@ -620,7 +714,7 @@ commands:
           entity: weft.infrastructure.NodePool
           where:
             all:
-              - zone == input.zone
+              - exists: {in: zones, as: z, that: z == input.zone}
               - state == Active
           count: {gte: 1}
         error: weft.infrastructure.ZoneInUse
@@ -635,15 +729,26 @@ commands:
         wrong_state: true
         error: weft.infrastructure.StateConflict
 
-  # Sketch line 444. A new pool is asked to hold its minimum size. Its cluster is its zone's.
+  # Sketch line 444. A new pool is asked to hold its minimum size. story:node-pools-in-architecture:
+  # a pool names its cluster, since its zones are a list.
+  # OPEN: neither an unknown cluster nor a zone of another cluster than the named one is refused:
+  # a command that guards on the rows of a list (input.zones) reads no other related row in this
+  # cut of ess.
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:692
   - name: weft.infrastructure.CreateNodePool
     naming:
       display: Create a node pool
     input:
       - {name: name, type: String}
-      - {name: zone, type: weft.shared.ZoneName}
-      - {name: machine_type, type: String}
+      - {name: label_value, type: Optional<String>}
+      - {name: cloud_id, type: weft.shared.CloudId}
+      - {name: zones, type: List<weft.shared.ZoneName>}
+      - {name: autoscaled, type: Boolean}
+      - {name: instance_families, type: List<String>}
+      - {name: arch, type: weft.shared.CpuArch}
+      - {name: limits, type: Optional<weft.infrastructure.PoolLimits>}
+      - {name: taints, type: List<weft.infrastructure.Taint>}
+      - {name: machine_type, type: Optional<String>}
       - {name: image, type: String}
       - {name: min_size, type: Integer}
       - {name: max_size, type: Integer}
@@ -655,18 +760,30 @@ commands:
         when: min_size > max_size
         error: weft.infrastructure.InvalidPoolSize
       - name: unknown-zone
-        when_related: {via: input.zone, exists: false}
+        when_related: {via: input.zones, exists: false}
         error: weft.infrastructure.UnknownZone
       - name: zone-retired
-        when_related: {via: input.zone, predicate: state == Retired}
+        when_related:
+          entity: weft.infrastructure.Zone
+          where:
+            all:
+              - state == Retired
+              - exists: {in: input.zones, as: z, that: zone == z}
+          count: {gte: 1}
         error: weft.infrastructure.UnknownZone
       - name: created
         creates: weft.infrastructure.NodePool
         instance: node_pool_id
         sets:
-          cloud_id: {related: {via: input.zone, field: cloud_id}}
+          cloud_id: input.cloud_id
           name: input.name
-          zone: input.zone
+          label_value: input.label_value
+          zones: input.zones
+          autoscaled: input.autoscaled
+          instance_families: input.instance_families
+          arch: input.arch
+          limits: input.limits
+          taints: input.taints
           machine_type: input.machine_type
           image: input.image
           min_size: input.min_size
@@ -676,9 +793,15 @@ commands:
         payload:
           weft.infrastructure.NodePoolCreated:
             node_pool_id: {generated: true}
-            cloud_id: {related: {via: input.zone, field: cloud_id}}
+            cloud_id: input.cloud_id
             name: input.name
-            zone: input.zone
+            label_value: input.label_value
+            zones: input.zones
+            autoscaled: input.autoscaled
+            instance_families: input.instance_families
+            arch: input.arch
+            limits: input.limits
+            taints: input.taints
             machine_type: input.machine_type
             image: input.image
             min_size: input.min_size
@@ -876,6 +999,8 @@ commands:
     naming:
       display: Provision a node
     input:
+      # story:node-name-and-placement-refusals: the host's name, unique within the zone's cloud.
+      - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
       - {name: role, type: weft.infrastructure.NodeRole}
       - {name: join_token_expires_at, type: Timestamp}
@@ -895,6 +1020,21 @@ commands:
       - name: zone-retired
         when_related: {via: input.zone, predicate: state == Retired}
         error: weft.infrastructure.UnknownZone
+      # story:node-name-and-placement-refusals: a node of the zone's cloud that is not gone holds
+      # the name.
+      - name: name-taken
+        when_related:
+          entity: weft.infrastructure.Node
+          where:
+            all:
+              - name == input.name
+              - state != Gone
+              - exists:
+                  in: {entity: weft.infrastructure.Zone}
+                  as: z
+                  that: {all: [z.zone == input.zone, z.cloud_id == cloud_id]}
+          exists: true
+        error: weft.infrastructure.NodeNameTaken
       - name: provisioned
         creates: weft.infrastructure.Node
         instance: node_id
@@ -902,6 +1042,7 @@ commands:
         one_time_response: [join_token]
         sets:
           cloud_id: {related: {via: input.zone, field: cloud_id}}
+          name: input.name
           zone: input.zone
           node_pool_id: {cleared: true}
           role: input.role
@@ -914,13 +1055,15 @@ commands:
           weft.infrastructure.NodeProvisioned:
             node_id: {response: node_id}
             cloud_id: {related: {via: input.zone, field: cloud_id}}
+            name: input.name
             zone: input.zone
             role: input.role
             join_token_expires_at: input.join_token_expires_at
 
   # Sketch line 444 (a pool is a template for nodes) and line 453 (a pool is asked for a node).
-  # The pool's provider records the machine it made; the node takes the pool's cluster and zone
-  # and the role Worker (see the OPEN on NodePool).
+  # The pool's provider records the machine it made; the node takes the pool's cluster and the
+  # role Worker (see the OPEN on NodePool). story:node-pools-in-architecture: the provider names
+  # the zone the machine sits in, one of the pool's zones.
   # OPEN: whether a pool node is refused while the pool already holds its desired size of nodes
   # that are not gone (a count compared with a field of another row is not expressible here).
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:989
@@ -929,6 +1072,9 @@ commands:
       display: Provision a node of a node pool
     input:
       - {name: node_pool_id, type: weft.shared.NodePoolId}
+      # story:node-name-and-placement-refusals: the machine's name, unique within the pool's cloud.
+      - {name: name, type: String}
+      - {name: zone, type: weft.shared.ZoneName}
       - {name: join_token_expires_at, type: Timestamp}
     response:
       - {name: node_id, type: weft.shared.NodeId}
@@ -950,6 +1096,27 @@ commands:
       - name: pool-draining
         when_related: {via: input.node_pool_id, predicate: state == Draining}
         error: weft.infrastructure.StateConflict
+      - name: zone-outside-pool
+        when_related:
+          via: input.node_pool_id
+          predicate:
+            not: {exists: {in: zones, as: z, that: z == input.zone}}
+        error: weft.infrastructure.ZoneOutsidePool
+      # story:node-name-and-placement-refusals: a node of the pool's cloud that is not gone holds
+      # the name.
+      - name: name-taken
+        when_related:
+          entity: weft.infrastructure.Node
+          where:
+            all:
+              - name == input.name
+              - state != Gone
+              - exists:
+                  in: {entity: weft.infrastructure.NodePool}
+                  as: p
+                  that: {all: [p.node_pool_id == input.node_pool_id, p.cloud_id == cloud_id]}
+          exists: true
+        error: weft.infrastructure.NodeNameTaken
       - name: provisioned
         creates: weft.infrastructure.Node
         instance: node_id
@@ -957,7 +1124,8 @@ commands:
         one_time_response: [join_token]
         sets:
           cloud_id: {related: {via: input.node_pool_id, field: cloud_id}}
-          zone: {related: {via: input.node_pool_id, field: zone}}
+          name: input.name
+          zone: input.zone
           node_pool_id: input.node_pool_id
           role: Worker
           join_token_expires_at: input.join_token_expires_at
@@ -969,7 +1137,8 @@ commands:
           weft.infrastructure.PoolNodeProvisioned:
             node_id: {response: node_id}
             cloud_id: {related: {via: input.node_pool_id, field: cloud_id}}
-            zone: {related: {via: input.node_pool_id, field: zone}}
+            name: input.name
+            zone: input.zone
             node_pool_id: input.node_pool_id
             join_token_expires_at: input.join_token_expires_at
 
@@ -1199,6 +1368,32 @@ commands:
         wrong_state: true
         error: weft.infrastructure.StateConflict
 
+  # story:infra-machine-failed-placement: the control plane records a machine the provider could
+  # not make (port machines, `make` refused, for example CapacityExhausted), so a pool does not
+  # hold a provisioning node until its join token expires. Only a provisioning node: a node that
+  # joined has its machine.
+  - name: weft.infrastructure.RecordNodeMachineFailed
+    naming:
+      display: Record that a node's machine could not be made
+    input:
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: reason, type: String}
+    outcomes:
+      - name: no-such-node
+        unknown_instance: true
+        error: weft.infrastructure.NotFound
+      - name: machine-failed
+        moves: weft.infrastructure.Node.fail_machine
+        instance: node_id
+        emits: [weft.infrastructure.NodeMachineFailed]
+        payload:
+          weft.infrastructure.NodeMachineFailed:
+            node_id: input.node_id
+            reason: input.reason
+      - name: wrong-state
+        wrong_state: true
+        error: weft.infrastructure.StateConflict
+
   # Sketch line 459 (§10 `Priority`). ClusterOperator.
   # weft@6798e7d:ess/1-infrastructure/infrastructure.yaml:1262
   - name: weft.infrastructure.DefinePriorityClass
@@ -1293,8 +1488,13 @@ views:
       - {name: node_pool_id, type: weft.shared.NodePoolId}
       - {name: cloud_id, type: weft.shared.CloudId}
       - {name: name, type: String}
-      - {name: zone, type: weft.shared.ZoneName}
-      - {name: machine_type, type: String}
+      - {name: zones, type: List<weft.shared.ZoneName>}
+      - {name: autoscaled, type: Boolean}
+      - {name: instance_families, type: List<String>}
+      - {name: arch, type: weft.shared.CpuArch}
+      - {name: limits, type: Optional<weft.infrastructure.PoolLimits>}
+      - {name: taints, type: List<weft.infrastructure.Taint>}
+      - {name: machine_type, type: Optional<String>}
       - {name: image, type: String}
       - {name: min_size, type: Integer}
       - {name: max_size, type: Integer}
@@ -1335,6 +1535,7 @@ views:
     fields:
       - {name: node_id, type: weft.shared.NodeId}
       - {name: cloud_id, type: weft.shared.CloudId}
+      - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
       - {name: node_pool_id, type: Optional<weft.shared.NodePoolId>}
       - {name: role, type: weft.infrastructure.NodeRole}
@@ -1354,6 +1555,7 @@ views:
     filter: cloud_id == param.cloud_id
     fields:
       - {name: node_id, type: weft.shared.NodeId}
+      - {name: name, type: String}
       - {name: zone, type: weft.shared.ZoneName}
       - {name: node_pool_id, type: Optional<weft.shared.NodePoolId>}
       - {name: role, type: weft.infrastructure.NodeRole}

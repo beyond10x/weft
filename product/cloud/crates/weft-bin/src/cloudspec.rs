@@ -103,6 +103,10 @@ fn submit(
         "helm_values": [],
         "architecture_digest": submission.architecture_digest(),
         "binding_digest": submission.binding_digest(),
+        // OPEN: the scope parts of the submission's architecture and their placements
+        // (cloudspec 00cddb2, story:node-name-and-placement-refusals) are not read yet, so
+        // PlanFromSource checks no placement of a submitted source.
+        "scopes": [],
     });
     let command = Request {
         method: "POST".to_owned(),

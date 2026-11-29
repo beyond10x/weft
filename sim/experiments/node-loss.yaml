@@ -27,14 +27,14 @@ setup:
   - label: create-pool
     command: weft.infrastructure.CreateNodePool
     actor: weft.actors.ClusterOperator
-    input: {name: pool-a, zone: "${zone}", machine_type: m1, image: weft-node, min_size: 0, max_size: 4}
+    input: {cloud_id: "${cloud_id}", name: pool-a, zones: ["${zone}"], autoscaled: false, instance_families: [], arch: Amd64, taints: [], machine_type: m1, image: weft-node, min_size: 0, max_size: 4}
     expect: created
     bind: {node_pool_id: node_pool_id}
   - label: provision-node
     repeat: 2
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${node_pool_id}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${node_pool_id}", name: "provision-node-${i}", zone: "${zone}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_${i}": node_id, "token_${i}": join_token}
   - label: join-node-0

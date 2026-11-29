@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "84663ec12f642b29b14cf932752016593d793736";
+const COMMIT: &str = "00cddb20fe2a0b4b5ee7d4a69b56f81ebe2170c8";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -55,27 +55,12 @@ fn pin(root: &Path) -> String {
         .to_owned()
 }
 
-/// The one pin the goldens may be ahead of, and the commit they are at then
-/// (`story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
-/// `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
-/// `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`): cloudspec 84663ec
-/// maps environment, arguments, process workloads, their placement, host-path volumes, served
-/// ports, links on their carrier, egress, the border, limits, priority, environment files,
-/// upgrade, exec checks, parity and the stop rule in its weft target, names each field that needs
-/// a runtime port weft does not serve (`port_not_served`), and writes `cloudspec-architecture/2`
-/// (each part one `kind`, no `block`), while the vendored blocks stay at 59129eb (the operator's decision;
-/// `story:cloudspec-pin-4510b4a` moves the pin). A pin move ends the exception: the goldens
-/// follow the new pin, and this pair is removed.
-const AHEAD_OF_PIN: (&str, &str) = (
-    "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
-    "84663ec12f642b29b14cf932752016593d793736",
-);
-
-/// `Err` naming both commits when the lock of `dir` names another commit than `rev`, except the
-/// goldens' commit of [`AHEAD_OF_PIN`] while `rev` is its pin.
+/// `Err` naming both commits when the lock of `dir` names another commit than `rev`. The pin
+/// exception of the goldens (pin 59129eb with goldens 84663ec) ended with the pin at cloudspec
+/// 00cddb2 (`story:cloudspec-pin-00cddb2`), whose goldens are the same bytes.
 fn lock_at_pin(dir: &Path, rev: &str) -> Result<(), String> {
     let (commit, _) = lock(dir);
-    if commit == rev || (rev, commit.as_str()) == AHEAD_OF_PIN {
+    if commit == rev {
         Ok(())
     } else {
         Err(format!(
@@ -156,8 +141,7 @@ fn one_changed_byte_of_a_copy_in_target_is_a_mismatch() {
 }
 
 /// The goldens and the vendored blocks come from one cloudspec commit: the lock names
-/// `CLOUDSPEC_REV` (or the goldens' commit of [`AHEAD_OF_PIN`] while the pin is its pin), so a
-/// pin move that leaves the goldens behind fails here.
+/// `CLOUDSPEC_REV`, so a pin move that leaves the goldens behind fails here.
 #[test]
 fn the_lock_names_the_cloudspec_rev_of_the_taskfile() {
     let rev = pin(&root());
@@ -183,24 +167,18 @@ fn a_lock_naming_another_commit_than_the_pin_is_refused() {
         ))
     );
     assert_eq!(lock_at_pin(&dir, other), Ok(()));
-    // The exception holds for its own pair only: the goldens' commit under another pin, or
-    // another commit under its pin, is refused.
-    let (behind, ahead) = AHEAD_OF_PIN;
-    std::fs::write(dir.join("goldens.lock"), format!("commit {ahead}\n{rest}"))
-        .expect("the lock ahead of the pin");
-    assert_eq!(lock_at_pin(&dir, behind), Ok(()));
-    assert_eq!(
-        lock_at_pin(&dir, other),
-        Err(format!(
-            "goldens.lock names {ahead}, CLOUDSPEC_REV is {other}"
-        ))
+    // The former pin exception is gone: the goldens at 84663ec under the pin 59129eb are refused
+    // like any other pair.
+    let (behind, ahead) = (
+        "59129ebfcdbef65bbde498b749fb91c6ff5563b2",
+        "84663ec12f642b29b14cf932752016593d793736",
     );
-    std::fs::write(dir.join("goldens.lock"), format!("commit {other}\n{rest}"))
-        .expect("the changed lock");
+    std::fs::write(dir.join("goldens.lock"), format!("commit {ahead}\n{rest}"))
+        .expect("the lock of the former exception");
     assert_eq!(
         lock_at_pin(&dir, behind),
         Err(format!(
-            "goldens.lock names {other}, CLOUDSPEC_REV is {behind}"
+            "goldens.lock names {ahead}, CLOUDSPEC_REV is {behind}"
         ))
     );
 }

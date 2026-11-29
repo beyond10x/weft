@@ -29,7 +29,7 @@ mod join {
         let client = host.client();
         let cloud_id = steps::create_cloud(&client);
         steps::declare_zone(&client, &cloud_id, "z1");
-        let pool = steps::create_node_pool(&client);
+        let pool = steps::create_node_pool(&client, &cloud_id);
         let node = steps::provision_pool_node(&client, &pool);
         (host, node)
     }

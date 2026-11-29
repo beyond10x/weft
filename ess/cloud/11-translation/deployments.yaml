@@ -84,6 +84,19 @@ types:
       - name: component
         type: weft.shared.ComponentName
 
+  # story:node-name-and-placement-refusals: a scope part of a cloudspec source's architecture, as
+  # submitted: its name, its `placement` (weft.scope.Placement: a pool by name, a host by node
+  # name) and whether a part runs `per` instance of it (docs/layers.md § Scope placement).
+  - name: weft.deployments.SourceScope
+    kind: struct
+    fields:
+      - name: name
+        type: String
+      - name: placement
+        type: Optional<weft.scope.Placement>
+      - name: per_instance
+        type: Boolean
+
   # Section 5 "CoverageReport: every object of the source with its outcome: mapped (to which
   # formation element), mapped with loss (what was dropped), or refused (the named reason)."
   # weft@6798e7d:ess/6-delivery/deployments.yaml:79
@@ -353,6 +366,11 @@ entities:
         type: Optional<weft.deployments.SourceDigest>
       - name: binding_digest
         type: Optional<weft.deployments.SourceDigest>
+      # cloudspec only (story:node-name-and-placement-refusals): the scope parts of the
+      # submission's architecture with their placements, so PlanFromSource refuses a placement
+      # that names no pool or node before a plan exists. Empty for every other kind.
+      - name: scopes
+        type: List<weft.deployments.SourceScope>
       - name: submitted_by
         type: weft.shared.PrincipalId
       - name: submitted_at
@@ -679,6 +697,16 @@ errors:
     summary: >-
       Only a cloudspec source is planned without a translation; a source of another kind is
       translated first (TranslateSource, CreatePlan).
+  # story:node-name-and-placement-refusals: the scope parts of a source with their placements
+  # (DeploymentSource.scopes), and the refusals of a plan whose placement names nothing.
+  - name: weft.deployments.ScopesOnlyForCloudspec
+    summary: Scope parts were given for a source that is not a cloudspec submission.
+  - name: weft.deployments.UnknownPlacementPool
+    summary: A scope of the source is placed on a pool that names no node pool that is not deleted, and no plan was made.
+  - name: weft.deployments.UnknownPlacementHost
+    summary: A scope of the source is placed on a host that names no node that is not gone, and no plan was made.
+  - name: weft.deployments.UnplacedPerScope
+    summary: A part of the source runs per instance of a scope that has no placement, and no plan was made.
 
 events:
   # weft@6798e7d:ess/6-delivery/deployments.yaml:924
@@ -846,6 +874,9 @@ commands:
       # Cloudspec and refused for every other kind.
       - {name: architecture_digest, type: Optional<weft.deployments.SourceDigest>}
       - {name: binding_digest, type: Optional<weft.deployments.SourceDigest>}
+      # cloudspec only (story:node-name-and-placement-refusals): the scope parts of the
+      # submission's architecture with their placements; refused for every other kind.
+      - {name: scopes, type: List<weft.deployments.SourceScope>}
     outcomes:
       # hardening pass 1 D3: the account must be the one the request acts in; another account
       # answers like a missing row, so it is not disclosed.
@@ -894,6 +925,12 @@ commands:
                 - architecture_digest: {defined: true}
                 - binding_digest: {defined: true}
         error: weft.deployments.DigestsOnlyForCloudspec
+      - name: scopes-not-cloudspec
+        when:
+          all:
+            - kind != Cloudspec
+            - scopes.count > 0
+        error: weft.deployments.ScopesOnlyForCloudspec
       # hardening pass 1 W4: a source of one account is never filed under another account's
       # formation (TranslateSource copies the formation into the translation, and every plan and
       # release follows it). A foreign formation answers like a missing one.
@@ -955,6 +992,7 @@ commands:
           embedded_in: input.embedded_in
           architecture_digest: input.architecture_digest
           binding_digest: input.binding_digest
+          scopes: input.scopes
           # hardening pass 1 D2: the submitter is the authenticated caller, not a request field.
           submitted_by: {caller: principal_id}
           submitted_at: {generated: true}
@@ -1487,6 +1525,33 @@ commands:
                     that: {all: [s.source_id == input.source_id, s.formation_id == formation_id]}
           exists: true
         error: weft.deployments.NotFound
+      # story:node-name-and-placement-refusals: each placement of the source's scopes
+      # (DeploymentSource.scopes) names a node pool that is not deleted, or a node that is not
+      # gone, by name (docs/layers.md § Scope placement), and a scope a part runs per instance of
+      # is placed; otherwise no plan is made.
+      # The pool and the host are `external:`: ESS 0.99.2 refuses a walk over NodePool or Node
+      # inside the walk over `scopes` that compares a row's name with a member of a list element
+      # (ESS-COMMAND-005: the walked rows must be tied to a field of the candidate row by a
+      # top-level equality), and the source holds its scopes as a list, not as rows.
+      # An external branch answers after every related-row guard (ESS-COMMAND-004), so
+      # unplaced-per-scope, a guard on the source's row, is declared first.
+      # OPEN: neither the plan nor its environment names a cloud, so a pool or a node of any cloud
+      # answers.
+      - name: unplaced-per-scope
+        when_related:
+          via: input.source_id
+          predicate:
+            exists:
+              in: scopes
+              as: sc
+              that: {all: [sc.per_instance == true, not defined(sc.placement)]}
+        error: weft.deployments.UnplacedPerScope
+      - name: unknown-placement-pool
+        external: a scope of the source is placed on a pool, or allows pools, and no node pool that is not Deleted has that name, or one of those names
+        error: weft.deployments.UnknownPlacementPool
+      - name: unknown-placement-host
+        external: a scope of the source is placed on a host, and no node that is not Gone has that name
+        error: weft.deployments.UnknownPlacementHost
       - name: planned
         creates: weft.deployments.Plan
         instance: plan_id
@@ -1615,6 +1680,7 @@ views:
       - {name: embedded_in, type: Optional<weft.deployments.EmbeddingPlace>}
       - {name: architecture_digest, type: Optional<weft.deployments.SourceDigest>}
       - {name: binding_digest, type: Optional<weft.deployments.SourceDigest>}
+      - {name: scopes, type: List<weft.deployments.SourceScope>}
       - {name: submitted_by, type: weft.shared.PrincipalId}
       - {name: submitted_at, type: Timestamp}
       - {name: state, type: weft.deployments.DeploymentSource.State}

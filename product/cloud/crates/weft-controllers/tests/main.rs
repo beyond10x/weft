@@ -4186,6 +4186,7 @@ mod open_scope {
         Some(Placement {
             host: host.map(str::to_owned),
             pool: pool.map(str::to_owned),
+            pools: None,
             lease: lease.map(|max_hours| Lease { max_hours }),
         })
     }

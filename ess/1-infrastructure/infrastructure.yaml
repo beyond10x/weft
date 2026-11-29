@@ -195,4 +195,5 @@ views:
     fields:
       - {name: node_pool_id, type: weft.shared.NodePoolId}
       - {name: name, type: String}
-      - {name: zone, type: weft.shared.ZoneName}
+      # cloudspec 00cddb2 (story:node-pools-in-architecture): a pool sits in one or more zones.
+      - {name: zones, type: List<weft.shared.ZoneName>}

@@ -4,15 +4,15 @@
 # Claims: what a running instance or a component holds, and the bindings that tie a claim to
 # concrete units. Source: docs/domain-sketch.md section 6 "Resources" (lines 382-405, `Claim` and
 # `Binding` at line 395), the GPU wipe of section 10 (line 459) and the claims of section 4
-# "Claims" (lines 302-305). Moved here from weft.resources (layer 3) because a claim's holder names
-# an instance or a component of a formation (layer 4): weft.resources.Claim.holder pointed up to
-# weft.workloads and weft.formations (tools/check-layers.sh, 2026-11-26).
+# "Claims" (lines 302-305). Moved here from weft.resources because a claim's holder names
+# an instance or a component of a formation, above it in weft: weft.resources.Claim.holder
+# pointed up to weft.workloads and weft.formations (tools/check-layers.sh, 2026-11-26).
 #
-# This domain names only lower layers: weft.inventory (ResourceClass, Device; layer 1),
-# weft.cluster (Node, Zone; layer 1), weft.accounts (Account; layer 2) and weft.resources (Volume,
-# Filesystem, Bucket; layer 3). CommitBinding and ReleaseBinding move weft.inventory.Device rows
-# (Free -> Bound, Bound -> Wiping) themselves, all or nothing; CommitVolumeWriter and
-# ReleaseBinding move weft.resources.Volume rows (Available <-> Attached).
+# This domain names only lower layers: weft.inventory (ResourceClass, Device; layer 2),
+# weft.infrastructure (Node, Zone; layer 2), weft.scope (Scope; layer 3) and
+# weft.resources (Volume, Filesystem, Bucket; layer 4). CommitBinding and ReleaseBinding move
+# weft.inventory.Device rows (Free -> Bound, Bound -> Wiping) themselves, all or nothing;
+# CommitVolumeWriter and ReleaseBinding move weft.resources.Volume rows (Available <-> Attached).
 #
 # Decisions this file takes (taken over from weft.resources):
 # - Network classes (`endpoint`, `domain`, `private-network`, `public-address`, `egress`,
@@ -167,7 +167,7 @@ entities:
   # Section 6 line 395: `Binding` (concrete units on a node). Brief: claim -> concrete units; an
   # exclusive unit has at most one binding (a volume is Attached while its one writer binding is
   # Active, and only an Available volume binds; a device is Free or Bound in weft.inventory).
-  # The volume does not name its writer: weft.resources is layer 3 and this binding layer 5, so
+  # The volume does not name its writer: weft.resources is layer 4 and this binding layer 5, so
   # the binding names the volume (`volume_id`) and the volume only says it is Attached.
   # A binding of a zone- or cluster-scoped unit (a domain, a public address, a bucket) has no
   # node; `address` names the concrete network unit it got.
@@ -287,6 +287,14 @@ errors:
   # weft@6798e7d:ess/5-runtime/claims.yaml:260
   - name: weft.claims.VolumeBusy
     summary: The volume has a writer, or a writer was asked for while readers are attached.
+  # Moved here from weft.resources with the delete commands.
+  # weft@6798e7d:ess/3-resources/resources.yaml:254
+  - name: weft.claims.UnitInUse
+    summary: Claims or bindings still use the unit, so it is not deleted.
+  # Moved here from weft.resources with DeleteBucket.
+  # weft@6798e7d:ess/3-resources/resources.yaml:258
+  - name: weft.claims.BucketNotEmpty
+    summary: The bucket still holds objects, so it is not deleted.
 
 events:
   # weft@6798e7d:ess/5-runtime/claims.yaml:264
@@ -366,7 +374,7 @@ commands:
       - name: invalid-amount
         when: amount <= 0
         error: weft.claims.InvalidAmount
-      # Section 6 lines 384-393: the class is weft.inventory.ResourceClass (layer 1, below this
+      # Section 6 lines 384-393: the class is weft.inventory.ResourceClass (layer 2, below this
       # one), read through the claim's `class` relation. A missing row answers before any related
       # refusal (ess/37).
       # hardening pass 1 disclosure (DeclareClaim, claims.yaml:346): the class is checked before
@@ -418,7 +426,7 @@ commands:
         error: weft.claims.SharingNotAdmitted
       # The three refusals below stay external, each for a fact no weft record holds:
       # weft.cluster stores no egress policy; domain control is proved outside weft (DNS); usage
-      # against a quota is weft.metering's (layer 8, above this one; weft.accounts stores limits
+      # against a quota is weft.metering's (no block of this system; weft.accounts stores limits
       # only).
       - name: egress-denied
         external: the cluster's egress policy does not allow a destination of the allow list
@@ -548,7 +556,7 @@ commands:
   # is not free refuses the whole commit, so two bindings never hold one exclusive device.
   # A volume here is attached read-only; a volume writer commits through CommitVolumeWriter.
   # Integration pass (2026-11-26, caller's decision): this domain (layer 5) moves
-  # weft.inventory.Device (layer 1) rows itself, so the commit stays all-or-nothing. weft.inventory
+  # weft.inventory.Device (layer 2) rows itself, so the commit stays all-or-nothing. weft.inventory
   # has no command of its own that binds a device; ClaimBound names the binding, whose device_ids
   # are the devices moved.
   # weft@6798e7d:ess/5-runtime/claims.yaml:518
@@ -616,7 +624,7 @@ commands:
                   - all: [defined(node_id), node_id != subject.node_id]
           exists: true
         error: weft.claims.WrongPlacement
-      # Devices are weft.inventory.Device (layer 1, below this one): one device of the binding
+      # Devices are weft.inventory.Device (layer 2, below this one): one device of the binding
       # that is not Free, or not on the binding's node, refuses the whole commit.
       - name: device-unavailable
         when_related:
@@ -747,7 +755,7 @@ commands:
   # (ReleaseClaim ends it), each device goes Bound -> Wiping, and a written volume goes Attached ->
   # Available.
   # Integration pass (2026-11-26, caller's decision): this domain (layer 5) moves
-  # weft.inventory.Device (layer 1) rows itself, as CommitBinding does. Only an Active binding
+  # weft.inventory.Device (layer 2) rows itself, as CommitBinding does. Only an Active binding
   # took its devices, so a Reserved binding is released without touching any device (another
   # binding may hold them). A device of the binding that faulted or was removed while bound is
   # not Bound any more and stays where it is. weft.inventory has no command of its own that
@@ -840,6 +848,176 @@ commands:
           weft.claims.ClaimBindingsReleased:
             claim_id: input.claim_id
             released: {count: changed}
+
+  # Brief (Volume lifecycle). A volume a claim still names is not deleted.
+  # Moved here from weft.resources (layer 4), which cannot read the claims and bindings that name
+  # a volume (layer rule): this domain holds the volume's identifier on both, so it refuses the
+  # delete and moves the volume itself, as CommitVolumeWriter does. A guard on rows reads no
+  # caller, so the request names its scope and `not-callers-scope` holds it to the caller's.
+  # weft@6798e7d:ess/3-resources/resources.yaml:495
+  - name: weft.claims.DeleteVolume
+    naming:
+      display: Delete a volume
+    input:
+      - {name: volume_id, type: weft.shared.VolumeId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.claims.NotFound
+      - name: no-such-volume
+        unknown_instance: true
+        error: weft.claims.NotFound
+      # hardening pass 1 D3: another scope's volume answers like a missing one, before its state.
+      - name: volume-of-other-scope
+        when_related:
+          entity: weft.resources.Volume
+          where:
+            all:
+              - volume_id == input.volume_id
+              - scope_id != input.scope_id
+          exists: true
+        error: weft.claims.NotFound
+      # A volume with a writer is Attached: CommitVolumeWriter moves it there and ReleaseBinding
+      # back.
+      - name: has-writer
+        when_related:
+          entity: weft.resources.Volume
+          where:
+            all:
+              - volume_id == input.volume_id
+              - state == Attached
+          exists: true
+        error: weft.claims.UnitInUse
+      # The rest of "in use" is not on the volume: a Pending claim naming it moves nothing there,
+      # and a read-only binding leaves it Available.
+      - name: claimed
+        when_related:
+          entity: weft.claims.Claim
+          where:
+            all:
+              - volume_id == input.volume_id
+              - state != Released
+          exists: true
+        error: weft.claims.UnitInUse
+      - name: read-by-a-binding
+        when_related:
+          entity: weft.claims.Binding
+          where:
+            all:
+              - volume_id == input.volume_id
+              - state == Active
+          exists: true
+        error: weft.claims.UnitInUse
+      - name: deleted
+        moves: weft.resources.Volume.delete
+        instance: volume_id
+        emits: [weft.resources.VolumeDeleted]
+        payload:
+          weft.resources.VolumeDeleted:
+            volume_id: input.volume_id
+      - name: wrong-state
+        wrong_state: true
+        error: weft.claims.StateConflict
+
+  # Brief (Filesystem). A filesystem a claim still names is not deleted.
+  # Moved here from weft.resources for the same reason as DeleteVolume.
+  # weft@6798e7d:ess/3-resources/resources.yaml:702
+  - name: weft.claims.DeleteFilesystem
+    naming:
+      display: Delete a filesystem
+    input:
+      - {name: filesystem_id, type: weft.shared.FilesystemId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.claims.NotFound
+      - name: no-such-filesystem
+        unknown_instance: true
+        error: weft.claims.NotFound
+      # hardening pass 1 D3: another scope's filesystem answers like a missing one, before its
+      # use or state.
+      - name: filesystem-of-other-scope
+        when_related:
+          entity: weft.resources.Filesystem
+          where:
+            all:
+              - filesystem_id == input.filesystem_id
+              - scope_id != input.scope_id
+          exists: true
+        error: weft.claims.NotFound
+      - name: claimed
+        when_related:
+          entity: weft.claims.Claim
+          where:
+            all:
+              - filesystem_id == input.filesystem_id
+              - state != Released
+          exists: true
+        error: weft.claims.UnitInUse
+      - name: deleted
+        moves: weft.resources.Filesystem.delete
+        instance: filesystem_id
+        emits: [weft.resources.FilesystemDeleted]
+        payload:
+          weft.resources.FilesystemDeleted:
+            filesystem_id: input.filesystem_id
+      - name: wrong-state
+        wrong_state: true
+        error: weft.claims.StateConflict
+
+  # Brief (Bucket). A bucket a claim still names, or one that holds objects, is not deleted.
+  # OPEN: should deleting a bucket remove its objects? Taken: no; a bucket with objects is refused.
+  # Moved here from weft.resources for the same reason as DeleteVolume.
+  # weft@6798e7d:ess/3-resources/resources.yaml:808
+  - name: weft.claims.DeleteBucket
+    naming:
+      display: Delete a bucket
+    input:
+      - {name: bucket_id, type: weft.shared.BucketId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.claims.NotFound
+      - name: no-such-bucket
+        unknown_instance: true
+        error: weft.claims.NotFound
+      # hardening pass 1 D3: another scope's bucket answers like a missing one, before its use,
+      # contents or state.
+      - name: bucket-of-other-scope
+        when_related:
+          entity: weft.resources.Bucket
+          where:
+            all:
+              - bucket_id == input.bucket_id
+              - scope_id != input.scope_id
+          exists: true
+        error: weft.claims.NotFound
+      - name: claimed
+        when_related:
+          entity: weft.claims.Claim
+          where:
+            all:
+              - bucket_id == input.bucket_id
+              - state != Released
+          exists: true
+        error: weft.claims.UnitInUse
+      - name: not-empty
+        # The objects are data in the object store, which is not modelled as rows.
+        external: the object store still holds objects in the bucket
+        error: weft.claims.BucketNotEmpty
+      - name: deleted
+        moves: weft.resources.Bucket.delete
+        instance: bucket_id
+        emits: [weft.resources.BucketDeleted]
+        payload:
+          weft.resources.BucketDeleted:
+            bucket_id: input.bucket_id
+      - name: wrong-state
+        wrong_state: true
+        error: weft.claims.StateConflict
 
 views:
   # Every binding of every account, read back by ReleaseClaimBindings (a set effect) and by the

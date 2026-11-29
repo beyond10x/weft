@@ -39,7 +39,7 @@ types:
     variants: [Hub, Spoke, Root, Child, Member]
 
   # design § Step 2b "TrafficPattern (a value on a formation or a link of a formation)". Declared
-  # here for weft.formations (layer 4) and weft.scheduling (layer 5) to name; no field of this
+  # here for the composition (layer 9) and the scheduling block (layer 6) to name; no field of this
   # domain carries it.
   # OPEN: the design writes `FanOut`/`Broadcast`. Taken: one variant, FanOut; Broadcast is its
   # other name.

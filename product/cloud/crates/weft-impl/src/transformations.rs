@@ -7,8 +7,11 @@
 //!   the account's identity (`weft.shared.AccountId -> String`); the mapping names no
 //!   `placement`, so the scope has none.
 //! - `cluster-create-node-pool`: the infrastructure pool made for a cluster pool is named by the
-//!   cluster pool's identity (`weft.shared.ClusterNodePoolId -> String`); the zone, machine
-//!   type, image and sizes are the event's.
+//!   cluster pool's identity (`weft.shared.ClusterNodePoolId -> String`), in the event's cloud;
+//!   a fixed pool (cloudspec 00cddb2) of the event's machine type, image and sizes, in the one
+//!   zone of the event (`weft.shared.ZoneName -> List<weft.shared.ZoneName>`), arch `Amd64` (the
+//!   OPEN at the binding), no label value, limits, instance families or taints (both empty
+//!   lists cross from a text: `String -> List<String>`, `String -> List<weft.infrastructure.Taint>`).
 
 use weft_system::obligations::{
     AccountOpensScopeTransformation, ClusterCreateNodePoolTransformation,
@@ -18,10 +21,12 @@ use weft_types::accounts::{AccountCreated, SubAccountCreated};
 use weft_types::cluster::ClusterNodePoolRequested;
 use weft_types::infrastructure::CreateNodePool;
 use weft_types::obligation::{
-    UnmetObligation, WeftSharedAccountIdToStringConversion,
-    WeftSharedClusterNodePoolIdToStringConversion,
+    StringToListStringConversion, StringToListWeftInfrastructureTaintConversion, UnmetObligation,
+    WeftSharedAccountIdToStringConversion, WeftSharedClusterNodePoolIdToStringConversion,
+    WeftSharedZoneNameToListWeftSharedZoneNameConversion,
 };
 use weft_types::scope::OpenScope;
+use weft_types::shared::CpuArch;
 
 use crate::conversions::Conversions;
 
@@ -69,8 +74,24 @@ impl ClusterCreateNodePoolTransformation for Transformations {
                 &Conversions,
                 event.cluster_node_pool_id.clone(),
             )?,
-            zone: event.zone.clone(),
-            machine_type: event.machine_type.clone(),
+            label_value: None,
+            cloud_id: event.cloud_id.clone(),
+            zones: WeftSharedZoneNameToListWeftSharedZoneNameConversion::convert(
+                &Conversions,
+                event.zone.clone(),
+            )?,
+            autoscaled: false,
+            instance_families: StringToListStringConversion::convert(
+                &Conversions,
+                event.machine_type.clone(),
+            )?,
+            arch: CpuArch::Amd64,
+            limits: None,
+            taints: StringToListWeftInfrastructureTaintConversion::convert(
+                &Conversions,
+                event.name.clone(),
+            )?,
+            machine_type: Some(event.machine_type.clone()),
             image: event.image.clone(),
             min_size: event.min_size,
             max_size: event.max_size,

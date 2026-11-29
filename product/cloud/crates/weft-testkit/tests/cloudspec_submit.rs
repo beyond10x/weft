@@ -268,6 +268,7 @@ fn submit_deployment_source_answers_every_outcome_of_its_contract_in_order() {
         "format_version": FORMAT,
         "source_digest": SNIPPET_SOURCE,
         "helm_values": [],
+        "scopes": [],
         "architecture_digest": SNIPPET_ARCHITECTURE,
         "binding_digest": SNIPPET_BINDING,
     });
@@ -278,6 +279,7 @@ fn submit_deployment_source_answers_every_outcome_of_its_contract_in_order() {
         "format_version": "compose/1",
         "source_digest": "sha256:compose",
         "helm_values": [],
+        "scopes": [],
         "translator_id": compose,
     });
     let with = |base: &Value, changes: Value| {
@@ -299,6 +301,7 @@ fn submit_deployment_source_answers_every_outcome_of_its_contract_in_order() {
         "format_version": "helm/3",
         "source_digest": "sha256:chart",
         "helm_values": values(&environment),
+        "scopes": [],
         "translator_id": helm,
     });
 
@@ -371,6 +374,16 @@ fn submit_deployment_source_answers_every_outcome_of_its_contract_in_order() {
             422,
             "digests-not-cloudspec",
             "DigestsOnlyForCloudspec",
+        ),
+        (
+            "compose with scope parts",
+            with(
+                &compose_source,
+                json!({"scopes": [{"name": "edge", "per_instance": false}]}),
+            ),
+            422,
+            "scopes-not-cloudspec",
+            "ScopesOnlyForCloudspec",
         ),
         (
             "no such formation",

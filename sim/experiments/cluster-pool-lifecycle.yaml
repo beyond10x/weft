@@ -93,13 +93,13 @@ setup:
     repeat: "${per_pool}"
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${pool_drain}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${pool_drain}", name: "provision-drain-${i}", zone: "${zone}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
     bind: {"node_${i}": node_id, "token_${i}": join_token}
   - label: provision-drain-unjoined
     command: weft.infrastructure.ProvisionPoolNode
     actor: weft.actors.ClusterOperator
-    input: {node_pool_id: "${pool_drain}", join_token_expires_at: "2026-01-01T06:00:00Z"}
+    input: {node_pool_id: "${pool_drain}", name: "provision-drain-unjoined", zone: "${zone}", join_token_expires_at: "2026-01-01T06:00:00Z"}
     expect: provisioned
   - {label: join-drain, repeat: "${per_pool}", command: weft.infrastructure.JoinNode, actor: weft.actors.NodeAgent, input: {node_id: "${node_${i}}", join_token: "${token_${i}}"}, expect: joined}
   - {label: observe-drain, repeat: "${per_pool}", command: weft.infrastructure.RecordNodeObservation, actor: weft.actors.NodeAgent, input: {node_id: "${node_${i}}", isolation_facts: "${isolation_facts}", observed_at: "${now}"}, expect: ready}

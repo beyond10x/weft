@@ -15,8 +15,8 @@
 #   OPEN: the telemetry store (which engine, where it runs, whether it is a weft-on-weft formation
 #   like a catalog offering) and its query API are not decided by the sketch.
 # - Kept apart from metering (line 615-617): no price, no usage record, no meter here. Metering
-#   (layer 8) may meter the volume of telemetry ingested and stored; it reads this domain, never
-#   the other way.
+#   (no block of this system) may meter the volume of telemetry ingested and stored; it reads
+#   this domain, never the other way.
 # - Isolation (line 638-639; cloudspec, D1 A): every owned row names its scope; a caller reads
 #   only the rows of the scope it acts in (every user view is filtered by
 #   `scope_id == param.scope_id`, the caller's scope bound by `weft.actors`). A node-level series
@@ -224,7 +224,7 @@ entities:
       - name: kind
         type: weft.observability.NotificationKind
       # A webhook URL, an email address, or a catalog queue's address.
-      # OPEN: a catalog queue is a weft.services.ServiceInstance (layer 7), which this layer-5
+      # OPEN: a catalog queue is a weft.services.ServiceInstance (layer 8), which this layer-6
       # domain cannot reference, so its address is kept as a value and whether it names a queue of
       # the same account is checked outside the model (an `external` refusal on
       # AddNotificationTarget). Moving the target, or its queue kind, into the catalog would make
@@ -254,8 +254,8 @@ entities:
   # OPEN: series at the edge and links (requests, errors, latency, line 627) name a route or a
   # link of a formation, not an instance or a node. Not modelled until the edge's domain is
   # written; they would carry the formation's account and no instance.
-  # OPEN: line 630 "`ScaleRule` and `SleepPolicy` read series". Both live in layer 4
-  # (weft.workloads), which cannot reference this layer-5 entity; ScaleRule names a
+  # OPEN: line 630 "`ScaleRule` and `SleepPolicy` read series". Both live in layer 5
+  # (weft.workloads), which cannot reference this layer-6 entity; ScaleRule names a
   # weft.workloads.ScaleMetric enum instead. The scaler reads series by name and labels at run
   # time.
   # weft@6798e7d:ess/5-runtime/observability.yaml:252
@@ -364,7 +364,8 @@ entities:
   # A policy without an environment covers the whole formation; one with an environment covers
   # that environment and wins over the formation's.
   # Line 622 "Retention per account, bounded by the plan": the plan is not a record of any layer
-  # this domain may read (plans live in the catalog, layer 7, and metering, layer 8).
+  # this domain may read (plans live in the services block, layer 8, and in metering, which has
+  # no block here).
   # OPEN: where an account's plan bound on retention is recorded. Taken: a fixed bound of 1 to 365
   # days here, and an `external` refusal for the plan's bound.
   # OPEN: sampling of traces begins at the edge and links (line 635); whether an instance's own
@@ -1012,8 +1013,8 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.observability.NotFound
-      # The catalog (layer 7) is above this domain; default deny until it confirms the queue is
-      # one of the account's. Answers for kind CatalogQueue only.
+      # The services block (layer 8) is above this domain; default deny until it confirms the
+      # queue is one of the account's. Answers for kind CatalogQueue only.
       - name: queue-not-in-scope
         external: the target is a catalog queue and its address names no queue of the scope
         before_row: true

@@ -131,21 +131,22 @@ fn slots_architecture_is_applied_with_carried_links_its_border_and_an_egress_cla
         })
         .collect();
     let name = |id: &str| components[id].0.clone();
-    let mut links: Vec<(String, String, String, i64, Option<String>)> =
-        weft_impl::links::carried(&ports)
-            .into_iter()
-            .map(|(row, to_port)| {
-                (
-                    name(&row.data.caller_component_id.0 .0),
-                    name(&row.data.target_component_id.0 .0),
-                    format!("{:?}", row.data.data),
-                    row.data.port.0,
-                    to_port,
-                )
-            })
-            .collect();
+    /// caller, target, data, port, named port.
+    type Recorded = (String, String, String, Option<i64>, Option<String>);
+    let mut links: Vec<Recorded> = weft_impl::links::carried(&ports)
+        .into_iter()
+        .map(|(row, to_port)| {
+            (
+                name(&row.data.caller_component_id.0 .0),
+                name(&row.data.target_component_id.0 .0),
+                format!("{:?}", row.data.data),
+                row.data.port.map(|port| port.0),
+                to_port,
+            )
+        })
+        .collect();
     links.sort();
-    let link = |from: &str, to: &str, data: &str, port: i64, to_port: &str| {
+    let link = |from: &str, to: &str, data: &str, port: Option<i64>, to_port: &str| {
         (
             from.to_owned(),
             to.to_owned(),
@@ -157,12 +158,24 @@ fn slots_architecture_is_applied_with_carried_links_its_border_and_an_egress_cla
     assert_eq!(
         links,
         vec![
-            link("agent-session", "node-daemon", "Some(Push)", 22, "ssh"),
-            link("agent-session", "slot-daemon", "None", 0, "jobs"),
-            link("node-daemon", "agent-session", "Some(Pull)", 22, "ssh"),
-            link("operator", "slot-daemon", "None", 7411, "web"),
-            link("slot-daemon", "node-daemon", "None", 22, "ssh"),
-            link("slot-daemon", "sccache", "None", 4226, "cache"),
+            link(
+                "agent-session",
+                "node-daemon",
+                "Some(Push)",
+                Some(22),
+                "ssh"
+            ),
+            link("agent-session", "slot-daemon", "None", None, "jobs"),
+            link(
+                "node-daemon",
+                "agent-session",
+                "Some(Pull)",
+                Some(22),
+                "ssh"
+            ),
+            link("operator", "slot-daemon", "None", Some(7411), "web"),
+            link("slot-daemon", "node-daemon", "None", Some(22), "ssh"),
+            link("slot-daemon", "sccache", "None", Some(4226), "cache"),
         ]
     );
     let bordered: Vec<String> = components
@@ -374,6 +387,10 @@ fn planning_one_port(instance_id: &str, node_id: &str) -> Row {
         bind: None,
         protocol: None,
         activation: None,
+        published: None,
+        udp: None,
+        tcp_udp: None,
+        udp_range: None,
     }]);
     Row::Instance(instance)
 }

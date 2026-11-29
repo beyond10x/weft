@@ -5,6 +5,7 @@
 //! - Identities and assigned values: UUIDv4 from [`mint`].
 //! - External decisions: [`decider`], a table in code.
 //! - The caller's attributes: set per request by the control host ([`crate::Ports::set_caller`]).
+//! - The placement the control host serves: set once by it ([`crate::Ports::set_placement`]).
 
 pub mod decider;
 
@@ -62,6 +63,8 @@ pub struct State {
     pub caller: CallerAttributes,
     /// The clock.
     pub clock: Clock,
+    /// The placement the control host serves; `None` until it sets it.
+    pub placement: Option<weft_types::infrastructure::Placement>,
 }
 
 impl State {
@@ -70,6 +73,7 @@ impl State {
         Self {
             caller: CallerAttributes::default(),
             clock,
+            placement: None,
         }
     }
 }
@@ -230,7 +234,8 @@ impl weft_types::behaviour::Context for crate::Ports {
         command: weft_types::behaviour::ExternalCommand<'_>,
         outcome: &'static str,
     ) -> bool {
-        decider::decide(self.store(), command, outcome)
+        let placement = self.context().placement;
+        decider::decide(self.store(), placement, command, outcome)
     }
 
     fn command_clock(&mut self) -> Option<Timestamp> {

@@ -37,6 +37,10 @@ types:
   - name: weft.architecture.ConfigName
     kind: newtype
     of: String
+  # story:subsystem-groups: the name of a group of parts, unique in its formation.
+  - name: weft.architecture.GroupName
+    kind: newtype
+    of: String
   # OPEN: the sketch names a link's protocol but no list. Taken: the four below, and Ssh
   # (story:data-links, new in cloudspec): a closed list.
   # weft@6798e7d:ess/4-applications/formations.yaml:58
@@ -50,6 +54,35 @@ types:
   - name: weft.architecture.DataDirection
     kind: enum
     variants: [Push, Pull, Both]
+
+  # New in cloudspec (story:journeys-single-point-of-failure): what a caller loses when the
+  # target of a link fails. `Required`: the caller fails with it; `Degraded`: the caller goes on
+  # with less; `Optional`: the caller goes on as before. A link without one is `Required`.
+  - name: weft.architecture.LinkCriticality
+    kind: enum
+    variants: [Required, Degraded, Optional]
+
+  # story:journeys-single-point-of-failure: what the caller of a link does when its target fails:
+  # `Fail` gives up, `Retry` calls again, `Fallback` calls the part the link names as its
+  # fallback instead, `Queue` keeps the call for later.
+  - name: weft.architecture.FailureHandling
+    kind: enum
+    variants: [Fail, Retry, Fallback, Queue]
+
+  # story:journeys-single-point-of-failure: a path a user takes through an architecture, from an
+  # actor outside the border (`from_component_id`) over links of the formation (`path`, in order,
+  # each starting where the one before ends) to the parts it reaches. The parts a required link
+  # on the path reaches, before a degraded or optional link or a fallback, are the parts whose
+  # failure fails the journey. Design-time: no runtime records a journey.
+  - name: weft.architecture.Journey
+    kind: struct
+    fields:
+      - name: name
+        type: String
+      - name: from_component_id
+        type: weft.shared.ComponentId
+      - name: path
+        type: List<weft.shared.LinkId>
 
   # New in cloudspec (story:scope-parity): a parity constraint between scopes of an architecture,
   # design-time: work moves between them only when each named fact (a toolchain's commit, its
@@ -114,6 +147,10 @@ entities:
       # story:scope-parity: the parity constraints between the scopes its parts run in. Empty: none.
       - name: parity
         type: List<weft.architecture.Parity>
+      # story:journeys-single-point-of-failure: the journeys users take through the formation.
+      # Empty: none. OPEN: no command changes them after creation.
+      - name: journeys
+        type: List<weft.architecture.Journey>
       # cloudspec (C2): weft's `cluster_id` (the tenant cluster the formation deploys into) is
       # cut; tenant clusters are the multi-tenant example's.
     invariants:
@@ -131,10 +168,10 @@ entities:
     # Every row below is part of the formation's document ("Topology as data": "The formation document is the
     # topology"), so the formation owns each of them.
     relations:
-      # Section 3: "named, inside one account". The account (layer 2, `weft.accounts`) stands on
-      # its own and outlives the link: references.
+      # Section 3: "named, inside one account". The account (the scope here, layer 3,
+      # `weft.scope`) stands on its own and outlives the link: references.
       - {name: scope, kind: references, target: weft.scope.Scope, cardinality: one, via: scope_id}
-      # Section 10 line 456: a zone (layer 1, `weft.infrastructure`) stands on its own: references.
+      # Section 10 line 456: a zone (layer 2, `weft.infrastructure`) stands on its own: references.
       - {name: allowed_zones, kind: references, target: weft.infrastructure.Zone, cardinality: many, via: zones}
       - {name: revisions, kind: owns, target: weft.architecture.FormationRevision, cardinality: many, via: formation_id}
       - {name: environments, kind: owns, target: weft.architecture.Environment, cardinality: many, via: formation_id}
@@ -146,6 +183,7 @@ entities:
       - {name: config_mounts, kind: owns, target: weft.architecture.ConfigMount, cardinality: many, via: formation_id}
       - {name: config_overrides, kind: owns, target: weft.architecture.ConfigOverride, cardinality: many, via: formation_id}
       - {name: scale_settings, kind: owns, target: weft.architecture.ScaleSetting, cardinality: many, via: formation_id}
+      - {name: groups, kind: owns, target: weft.architecture.Group, cardinality: many, via: formation_id}
 
   # Section 3: "`FormationRevision`: immutable snapshot of the formation's document."
   # Section 5 "Translation" has a Translation produce one; the Translation (`weft.deployments`)
@@ -172,7 +210,7 @@ entities:
         type: weft.shared.ArtifactDigest
     invariants:
       - number >= 1
-    # Integration 2: the frozen document is a content-addressed artifact (layer 3,
+    # Integration 2: the frozen document is a content-addressed artifact (layer 4,
     # `weft.artifacts`). It stands on its own and outlives the revision: references.
     relations:
       - {name: document, kind: references, target: weft.artifacts.Artifact, cardinality: one, via: document_digest}
@@ -269,9 +307,12 @@ entities:
   # OPEN: whether a link may cross formations (or accounts, through an `Export` below).
   # Taken: no; both components are of the link's formation.
   # weft@6798e7d:ess/4-applications/formations.yaml:261
+  # story:link-to-port-in-blocks: a link names the target's port either by its number (`port`) or
+  # by the name of a port the target serves (`to_port`), never both: a unix socket or a FIFO has a
+  # name and no number. `protocol` is optional, absent on such a link.
   - name: weft.architecture.Link
     naming:
-      summary: An allowed call from a caller component to a target component of the same formation, on one protocol and port.
+      summary: An allowed call from a caller component to a target component of the same formation, to one port by number or by name.
     identity:
       name: link_id
       type: weft.shared.LinkId
@@ -283,15 +324,34 @@ entities:
       - name: target_component_id
         type: weft.shared.ComponentId
       - name: protocol
-        type: weft.architecture.LinkProtocol
+        type: Optional<weft.architecture.LinkProtocol>
       - name: port
-        type: weft.edge.Port
+        type: Optional<weft.edge.Port>
+      # The name of a port the target serves (weft.workloads.ServedPort), a unix socket or a FIFO
+      # among them; absent on a link that names the port by number.
+      - name: to_port
+        type: Optional<String>
       # story:data-links: absent on a link that moves no data set.
       - name: data
         type: Optional<weft.architecture.DataDirection>
+      # story:journeys-single-point-of-failure: what the caller loses when the target fails
+      # (absent: Required), what it does then, and with Fallback the component it calls instead.
+      - name: criticality
+        type: Optional<weft.architecture.LinkCriticality>
+      - name: on_failure
+        type: Optional<weft.architecture.FailureHandling>
+      - name: fallback_component_id
+        type: Optional<weft.shared.ComponentId>
     relations:
       - {name: caller, kind: references, target: weft.architecture.Component, cardinality: one, via: caller_component_id}
       - {name: target, kind: references, target: weft.architecture.Component, cardinality: one, via: target_component_id}
+      - {name: fallback, kind: references, target: weft.architecture.Component, cardinality: one, via: fallback_component_id}
+    # story:link-to-port-in-blocks: exactly one of a numeric port and a named port (AddLink
+    # port-form).
+    invariants:
+      - any:
+          - all: [defined(port), not defined(to_port)]
+          - all: [not defined(port), defined(to_port)]
     lifecycle:
       initial: Declared
       states: [Declared]
@@ -473,6 +533,31 @@ entities:
       states: [Declared]
       terminal: [Declared]
 
+  # New in cloudspec (story:subsystem-groups): a group of parts of the formation's document,
+  # drawn as one region (a subsystem) that can be opened on demand. It has no runtime meaning: no
+  # generator reads it, and a part's scope is still its innermost scope. `parent` is the name of
+  # the part of the document it sits in (a scope or another group), none at the top; a part names
+  # its group with `in:` (docs/layers.md section Groups).
+  - name: weft.architecture.Group
+    naming:
+      summary: A named group of parts of a formation, with a summary and the part it sits in; it has no runtime meaning.
+    identity:
+      name: group_id
+      type: weft.shared.GroupId
+    fields:
+      - name: formation_id
+        type: weft.shared.FormationId
+      - name: name
+        type: weft.architecture.GroupName
+      - name: summary
+        type: String
+      - name: parent
+        type: Optional<String>
+    lifecycle:
+      initial: Declared
+      states: [Declared]
+      terminal: [Declared]
+
 errors:
   # weft@6798e7d:ess/4-applications/formations.yaml:496
   - name: weft.architecture.NoSuchFormation
@@ -519,6 +604,9 @@ errors:
   # weft@6798e7d:ess/4-applications/formations.yaml:526
   - name: weft.architecture.LinkExists
     summary: The formation already allows this call on this protocol and port, and nothing was created.
+  # story:link-to-port-in-blocks: a link names one port, by number or by name.
+  - name: weft.architecture.LinkPortForm
+    summary: The link names neither a numeric port nor a port by name, or both, and nothing was created.
   # weft@6798e7d:ess/4-applications/formations.yaml:530
   - name: weft.architecture.RoutesRemain
     summary: A route still names this component or endpoint, and nothing changed.
@@ -578,6 +666,12 @@ errors:
     summary: The formation has no component, so no revision was recorded.
   - name: weft.architecture.ParityForm
     summary: A parity names fewer than two scopes or no fact, and nothing was created.
+
+  # story:subsystem-groups
+  - name: weft.architecture.NoSuchGroup
+    summary: No group of this formation has this id, and nothing changed.
+  - name: weft.architecture.GroupNameTaken
+    summary: The formation already has a group of this name, and nothing was created.
 
 events:
   # weft@6798e7d:ess/4-applications/formations.yaml:582
@@ -646,8 +740,9 @@ events:
       - {name: formation_id, type: weft.shared.FormationId}
       - {name: caller_component_id, type: weft.shared.ComponentId}
       - {name: target_component_id, type: weft.shared.ComponentId}
-      - {name: protocol, type: weft.architecture.LinkProtocol}
-      - {name: port, type: weft.edge.Port}
+      - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
+      - {name: port, type: Optional<weft.edge.Port>}
+      - {name: to_port, type: Optional<String>}
   # weft@6798e7d:ess/4-applications/formations.yaml:638
   - name: weft.architecture.LinkRemoved
     fields:
@@ -748,6 +843,17 @@ events:
       - {name: scale_setting_id, type: weft.shared.ScaleSettingId}
       - {name: formation_id, type: weft.shared.FormationId}
 
+  # story:subsystem-groups
+  - name: weft.architecture.GroupCreated
+    fields:
+      - {name: group_id, type: weft.shared.GroupId}
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: name, type: weft.architecture.GroupName}
+  - name: weft.architecture.GroupRemoved
+    fields:
+      - {name: group_id, type: weft.shared.GroupId}
+      - {name: formation_id, type: weft.shared.FormationId}
+
 commands:
   # Section 3, `Formation`. A new formation holds no component and an empty quota slice.
   # weft@6798e7d:ess/4-applications/formations.yaml:740
@@ -761,6 +867,8 @@ commands:
       - {name: zones, type: List<weft.shared.ZoneName>}
       # story:scope-parity (see Formation.parity). Empty: none.
       - {name: parity, type: List<weft.architecture.Parity>}
+      # story:journeys-single-point-of-failure (see Formation.journeys). Empty: none.
+      - {name: journeys, type: List<weft.architecture.Journey>}
     outcomes:
       - name: no-such-scope
         external: the scope does not exist or is closed
@@ -800,6 +908,7 @@ commands:
           quota_slice: []
           zones: input.zones
           parity: input.parity
+          journeys: input.journeys
         emits: [weft.architecture.FormationCreated]
         payload:
           weft.architecture.FormationCreated:
@@ -1138,7 +1247,7 @@ commands:
     input:
       - {name: environment_id, type: weft.shared.EnvironmentId}
     outcomes:
-      # Releases are `weft.deployments`' (layer 6, section 5 "Releases"): a higher layer, so no
+      # Releases are the deployments block's (layer 11, section 5 "Releases"): a higher layer, so no
       # guard here may read them, and the check stays external.
       # `before_row: true` (soundness pass, 2026-11-26): a release names an environment that
       # exists and is Active (this command refuses to retire one while a release is live), so for
@@ -1437,15 +1546,28 @@ commands:
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: caller_component_id, type: weft.shared.ComponentId}
       - {name: target_component_id, type: weft.shared.ComponentId}
-      - {name: protocol, type: weft.architecture.LinkProtocol}
-      - {name: port, type: weft.edge.Port}
+      # story:link-to-port-in-blocks: one of `port` and `to_port` (see Link).
+      - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
+      - {name: port, type: Optional<weft.edge.Port>}
+      - {name: to_port, type: Optional<String>}
       - {name: data, type: Optional<weft.architecture.DataDirection>}
+      # story:journeys-single-point-of-failure (see Link.criticality).
+      - {name: criticality, type: Optional<weft.architecture.LinkCriticality>}
+      - {name: on_failure, type: Optional<weft.architecture.FailureHandling>}
+      - {name: fallback_component_id, type: Optional<weft.shared.ComponentId>}
     outcomes:
       # Scope isolation: the scope must be the caller's; it reads no row and answers like a
       # missing row (an input guard answers ahead of every row check).
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
+      # story:link-to-port-in-blocks: exactly one of a numeric port and a named port.
+      - name: port-form
+        when:
+          any:
+            - all: [not defined(port), not defined(to_port)]
+            - all: [defined(port), defined(to_port)]
+        error: weft.architecture.LinkPortForm
       - name: no-such-formation
         when_related: {via: input.formation_id, exists: false}
         error: weft.architecture.NoSuchFormation
@@ -1469,6 +1591,9 @@ commands:
       - name: foreign-target
         when_related: {via: input.target_component_id, predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchComponent
+      # story:link-to-port-in-blocks: the same port by number or by name, and the same protocol
+      # and data, each present on both or absent on both. ESS 0.99.2 reads `==` over an absent
+      # Optional as Unknown, so each comparison stands behind `defined` on both sides.
       - name: exists
         when_related:
           entity: weft.architecture.Link
@@ -1476,9 +1601,15 @@ commands:
             all:
               - caller_component_id == input.caller_component_id
               - target_component_id == input.target_component_id
-              - protocol == input.protocol
-              - port == input.port
-              - data == input.data
+              - any:
+                  - all: [defined(port), defined(input.port), port == input.port]
+                  - all: [defined(to_port), defined(input.to_port), to_port == input.to_port]
+              - any:
+                  - all: [defined(protocol), defined(input.protocol), protocol == input.protocol]
+                  - all: [not defined(protocol), not defined(input.protocol)]
+              - any:
+                  - all: [defined(data), defined(input.data), data == input.data]
+                  - all: [not defined(data), not defined(input.data)]
           exists: true
         error: weft.architecture.LinkExists
       - name: added
@@ -1490,7 +1621,11 @@ commands:
           target_component_id: input.target_component_id
           protocol: input.protocol
           port: input.port
+          to_port: input.to_port
           data: input.data
+          criticality: input.criticality
+          on_failure: input.on_failure
+          fallback_component_id: input.fallback_component_id
         emits: [weft.architecture.LinkAdded]
         payload:
           weft.architecture.LinkAdded:
@@ -1500,6 +1635,7 @@ commands:
             target_component_id: input.target_component_id
             protocol: input.protocol
             port: input.port
+            to_port: input.to_port
 
   # Section 3, `Link`: "Components without a link cannot reach each other": removing the link
   # takes the reach away.
@@ -2401,6 +2537,94 @@ commands:
             scale_setting_id: input.scale_setting_id
             formation_id: input.formation_id
 
+  # story:subsystem-groups: a group of parts, with a summary and the part it sits in.
+  - name: weft.architecture.CreateGroup
+    naming:
+      display: Create a group
+    input:
+      - {name: formation_id, type: weft.shared.FormationId}
+      # The scope the request acts in, so the formation can be tied to the caller.
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: name, type: weft.architecture.GroupName}
+      - {name: summary, type: String}
+      - {name: parent, type: Optional<String>}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.architecture.NoSuchFormation
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
+      - name: formation-of-other-scope
+        when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
+        error: weft.architecture.NoSuchFormation
+      - name: retired
+        when_related: {via: input.formation_id, predicate: state == Retired}
+        error: weft.architecture.FormationStateConflict
+      - name: name-taken
+        when_related:
+          entity: weft.architecture.Group
+          where:
+            all:
+              - formation_id == input.formation_id
+              - name == input.name
+          exists: true
+        error: weft.architecture.GroupNameTaken
+      - name: created
+        creates: weft.architecture.Group
+        instance: group_id
+        sets:
+          formation_id: input.formation_id
+          name: input.name
+          summary: input.summary
+          parent: input.parent
+        emits: [weft.architecture.GroupCreated]
+        payload:
+          weft.architecture.GroupCreated:
+            group_id: {generated: true}
+            formation_id: input.formation_id
+            name: input.name
+
+  # story:subsystem-groups: removing a group changes nothing that runs; the parts that sat in it
+  # are the document's to move.
+  - name: weft.architecture.RemoveGroup
+    naming:
+      display: Remove a group
+    input:
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: scope_id, type: weft.shared.ScopeId}
+      - {name: group_id, type: weft.shared.GroupId}
+    outcomes:
+      - name: not-callers-scope
+        when: scope_id != caller.scope_id
+        error: weft.architecture.NoSuchFormation
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
+      - name: unknown-group
+        unknown_instance: true
+        error: weft.architecture.NoSuchGroup
+      - name: no-such-group
+        when_related: {via: input.group_id, exists: false}
+        error: weft.architecture.NoSuchGroup
+      - name: formation-of-other-scope
+        when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
+        error: weft.architecture.NoSuchFormation
+      - name: retired
+        when_related: {via: input.formation_id, predicate: state == Retired}
+        error: weft.architecture.FormationStateConflict
+      - name: foreign-group
+        when_related: {via: input.group_id, predicate: formation_id != input.formation_id}
+        error: weft.architecture.NoSuchGroup
+      - name: removed
+        deletes: weft.architecture.Group
+        instance: group_id
+        emits: [weft.architecture.GroupRemoved]
+        payload:
+          weft.architecture.GroupRemoved:
+            group_id: input.group_id
+            formation_id: input.formation_id
+
 views:
   # Section 3, `Formation`.
   # weft@6798e7d:ess/4-applications/formations.yaml:2453
@@ -2483,8 +2707,9 @@ views:
       - name: target_name
         type: Optional<weft.shared.ComponentName>
         field: {related: {via: target_component_id, field: name}}
-      - {name: protocol, type: weft.architecture.LinkProtocol}
-      - {name: port, type: weft.edge.Port}
+      - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
+      - {name: port, type: Optional<weft.edge.Port>}
+      - {name: to_port, type: Optional<String>}
 
   # Reachability of a component, inside (section 3, `Link` and `InternalName`): every component that
   # may call it, on which protocol and port. No row, no reach.
@@ -2501,8 +2726,9 @@ views:
       - name: caller_name
         type: Optional<weft.shared.ComponentName>
         field: {related: {via: caller_component_id, field: name}}
-      - {name: protocol, type: weft.architecture.LinkProtocol}
-      - {name: port, type: weft.edge.Port}
+      - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
+      - {name: port, type: Optional<weft.edge.Port>}
+      - {name: to_port, type: Optional<String>}
   # cloudspec (layer rule): moved here from weft.edge with weft.architecture.Route.
   # Topology: the border's routes, with the endpoint's host and the component's name (section 3,
   # `Border`). The border's components are FormationComponents rows with `on_border`.
@@ -2626,3 +2852,17 @@ views:
       - {name: component_id, type: weft.shared.ComponentId}
       - {name: min_replicas, type: Integer}
       - {name: max_replicas, type: Integer}
+
+  # story:subsystem-groups: the groups of a formation.
+  - name: weft.architecture.FormationGroups
+    source: weft.architecture.Group
+    consistency: read_your_writes
+    params:
+      - {name: formation_id, type: weft.shared.FormationId}
+    filter: formation_id == param.formation_id
+    fields:
+      - {name: group_id, type: weft.shared.GroupId}
+      - {name: formation_id, type: weft.shared.FormationId}
+      - {name: name, type: weft.architecture.GroupName}
+      - {name: summary, type: String}
+      - {name: parent, type: Optional<String>}

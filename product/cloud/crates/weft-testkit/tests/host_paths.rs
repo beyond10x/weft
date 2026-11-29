@@ -66,7 +66,7 @@ impl World {
             let body = operator(
                 &client,
                 "weft.infrastructure.CreateNodePool",
-                json!({"name": name, "zone": "z1", "machine_type": "m1", "image": "weft-node", "min_size": 0, "max_size": 8}),
+                steps::input::node_pool(&cloud_id, name),
                 "created",
             );
             published(&body, "node_pool_id")
@@ -473,7 +473,7 @@ fn a_deployer_process_runs_with_its_paths_in_the_deployers_home_and_its_data_lin
         (
             from.to_owned(),
             to.to_owned(),
-            "Ssh".to_owned(),
+            "Some(Ssh)".to_owned(),
             data.to_owned(),
         )
     };

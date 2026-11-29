@@ -99,13 +99,13 @@ entities:
   # Design ci-cd-support § Stage 2 "Provenance": "an artifact built in a `RunnerJob` gets an
   # attestation (builder = pool, source = repository and commit, run = forge run id), in SLSA
   # provenance form (to be checked). The `provenance` gate reads it." § Where the nouns live:
-  # artifacts (layer 3) holds it, referenced by the gate.
-  # This layer may not name weft.pipelines (layer 6), so the builder is the builder's identifier
-  # as text (SLSA `builder.id`, to be checked against the SLSA text), not a RunnerPoolId.
+  # artifacts (layer 4 here) holds it, referenced by the gate.
+  # This layer may not name weft.pipelines (above it in weft), so the builder is the builder's
+  # identifier as text (SLSA `builder.id`, to be checked against the SLSA text), not a RunnerPoolId.
   # UNMAPPED: the design says "builder = pool"; no source says how a pool is spelled as a builder
   # identifier (a URI naming cluster and pool?). The provenance gate compares the text exactly.
   # UNMAPPED: the run is the forge's run id (text). Whether the attestation also names the
-  # weft RunnerJob is a link from layer 3 to layer 6 and cannot be stored here; the reverse link
+  # weft RunnerJob is a link up to weft.pipelines and cannot be stored here; the reverse link
   # (the job naming its attestations) is weft.pipelines' to decide.
   # OPEN: the signature of the attestation itself (SLSA envelopes are signed). Taken: a detached
   # signature and key id like Artifact's, checked on record (external).

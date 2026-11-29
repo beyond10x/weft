@@ -1,6 +1,6 @@
 //! `weft.scope.OpenScope` (`PLAN.md` § Obligations, `ess/cloud/3-scope/scope.yaml`), in
-//! declaration order: `placement-form` (a placement that names both a host and a pool, neither,
-//! a lease without a pool, or a lease of less than one hour), `name-taken` (an `Open` scope of
+//! declaration order: `placement-form` (a placement that names more than one of a host, a pool
+//! and pools, none of them, a lease with a host, or a lease of less than one hour), `name-taken` (an `Open` scope of
 //! the name; a closed scope frees its name),
 //! `opened` otherwise, with the placement sent, answering the new scope's identity.
 //!
@@ -60,11 +60,20 @@ impl OpenScopeBehavior for Ports {
     }
 }
 
-/// The predicate of `placement-form`: both a host and a pool, neither, a host with a lease, or a
-/// lease of less than one hour.
+/// The predicate of `placement-form`: more than one of a host, a pool and pools (cloudspec
+/// 00cddb2, `story:scope-node-pools`), none of them, a host with a lease, or a lease of less than
+/// one hour.
 fn misformed(placement: &Placement) -> bool {
-    let (host, pool) = (placement.host.is_some(), placement.pool.is_some());
-    host == pool
+    let (host, pool, pools) = (
+        placement.host.is_some(),
+        placement.pool.is_some(),
+        placement.pools.is_some(),
+    );
+    [host, pool, pools]
+        .into_iter()
+        .filter(|named| *named)
+        .count()
+        != 1
         || (host && placement.lease.is_some())
         || placement
             .lease
