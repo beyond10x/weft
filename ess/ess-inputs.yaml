@@ -19,6 +19,7 @@ specification:
   - cloud/6-platform/limits.yaml
   - cloud/7-edge/edge.yaml
   - cloud/8-services/services.yaml
+  - cloud/8-services/credentials.yaml
   - cloud/9-composition/architecture.yaml
   - cloud/11-translation/deployments.yaml
   - 0-foundation/shared.yaml

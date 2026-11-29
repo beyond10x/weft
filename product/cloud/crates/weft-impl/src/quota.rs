@@ -34,10 +34,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use weft_types::accounts::QuotaData;
-use weft_types::behaviour::{
+use crate::behaviour::{
     AccountStorage, InstanceStorage, PlacementDecisionStorage, QuotaStorage, WorkloadStorage,
 };
+use weft_types::accounts::QuotaData;
 use weft_types::scheduling::PlacementDecisionState;
 use weft_types::shared::{AccountId, InstanceId, ScopeId};
 use weft_types::workloads::{ClaimRequest, InstanceState};

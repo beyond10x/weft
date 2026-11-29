@@ -23,9 +23,9 @@
 //! invocation, [`super`]), which `SubmitJob` compares with the mapped `scope_id`. The held form
 //! of `ReleaseStepStarted` is the one of `r1-set-workload-replicas`.
 
+use crate::behaviour::WorkloadStorage;
 use serde_json::Value;
 use weft_system::SystemEvent;
-use weft_types::behaviour::WorkloadStorage;
 use weft_types::deployments::StepKind;
 use weft_types::workloads::{ShapeSettings, SubmitJob, SubmitJobOutcome};
 

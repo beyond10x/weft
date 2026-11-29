@@ -6,8 +6,8 @@
 //! | `weft.infrastructure.JoinNode`    | `token-invalid`        | the token is not the one weft issued for the node   |
 //! | `weft.infrastructure.CreateCloud` | `placement-not-served` | the control host serves another placement than the cloud's (`--placement`, the setting `placement` of component `weft-control`) |
 
+use crate::behaviour::ExternalCommand;
 use sha2::{Digest, Sha256};
-use weft_types::behaviour::ExternalCommand;
 use weft_types::infrastructure::Placement;
 
 use crate::storage::Store;

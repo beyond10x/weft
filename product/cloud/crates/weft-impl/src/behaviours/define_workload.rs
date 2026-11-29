@@ -21,8 +21,8 @@
 //!    is answered before `defined`, the branch the contract takes "otherwise" (its default);
 //! 5. `defined`: a `Defined` workload with the values sent.
 
+use crate::behaviour::{ArtifactStorage, Context, RuntimeStorage, WorkloadStorage};
 use weft_types::artifacts::{ArtifactKind, ArtifactState};
-use weft_types::behaviour::{ArtifactStorage, Context, RuntimeStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::{IsolationLevel, WorkloadId};

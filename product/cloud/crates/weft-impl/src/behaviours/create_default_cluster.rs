@@ -4,7 +4,7 @@
 //! the cloud without a scope that is not deleted), `created` otherwise, with a shared control
 //! plane and no formation pinned.
 
-use weft_types::behaviour::{CloudStorage, ClusterStorage, ZoneStorage};
+use crate::behaviour::{CloudStorage, ClusterStorage, ZoneStorage};
 use weft_types::cluster::obligations::CreateDefaultClusterBehavior;
 use weft_types::cluster::{
     ClusterData, ClusterSnapshot, ClusterState, ControlPlaneMode, CreateDefaultCluster,

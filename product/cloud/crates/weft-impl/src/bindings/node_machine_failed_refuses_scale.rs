@@ -15,9 +15,9 @@
 //! cloudspec binds the two, this file and its entry go, and the binding is declared in
 //! `ess/components.yaml`.
 
+use crate::behaviour::{NodeStorage, ScaleRequestStorage};
 use serde_json::{json, Value};
 use weft_system::SystemEvent;
-use weft_types::behaviour::{NodeStorage, ScaleRequestStorage};
 use weft_types::infrastructure::NodeMachineFailed;
 use weft_types::scheduling::{
     RecordScaleRefused, RecordScaleRefusedOutcome, ScaleDirection, ScaleRequestState,

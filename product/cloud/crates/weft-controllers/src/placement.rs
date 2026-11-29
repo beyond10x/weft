@@ -35,13 +35,13 @@
 //!   not wait.
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::{AccountStorage, InstanceStorage, WorkloadStorage};
 use weft_impl::context::timestamp;
 use weft_impl::placement::{self, Parity, Placed};
 use weft_impl::System;
 use weft_system::SystemEvent;
 use weft_types::accounts::AccountSnapshot;
 use weft_types::actor::Actor;
-use weft_types::behaviour::{AccountStorage, InstanceStorage, WorkloadStorage};
 use weft_types::cluster::{ClusterState, Clusters};
 use weft_types::infrastructure::NodeState;
 use weft_types::scheduling::{PendingRequests, WorkloadFormations};

@@ -1,4 +1,4 @@
-//! The five goldens are accepted, with the digests cloudspec wrote, recomputed here.
+//! The six goldens are accepted, with the digests cloudspec wrote, recomputed here.
 
 use serde_json::{json, Value};
 use weft_cloudspec::{
@@ -417,13 +417,66 @@ fn the_placement_of_a_scope_part_is_read_by_name() {
     assert_eq!(accepted("snippet").placement("jobs"), None);
 }
 
-/// The five goldens, by short name.
-const GOLDENS: [&str; 5] = [
+/// cloudspec 2dd4ca8 (`story:cloudspec-pin-2dd4ca8`): the model-gateway-host golden carries its
+/// binding `model-gateway-host-a`, which gives each process its command and the pool its
+/// environment file; cloudspec maps all 17 objects, the two commands and the pool's environment
+/// file with `source: binding`.
+#[test]
+fn model_gateway_host_is_accepted_with_its_binding_and_17_mapped() {
+    let s = accepted("model-gateway-host");
+    assert_eq!(
+        s.architecture_digest(),
+        "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85"
+    );
+    assert_eq!(
+        s.binding_digest(),
+        "sha256:758e77c83937620ee3979f3fd97957edbb687bb17a69576cbbcf5790e10673ef"
+    );
+    let binding = s.binding().expect("model-gateway-host has a binding");
+    assert_eq!(binding["binding"], "model-gateway-host-a");
+    assert_eq!(
+        binding["programs"]["pool"]["environment_files"],
+        json!(["/etc/example/pool.env"])
+    );
+    assert_eq!(
+        weft_counts(&s),
+        &json!({"mapped": 17, "mapped_with_loss": 0, "refused": 0})
+    );
+    let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
+    let mut from_binding: Vec<&str> = steps.last().expect("a coverage step")["entries"]
+        .as_array()
+        .expect("coverage entries")
+        .iter()
+        .filter(|entry| entry["source"] == "binding")
+        .filter_map(|entry| entry["object"].as_str())
+        .collect();
+    from_binding.sort_unstable();
+    assert_eq!(
+        from_binding,
+        [
+            "parts.gateway.command",
+            "parts.pool.command",
+            "parts.pool.environment_files[0]"
+        ]
+    );
+    assert_eq!(
+        s.placement("workstation"),
+        Some(Placement::Host("workstation".to_owned()))
+    );
+    assert_eq!(
+        s.source_digest(),
+        "sha256:d8bf4116fabc00682d691be6503f142fa9e74443051d35b1ac541321001e9f5d"
+    );
+}
+
+/// The six goldens, by short name.
+const GOLDENS: [&str; 6] = [
     "snippet",
     "workstation",
     "host-daemon",
     "process",
     "workload-config",
+    "model-gateway-host",
 ];
 
 /// `story:cloudspec-goldens-kind-only`: cloudspec 84663ec writes `cloudspec-architecture/2`, and

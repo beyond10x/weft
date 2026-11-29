@@ -7,7 +7,7 @@
 //! `cluster-create-node-pool`). Neither an unknown cloud nor a zone of another cloud is refused
 //! (the OPEN beside the command).
 
-use weft_types::behaviour::{NodePoolStorage, ZoneStorage};
+use crate::behaviour::{NodePoolStorage, ZoneStorage};
 use weft_types::infrastructure::obligations::CreateNodePoolBehavior;
 use weft_types::infrastructure::{
     CreateNodePool, CreateNodePoolOutcome, InvalidPoolSize, NodePoolCreated, NodePoolData,

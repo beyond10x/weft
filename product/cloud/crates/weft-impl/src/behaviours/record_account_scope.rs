@@ -4,12 +4,12 @@
 //! account, or this one, holds this scope: one account, one scope, both ways), `recorded`
 //! otherwise: the scope is set on the account.
 
+use crate::behaviour::{AccountStorage, ScopeStorage};
 use weft_types::accounts::obligations::RecordAccountScopeBehavior;
 use weft_types::accounts::{
     AccountNotFound, AccountScopeRecorded, RecordAccountScope, RecordAccountScopeOutcome,
     ScopeNotFound, ScopeTaken,
 };
-use weft_types::behaviour::{AccountStorage, ScopeStorage};
 use weft_types::obligation::UnmetObligation;
 
 use crate::Ports;

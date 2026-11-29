@@ -9,7 +9,7 @@
 //! 3. `added` otherwise: a new `Ready` backend of the instance, with the workload's component-level
 //!    `identity` and component, and `BackendSetChanged` with `ready: true`.
 
-use weft_types::behaviour::{InstanceStorage, RouteBackendStorage, WorkloadStorage};
+use crate::behaviour::{InstanceStorage, RouteBackendStorage, WorkloadStorage};
 use weft_types::edge::obligations::RecordBackendReadyBehavior;
 use weft_types::edge::{
     BackendAlreadyKnown, BackendSetChanged, InstanceNotFound, RecordBackendReady,

@@ -3,13 +3,13 @@
 //! `quota-exists` (a quota of the account for the resource class), `granted` otherwise, the quota
 //! taking the account's tenant and its whole limit as remaining.
 
+use crate::behaviour::{AccountStorage, QuotaStorage};
 use weft_types::accounts::obligations::GrantTopQuotaBehavior;
 use weft_types::accounts::{
     AccountNotFound, AccountNotOpen, AccountState, GrantTopQuota, GrantTopQuotaOutcome,
     InvalidQuotaAmount, NotTopLevelAccount, QuotaData, QuotaExists, QuotaGranted, QuotaSnapshot,
     QuotaState,
 };
-use weft_types::behaviour::{AccountStorage, QuotaStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::QuotaId;

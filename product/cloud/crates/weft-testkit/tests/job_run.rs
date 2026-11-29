@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
+use weft_impl::behaviour::{
+    InstanceStorage, JobStorage, LogStreamStorage, MetricSeriesStorage, WorkloadStorage,
+};
 use weft_impl::bindings::ENTRIES;
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
@@ -26,9 +29,6 @@ use weft_testkit::steps::{self, input, Path, DEPLOYER};
 use weft_testkit::{ControlHost, InProcess, NodeAgent};
 use weft_types::architecture::{
     ComponentWorkloadData, ComponentWorkloadSnapshot, ComponentWorkloadState,
-};
-use weft_types::behaviour::{
-    InstanceStorage, JobStorage, LogStreamStorage, MetricSeriesStorage, WorkloadStorage,
 };
 use weft_types::deployments::{PlanData, PlanSnapshot, PlanState};
 use weft_types::observability::{

@@ -15,7 +15,7 @@
 //!    was, and `InstanceRunning` is published;
 //! 5. `wrong-state` from any other state.
 
-use weft_types::behaviour::InstanceStorage;
+use crate::behaviour::InstanceStorage;
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::RecordInstanceRunningBehavior;
 use weft_types::workloads::{

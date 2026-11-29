@@ -25,7 +25,7 @@ pub fn fixtures() -> PathBuf {
 }
 
 /// The bytes of one golden, by its short name (`snippet`, `workstation`, `host-daemon`, `process`,
-/// `workload-config`).
+/// `workload-config`, `model-gateway-host`).
 pub fn golden(name: &str) -> Vec<u8> {
     let path = fixtures().join(format!("{name}.submission.json"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))

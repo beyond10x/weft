@@ -17,7 +17,7 @@
 //!    no principal leaves the submitter undecidable: the command answers its unmet obligation
 //!    (`501`, nothing written) rather than record a submitter it does not know.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     Context, DeploymentSourceStorage, EnvironmentStorage, FormationStorage, TranslatorStorage,
 };
 use weft_types::deployments::obligations::SubmitDeploymentSourceBehavior;

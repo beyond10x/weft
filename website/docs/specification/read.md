@@ -11,7 +11,7 @@ repository. It is the source every planned implementation is held to.
 | Path | What |
 |---|---|
 | `ess/ess-inputs.yaml` | The list of files that form the system, and the `ess` version it requires (0.99.2). |
-| `ess/system.yaml` | The system `weft`, version `v1`, and its 28 domains. |
+| `ess/system.yaml` | The system `weft`, version `v1`, and its 29 domains. |
 | `ess/<n>-<layer>/<domain>.yaml` | weft's own domain files: one file per domain, one directory per [layer](layers.md). |
 | `ess/cloud/<n>-<layer>/<domain>.yaml` | cloudspec's blocks, vendored and never edited by hand (`task vendor-update`, `ess/cloud/cloud.lock`). A domain may be split over a vendored file and one of weft's own. |
 | `ess/9-actors/actors.yaml` | Every actor and the commands and views it may use. No other file declares actors. |

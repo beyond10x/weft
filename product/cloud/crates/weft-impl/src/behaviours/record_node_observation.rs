@@ -12,7 +12,7 @@
 //! - `observed` for a `Ready`, `Cordoned` or `Draining` node: what was observed is updated;
 //! - `not-joined` otherwise (`Provisioning`, `Gone`).
 
-use weft_types::behaviour::NodeStorage;
+use crate::behaviour::NodeStorage;
 use weft_types::infrastructure::obligations::RecordNodeObservationBehavior;
 use weft_types::infrastructure::{
     NodeNotJoined, NodeObserved, NodeReady, NodeState, NotFound, RecordNodeObservation,

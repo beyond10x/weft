@@ -7,11 +7,11 @@
 
 use serde_json::json;
 use time::OffsetDateTime;
+use weft_impl::behaviour::{NodeStorage, ScaleRequestStorage};
 use weft_impl::context::{mint, timestamp};
 use weft_impl::Row;
 use weft_testkit::steps::CONTROL_PLANE;
 use weft_testkit::InProcess;
-use weft_types::behaviour::{NodeStorage, ScaleRequestStorage};
 use weft_types::infrastructure::{
     NodeData, NodePoolData, NodePoolSnapshot, NodePoolState, NodeRole, NodeSnapshot, NodeState,
 };

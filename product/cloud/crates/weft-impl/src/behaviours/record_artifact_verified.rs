@@ -11,8 +11,8 @@
 //!    `Starting`, and `InstanceStarting` and `InstanceHealthStarting` are published;
 //! 4. `wrong-state` from any other state.
 
+use crate::behaviour::{ArtifactStorage, InstanceStorage};
 use weft_types::artifacts::ArtifactState;
-use weft_types::behaviour::{ArtifactStorage, InstanceStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::RecordArtifactVerifiedBehavior;
 use weft_types::workloads::{

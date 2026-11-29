@@ -11,8 +11,8 @@
 //! - `pinned` otherwise: the formation is appended to the cluster's `formations`, which
 //!   `weft.scheduling.PlaceInstance` reads (`other-cluster`).
 
+use crate::behaviour::{ClusterStorage, Context, FormationStorage};
 use weft_types::architecture::FormationState;
-use weft_types::behaviour::{ClusterStorage, Context, FormationStorage};
 use weft_types::cluster::obligations::PinFormationBehavior;
 use weft_types::cluster::{
     ClusterState, FormationAlreadyPinned, FormationPinned, PinFormation, PinFormationOutcome,

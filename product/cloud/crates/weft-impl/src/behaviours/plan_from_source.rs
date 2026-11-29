@@ -24,12 +24,12 @@
 //! it names, and the command answers its unmet obligation (`501`, nothing written). So does a
 //! caller with no principal, whose plan would have no `created_by`.
 
-use weft_types::architecture::{
-    FormationRevisionData, FormationRevisionSnapshot, FormationRevisionState,
-};
-use weft_types::behaviour::{
+use crate::behaviour::{
     Context, DeploymentSourceStorage, EnvironmentStorage, FormationRevisionStorage,
     NodePoolStorage, NodeStorage, PlanStorage,
+};
+use weft_types::architecture::{
+    FormationRevisionData, FormationRevisionSnapshot, FormationRevisionState,
 };
 use weft_types::deployments::obligations::PlanFromSourceBehavior;
 use weft_types::deployments::{

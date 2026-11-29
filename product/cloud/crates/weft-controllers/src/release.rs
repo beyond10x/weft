@@ -31,9 +31,9 @@
 //!   `Pending`, and so does every step after it.
 
 use serde_json::json;
+use weft_impl::behaviour::{ReleaseStepStorage, ReleaseStorage};
 use weft_impl::System;
 use weft_types::actor::Actor;
-use weft_types::behaviour::{ReleaseStepStorage, ReleaseStorage};
 use weft_types::deployments::{ReleaseState, ReleaseStepState, StepKind};
 
 use crate::waits::Waits;

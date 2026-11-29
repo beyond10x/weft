@@ -11,6 +11,7 @@
 //! `plan_apply.rs` seeds it (who computes a plan is not this story).
 
 use serde_json::{json, Value};
+use weft_impl::behaviour::{ReleaseStepStorage, ReleaseStorage, ServiceStorage, WorkloadStorage};
 use weft_impl::context::mint;
 use weft_impl::{Ports, Row};
 use weft_testkit::steps::{self, Definitions, Path, DEPLOYER};
@@ -18,7 +19,6 @@ use weft_testkit::InProcess;
 use weft_types::architecture::{
     ComponentWorkloadData, ComponentWorkloadSnapshot, ComponentWorkloadState,
 };
-use weft_types::behaviour::{ReleaseStepStorage, ReleaseStorage, ServiceStorage, WorkloadStorage};
 use weft_types::deployments::{
     PlanData, PlanSnapshot, PlanState, ReleaseState, ReleaseStepState, StepKind,
 };

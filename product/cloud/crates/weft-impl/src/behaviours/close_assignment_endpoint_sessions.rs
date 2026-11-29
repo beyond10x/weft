@@ -14,7 +14,7 @@
 //! (`OpenLocalEndpointSession` refuses a second one for the instance, `already-open`), so one
 //! event is all a release has to say; a second row, were there one, closes without its own event.
 
-use weft_types::behaviour::LocalEndpointSessionStorage;
+use crate::behaviour::LocalEndpointSessionStorage;
 use weft_types::node::obligations::CloseAssignmentEndpointSessionsBehavior;
 use weft_types::node::{
     CloseAssignmentEndpointSessions, CloseAssignmentEndpointSessionsOutcome, EndpointSessionClosed,

@@ -25,9 +25,9 @@
 //! The held form of `JobStarted` is written here ([`encode`], [`decode`]) from the codecs of its
 //! fields; it names no scope, so the invocations act as no caller (`CreateInstance` reads none).
 
+use crate::behaviour::{InstanceStorage, JobStorage};
 use serde_json::{json, Value};
 use weft_system::SystemEvent;
-use weft_types::behaviour::{InstanceStorage, JobStorage};
 use weft_types::shared::JobId;
 use weft_types::workloads::{CreateInstance, CreateInstanceOutcome, JobStarted};
 

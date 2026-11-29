@@ -10,7 +10,9 @@
 //! - the behaviour bundle: every file of `src/behaviours/` is a module whose name is the method
 //!   of the obligation it implements (`create_tenant.rs` implements `CreateTenantBehavior`), and
 //!   every obligation without a file answers the generated stub, `UnmetObligation`. A later story
-//!   adds its own files and edits no shared list.
+//!   adds its own files and edits no shared list;
+//! - `crate::behaviour`: `weft_types::behaviour` with each storage trait under the entity's own
+//!   name where no other entity has it (`InstanceStorage`, whatever name ESS gives the trait).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
@@ -49,11 +51,15 @@ fn main() {
     let mut by_hand = String::new();
     by_hand.push_str("// Written by build.rs: the modules of src/behaviours/.\n\n");
     write_behaviours(&mut by_hand, &behaviours, &behaviours_dir);
+    let mut names = String::new();
+    names.push_str("// Written by build.rs: the names of crate::behaviour.\n\n");
+    write_names(&mut names, &storages);
 
     let out_dir = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     for (name, text) in [
         ("weft_impl_generated.rs", generated),
         ("weft_impl_behaviours.rs", by_hand),
+        ("weft_impl_names.rs", names),
     ] {
         let target = out_dir.join(name);
         std::fs::write(&target, text)
@@ -139,7 +145,41 @@ fn storages(memory: &str) -> Vec<Storage> {
         });
     }
     assert!(!found.is_empty(), "memory.rs declares no storage");
+    shorten(&mut found);
     found
+}
+
+/// Gives each storage the entity's own name (`Session` of `weft.workloads.Session`) as its
+/// variant of `Row` and its name in `crate::behaviour`, where no other entity has that name.
+/// ESS names every storage trait by the qualified name (`WeftWorkloadsSessionStorage`) as soon
+/// as two entities share a name (cloudspec 2dd4ca8 added `weft.credentials.Session`); an entity
+/// whose name is shared keeps the trait's name.
+fn shorten(storages: &mut [Storage]) {
+    let short = |entity: &str| entity.rsplit('.').next().unwrap_or(entity).to_owned();
+    let mut count: BTreeMap<String, usize> = BTreeMap::new();
+    for storage in storages.iter() {
+        *count.entry(short(&storage.entity)).or_default() += 1;
+    }
+    for storage in storages.iter_mut() {
+        let name = short(&storage.entity);
+        if count[&name] == 1 {
+            storage.variant = name;
+        }
+    }
+}
+
+/// `crate::behaviour`: every item of `weft_types::behaviour`, and each storage trait under the
+/// name `<variant>Storage`, so the hand-written code names a trait the same whether or not ESS
+/// qualified its name.
+fn write_names(out: &mut String, storages: &[Storage]) {
+    out.push_str("pub use weft_types::behaviour::*;\n");
+    for storage in storages {
+        let _ = writeln!(
+            out,
+            "pub use {} as {}Storage;",
+            storage.trait_path, storage.variant
+        );
+    }
 }
 
 fn between(text: &str, start: &str, end: &str) -> String {

@@ -12,7 +12,7 @@
 //! The creator is the caller's principal; a caller without one is a request the model declares
 //! no outcome for, refused naming the command before any row is written.
 
-use weft_types::behaviour::{Context, PlanStorage, ReleaseStorage};
+use crate::behaviour::{Context, PlanStorage, ReleaseStorage};
 use weft_types::deployments::obligations::ApplyPlanBehavior;
 use weft_types::deployments::{
     ApplyPlan, ApplyPlanOutcome, NotFound, PlanNotReady, PlanState, ReleaseCreated, ReleaseData,

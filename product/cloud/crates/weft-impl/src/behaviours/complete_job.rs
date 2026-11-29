@@ -12,7 +12,7 @@
 //! checked: it names no outcome. Invoked by the hand-run binding `job-complete-on-task` with no
 //! output (a snippet writes none, `story:cloudspec-submission-job-exit`).
 
-use weft_types::behaviour::{ArtifactStorage, JobStorage};
+use crate::behaviour::{ArtifactStorage, JobStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::workloads::obligations::CompleteJobBehavior;
 use weft_types::workloads::{

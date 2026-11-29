@@ -9,7 +9,7 @@
 //!   check for the release's plan;
 //! - `started` (`Planned` to `Applying`), else `wrong-state`.
 
-use weft_types::behaviour::{DeployGateStorage, ReleaseStorage};
+use crate::behaviour::{DeployGateStorage, ReleaseStorage};
 use weft_types::deployments::obligations::StartReleaseBehavior;
 use weft_types::deployments::{
     GateNotPassed, NotFound, PlanAlreadyApplied, ReleaseInProgress, ReleaseStarted, ReleaseState,

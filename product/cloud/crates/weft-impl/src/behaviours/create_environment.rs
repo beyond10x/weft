@@ -5,13 +5,13 @@
 //! the name, in any state), `created` otherwise: `Active`, made by hand (`Manual`), in the
 //! formation's scope, with no quota slice and no preview source.
 
+use crate::behaviour::{Context, EnvironmentStorage, FormationStorage};
 use weft_types::architecture::obligations::CreateEnvironmentBehavior;
 use weft_types::architecture::{
     CreateEnvironment, CreateEnvironmentOutcome, EnvironmentCreated, EnvironmentData,
     EnvironmentNameTaken, EnvironmentOrigin, EnvironmentSnapshot, EnvironmentState, FormationState,
     FormationStateConflict, NoSuchFormation,
 };
-use weft_types::behaviour::{Context, EnvironmentStorage, FormationStorage};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::shared::EnvironmentId;

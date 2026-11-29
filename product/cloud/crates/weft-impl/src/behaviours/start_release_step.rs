@@ -12,7 +12,7 @@
 //!   `wrong-state`. `ReleaseStepStarted` carries the release's scope, which
 //!   `r1-set-workload-replicas` sends to `weft.workloads.SetWorkloadReplicas`.
 
-use weft_types::behaviour::{
+use crate::behaviour::{
     ComponentWorkloadStorage, Context, JobStorage, ReleaseStepStorage, ReleaseStorage,
 };
 use weft_types::deployments::obligations::StartReleaseStepBehavior;
