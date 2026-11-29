@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T07:14:36Z",
+  "actor": "human:operator",
+  "artifact": "story:placement-host-by-name",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#60, merged 1db76ca; main Gate run 46236673684 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46236673684"
+  }
+}

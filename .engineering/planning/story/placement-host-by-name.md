@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:placement-host-by-name
 kind: story
-status: active
+status: implemented
 title: The apply route matches a host placement by node name, as PlanFromSource does
 relations:
 - decomposes: epic:model-gateway
@@ -14,10 +14,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: tools/local-weft.sh
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T06:30:37Z", actor: "human:operator", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-29T06:30:37Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T07:14:51Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
