@@ -250,10 +250,11 @@ $ tools/local-weft.sh down
    run. The answer `exists` counts as done.
 6. Starts the node agent as the user unit `weft-local-agent`, as your user, with
    `--host-processes` on the daemon's cgroup root. It waits for the agent's first opened session.
-7. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8402`. It
+7. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8403`. It
    answers like the one endpoint of the Anthropic Messages API the gateway calls, and calls no
    model. It is no part of an architecture: cloudspec's `model-gateway-host` names the provider as
-   an external part, and a binding gives the gateway its address.
+   an external part, and a binding gives the gateway its address. Port 8402 belongs to the part
+   `local-models`, which an apply starts.
 
 A second `up` while the four units run says so and exits 0. `up` fails when another process
 listens on the port. `down` stops the units and keeps the state directory, so the next `up` runs
@@ -274,36 +275,41 @@ answers, and 3 otherwise. A bad argument exits 2, a failed step 1.
 weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_REV` of
 `Taskfile.yml`. `<binding>` is a binding file. The four units must run.
 
-1. Fetches cloudspec at `CLOUDSPEC_REV` into `cloudspec/src` of the state directory and builds
+1. When the binding, or a file beside it with the same name stem, names `@OLLAMA@`, finds
+   `ollama` on `PATH` and the model store: `$OLLAMA_MODELS`, else `$HOME/.ollama/models`. It
+   refuses with exit 1 and one line when `ollama` is not on `PATH` or the store is no directory,
+   before it looks at the units. It pulls no model.
+2. Fetches cloudspec at `CLOUDSPEC_REV` into `cloudspec/src` of the state directory and builds
    its CLI there.
-2. Copies the binding, and each file beside it with the same name stem, into `apply/`. It replaces
-   each `@WEFT_LOCAL_DIR@` with the state directory, so a committed binding names no home
-   directory.
-3. Writes the architecture with each scope that is placed on a host placed on the local node
+3. Copies the binding, and each file beside it with the same name stem, into `apply/`. It replaces
+   each `@WEFT_LOCAL_DIR@` with the state directory, `@OLLAMA@` with the path of `ollama`,
+   `@OLLAMA_MODELS@` with the model store and `@HOME@` with `$HOME`, so a committed binding names
+   no home directory and no path of one host.
+4. Writes the architecture with each scope that is placed on a host placed on the local node
    instead. weft resolves a host placement by the node's identity, and the local node has the
    name `local-1` and a minted identity. The copy, `<name>.weft-local.yaml`, is written beside the
    architecture, so the contracts it names are found.
-4. Runs `cloudspec generate weft --from <the copy> --binding <the copied binding>`
+5. Runs `cloudspec generate weft --from <the copy> --binding <the copied binding>`
    ([Submit a cloudspec architecture](cloudspec-submission.md)). An exit of 1, a coverage that
    refuses objects, goes on.
-5. Sends the tenant and formation steps once, and writes each identity to `tenant.env`:
+6. Sends the tenant and formation steps once, and writes each identity to `tenant.env`:
    `CreateDefaultCluster`, `CreateTenant`, `CreateAccount`, `RecordAccountScope`, `GrantTopQuota`
    (64 cpu), then `CreateFormation`, `PinFormation`, `CreateEnvironment`, the artifact of package
    kind `Process`, the runtime `process` and the resource class `egress`.
-6. Submits, plans, records the plan's result and applies it. It skips this step when a release of
+7. Submits, plans, records the plan's result and applies it. It skips this step when a release of
    the formation that is `Applying`, `Live` or `Planned` already runs a source with the same
    digest, and reads the parts from that release's steps. A second apply of the same file would
    define each workload again.
-7. Prints each `process` or `snippet` part by name: `started` once its instance runs on the node,
+8. Prints each `process` or `snippet` part by name: `started` once its instance runs on the node,
    or `refused` with the reason. The reason is the coverage's rule, the apply's refusal, a failed
    instance or an unschedulable one. A part that does neither within 120 s is printed as
    `not started`.
-8. For `model-gateway-host`, sends one invoke through the gateway on `127.0.0.1:8400` and prints
-   the answer: `GET /models`, then `POST /invoke` with the first model it lists. The gateway
-   reads a request without a `Content-Length` header until the connection ends, so the `GET`
-   sends `Content-Length: 0`.
+9. For `model-gateway-host`, sends `GET /models` to the gateway on `127.0.0.1:8400`, then one
+   `POST /invoke` with each model it lists, the local model and the stub provider's model, and
+   prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
+   to a local model loads it, so each invoke may take up to 150 s.
 
-`apply` exits 0 when every part started and the invoke answered 200, and 1 otherwise.
+`apply` exits 0 when every part started and every invoke answered 200, and 1 otherwise.
 
 The cluster of the local weft has the minimum isolation `None`. A process part runs with isolation
 `None`, and `PlaceInstance` refuses it on a cluster with a stronger minimum
@@ -315,8 +321,37 @@ weft's binding for `model-gateway-host` is
 
 | Part | Program | Arguments |
 |---|---|---|
-| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8402` |
+| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
+| `local-models` | `ollama`, found on `PATH` | `serve`, with the environment file `apply/model-gateway-host.local-models.env` |
 | `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
+
+The ports on `127.0.0.1`:
+
+| Port | Who listens | Started by |
+|---|---|---|
+| 7480 | the control host | `up` |
+| 8400 | `gateway` | `apply` |
+| 8401 | `pool` | `apply` |
+| 8402 | `local-models` (Ollama) | `apply` |
+| 8403 | `model-provider-stub` | `up` |
+
+The local model runtime is Ollama. The binding names it by the placeholder `@OLLAMA@`, which
+`apply` replaces with the path of `ollama` on `PATH`. A part's environment reaches a host process
+only through environment files, so the environment file
+[`model-gateway-host.local-models.env`](https://github.com/beyond10x/weft/blob/main/deploy/local/model-gateway-host.local-models.env)
+sets `OLLAMA_HOST=127.0.0.1:8402`, `OLLAMA_MODELS` to the model store found in step 1, and `HOME`,
+which Ollama reads and a host process does not get otherwise. The gateway routes the model
+`qwen2.5@1.5b` to Ollama as `qwen2.5:1.5b`, at Ollama's OpenAI-compatible
+`POST /v1/chat/completions`, with no credential and no pool session; every other model goes to the
+stub provider through the pool. The model must be in the store already (`ollama pull
+qwen2.5:1.5b`); `apply` pulls none. Ollama loads a model at its first call, which can take longer
+than the gateway's default wait of 60 s, so the binding gives the gateway 120 s. Ollama uses a GPU
+of the host when it finds one, else the processor; cloudspec's part asks for one GPU, optional,
+and weft makes no claim of it. weft's HTTP client reads an answer in `Transfer-Encoding: chunked`,
+as Ollama may send one.
+
+The tests of the gate never start Ollama, need no GPU and send no request off loopback: a stub of
+the local runtime in `weft-testkit` answers in its place.
 
 The members file names two credentials of the model `stub-model@1` by their secrets,
 `MODEL_CREDENTIAL_A` and `MODEL_CREDENTIAL_B`, and holds no value. The architecture gives the

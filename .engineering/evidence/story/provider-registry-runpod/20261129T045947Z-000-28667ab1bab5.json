@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T04:59:47Z",
+  "actor": "human:operator",
+  "artifact": "story:provider-registry-runpod",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#56, merged 20dc848; main Gate run 46226737635 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46226737635"
+  }
+}
