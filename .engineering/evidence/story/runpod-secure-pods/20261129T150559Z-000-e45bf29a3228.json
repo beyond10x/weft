@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:05:59Z",
+  "actor": "human:operator",
+  "artifact": "story:runpod-secure-pods",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, 2026-11-29, typed in the coordinating session: make Runpod work with weft; set GPU and model when creating; never use community hosts"
+  }
+}
