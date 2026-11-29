@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ComponentType } from 'react';
 import { FixtureServer, NoFixture } from './fixtures.ts';
 import type { ReadResult } from './fixtures.ts';
+import { callerHeader, liveRead, readLiveConfig, readerActor } from './live.ts';
 import { values } from './expr.ts';
 import type { Scope } from './expr.ts';
 import { grantsOf, pageAllowed as allowedPage } from './grants.ts';
@@ -21,7 +22,7 @@ export interface HostProps {
   rows?: Json[];
   value?: Json;
   label?: string;
-  /** Host data of fixture mode (`fixtures/<app>/hosts/<Host>.yaml`). */
+  /** Host data of fixture mode (`fixtures/<app>/hosts/<Host>.yaml`); none in live mode (live.ts). */
   data?: Json;
 }
 export type HostComponent = ComponentType<HostProps>;
@@ -43,6 +44,8 @@ export interface AppCtx {
   bundle: Bundle;
   doc: Doc;
   server: FixtureServer;
+  /** Reads come from a control host (live.ts), not from the fixtures. */
+  live: boolean;
   actor: Obj;
   route: Route;
   go: (href: string) => void;
@@ -217,13 +220,38 @@ function toMap(rows: Json[] | undefined, spec: { field: string; key?: string }):
 
 export function useAppRuntime(bundle: Bundle, route: Route, go: (h: string) => void, setQuery: (q: Record<string, Json>) => void, hosts: Record<string, HostComponent>) {
   const server = useMemo(() => new FixtureServer(bundle.fixtures), [bundle]);
+  // Live mode (live.ts): the page's server named a control host. The signed-in actor keeps its
+  // roles and takes the caller attributes the server was given.
+  const live = useMemo(() => readLiveConfig(), []);
+  const actor = useMemo(() => ({ ...fixtureActor(bundle, window.location.search), ...live?.caller }), [bundle, live]);
+  const grants = useMemo(() => grantsOf(bundle.model, actor), [bundle, actor]);
+  const routeRef = useRef(route);
+  routeRef.current = route;
   const cache = useRef(new Map<string, ReadResult>());
   const pending = useRef(new Map<string, Promise<ReadResult>>());
   const latency = useMemo(() => {
     const q = new URLSearchParams(window.location.search).get('latency');
     return q === null ? 160 : Number(q);
   }, []);
+  // A live read names the current page's actor, so its cache key does too.
+  const liveKey = useCallback((view: string, params: Record<string, Json>) => {
+    const who = readerActor(bundle.doc, routeRef.current.page, grants);
+    return { who, key: `${who ?? ''}|${view}|${JSON.stringify(params)}` };
+  }, [bundle, grants]);
   const readView = useCallback((view: string, params: Record<string, Json>) => {
+    if (live) {
+      // Every read asks the control host again (a page shows the last answer meanwhile, peekView);
+      // the same read in flight is asked once.
+      const { who, key } = liveKey(view, params);
+      const inFlight = pending.current.get(key);
+      if (inFlight) return inFlight;
+      const next = liveRead(live.base, bundle.model, view, params, callerHeader(bundle.model, who, actor)).then(
+        (r) => { pending.current.delete(key); cache.current.set(key, r); return r; },
+        (e) => { pending.current.delete(key); cache.current.delete(key); throw e; },
+      );
+      pending.current.set(key, next);
+      return next;
+    }
     const key = `${view}|${JSON.stringify(params)}`;
     const hit = cache.current.get(key);
     if (hit) return Promise.resolve(hit);
@@ -243,8 +271,8 @@ export function useAppRuntime(bundle: Bundle, route: Route, go: (h: string) => v
     });
     pending.current.set(key, next);
     return next;
-  }, [server, latency]);
-  const peekView = useCallback((view: string, params: Record<string, Json>) => cache.current.get(`${view}|${JSON.stringify(params)}`), []);
+  }, [server, latency, live, liveKey, bundle, actor]);
+  const peekView = useCallback((view: string, params: Record<string, Json>) => cache.current.get(live ? liveKey(view, params).key : `${view}|${JSON.stringify(params)}`), [live, liveKey]);
 
   const shellDecl = bundle.doc.shells.app?.state ?? {};
   const storeKey = (n: string) => `weft.${bundle.doc.app}.shell.${n}`;
@@ -276,19 +304,19 @@ export function useAppRuntime(bundle: Bundle, route: Route, go: (h: string) => v
     const w = window as unknown as { __weftCommands?: CommandRecord[] };
     (w.__weftCommands ??= []).push(rec);
     const shown = Object.entries(input).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`).join(', ');
-    notify('success', `${command.split('.').pop()} sent`, `Fixture mode, no backend: ${command}${shown ? ` { ${shown} }` : ''}`);
-  }, [notify]);
+    // Live mode reads from a control host but sends no command yet (a later story).
+    if (live) notify('info', `${command.split('.').pop()} not sent`, `The console sends no command to the control host yet: ${command}${shown ? ` { ${shown} }` : ''}`);
+    else notify('success', `${command.split('.').pop()} sent`, `Fixture mode, no backend: ${command}${shown ? ` { ${shown} }` : ''}`);
+  }, [notify, live]);
 
   const [confirmState, setConfirm] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
   const confirm = useCallback((o: ConfirmOptions) => new Promise<boolean>((resolve) => setConfirm({ ...o, resolve })), []);
 
-  const actor = useMemo(() => fixtureActor(bundle, window.location.search), [bundle]);
-  const grants = useMemo(() => grantsOf(bundle.model, actor), [bundle, actor]);
   const may = useCallback((c: string) => grants.commands.has(c), [grants]);
   const pageAllowed = useCallback((p: string) => allowedPage(bundle.doc, p, grants), [bundle, grants]);
 
   const app: AppCtx = {
-    bundle, doc: bundle.doc, server, actor, route, go, setQuery, shell, setShell, notify, runCommand, confirm, hosts, readView, peekView, grants, may, pageAllowed,
+    bundle, doc: bundle.doc, server, live: !!live, actor, route, go, setQuery, shell, setShell, notify, runCommand, confirm, hosts, readView, peekView, grants, may, pageAllowed,
   };
   return { app, toasts, dismiss, confirmState, closeConfirm: (ok: boolean) => { confirmState?.resolve(ok); setConfirm(null); } };
 }

@@ -8,9 +8,10 @@ checked against weft's specification. The same renderer draws both. The renderer
 components live in [`product/console`](https://github.com/beyond10x/weft/tree/main/product/console).
 
 :::note[Fixture data]
-The consoles do not talk to a control host yet: they answer every read from fixture files. A
-command you send, such as Drain or Scale, shows what it would send and changes nothing. The names,
-ids and hosts in the fixtures are invented.
+By default the consoles answer every read from fixture files. They can read from a running
+control host instead ([Read from a control host](#read-from-a-control-host)). They send no
+command in either mode: a command you send, such as Drain or Scale, shows what it would send and
+changes nothing. The names, ids and hosts in the fixtures are invented.
 :::
 
 ## Operator console
@@ -71,6 +72,48 @@ $ npm --prefix product/console run preview
 
 The build goes to `target/console/dist`. `preview` serves it on port 4417.
 
+## Read from a control host
+
+Set `WEFT_CONTROL_URL` to the base URL of a running control host
+([build and run one](control-host-and-node.md)) when you start `dev` or `preview`:
+
+```shell-session
+$ WEFT_CONTROL_URL=http://127.0.0.1:7480 npm --prefix product/console run dev
+```
+
+The server then forwards every request under `/weft/` to that control host, so the browser calls
+only the console's own origin. Each page reads its views with
+`GET /weft/views/<View>?<parameters>`. Each request names the page's actor and its caller
+attributes in the header `X-Weft-Caller`. Only the control host's test build (feature
+`test-callers`) trusts that header. The bar at the top of each page says `Control host` instead of
+`Fixture data`.
+
+The caller attributes come from the fixture actor of the console. To read as an actor that exists
+on the control host, set `WEFT_CONTROL_CALLER` to a JSON object of its attributes. Without them
+the account console reads the fixture actor's scope, which the control host does not know, and
+its lists stay empty:
+
+```shell-session
+$ WEFT_CONTROL_URL=http://127.0.0.1:7480 \
+  WEFT_CONTROL_CALLER='{"principal_id": "<id>", "tenant_id": "<id>", "account_id": "<id>", "scope_id": "<id>"}' \
+  npm --prefix product/console run dev
+```
+
+In this mode every page reads from the control host, and no read falls back to the fixtures. A
+view the control host cannot answer shows the section's error state with the status and the
+reason. A control host that cannot be reached shows the same error state. The control host
+serves no view for these sections yet, so they show the error state:
+
+- the alerts on the account Overview (`weft.observability.Alerts`);
+- the log streams of an instance (`weft.observability.InstanceLogStreams`);
+- the deploy gates of an environment (`weft.pipelines.DeployGatesOfEnvironment`).
+
+The log tail of an instance shows no lines in this mode: the lines come over the exec channel,
+which the console does not open.
+
+Without `WEFT_CONTROL_URL`, or with it empty, the consoles read the fixtures. The tests and the
+UX loop always run on the fixtures, whatever the shell sets.
+
 ## How the consoles are built
 
 ### The documents
@@ -108,3 +151,9 @@ components, then runs the type check and the unit tests, builds once, and runs P
 Playwright loads every page of both apps. It fails on any axe violation (WCAG 2.1 A and AA) and on
 horizontal overflow at 390 px wide. At 1280 px it fails on content that is cut off, and on a table
 that scrolls sideways without a shadow on the hidden side or without keyboard focus.
+
+For the control host mode, Playwright starts `preview` against a recorded control host on
+loopback (`product/console/e2e/live-stub.ts`). It checks that the Overview, Nodes, node detail,
+Formations and Workloads pages show that control host's rows and not the fixture rows, and that
+each request names the page's actor. It also checks that a control host that cannot be reached
+shows the error state.

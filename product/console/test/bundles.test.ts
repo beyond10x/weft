@@ -9,6 +9,7 @@ import { APPS, UI, compileModel, loadBundle } from '../build/bundle.ts';
 import { FixtureServer } from '../src/renderer/fixtures.ts';
 import { accountHosts, operatorHosts } from '../src/hosts/index.tsx';
 import type { Bundle, Json, Obj } from '../src/renderer/types.ts';
+import { RECORDED } from '../e2e/live-stub.ts';
 
 const ir = compileModel();
 const HOSTS = { operator: operatorHosts, account: accountHosts };
@@ -138,4 +139,20 @@ it('the two consoles have their own accent', () => {
   const [op, ac] = APPS.map((a) => loadBundle(a, [], ir).doc.tokens?.color?.accent);
   expect(op).toBeTruthy();
   expect(op).not.toBe(ac);
+});
+
+it('every row of the recorded control host (e2e/live-stub.ts) carries every field of its view and no other', () => {
+  const problems: string[] = [];
+  for (const [view, rows] of Object.entries(RECORDED)) {
+    const v = (ir.views as Obj)[view];
+    if (!v) { problems.push(`${view}: no view of the model`); continue; }
+    const fields: string[] = v.fields.map((f: Obj) => f.name as string);
+    for (const r of rows) {
+      const extra = Object.keys(r).filter((k) => !fields.includes(k));
+      const absent = fields.filter((k) => !(k in r));
+      if (extra.length) problems.push(`${view}: ${extra.join(', ')} not a field`);
+      if (absent.length) problems.push(`${view}: no ${absent.join(', ')}`);
+    }
+  }
+  expect(problems).toEqual([]);
 });

@@ -121,7 +121,7 @@ export function FieldValue({ f, row, labels, noCopy }: { f: Field; row: Json; la
   if (f.host) {
     const Host = app.hosts[f.host];
     if (!Host) return <span className="muted">no host component {f.host}</span>;
-    return <Host slot={f} row={row} value={v} label={f.label ?? f.field} data={app.bundle.hosts[f.host]} />;
+    return <Host slot={f} row={row} value={v} label={f.label ?? f.field} data={app.live ? undefined : app.bundle.hosts[f.host]} />;
   }
   const shown = labelFor(f, v, doc.label_maps);
   const fromLabel = labels?.[f.name]?.get(String(v));

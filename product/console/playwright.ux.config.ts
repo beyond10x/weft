@@ -42,6 +42,8 @@ export default defineConfig({
     command: `node e2e/server.mjs ${port} ${DIST}`,
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,
+    // Fixture data, whatever the shell sets: no control host (build/control-host.ts).
+    env: { WEFT_CONTROL_URL: '' },
     timeout: 15_000,
   },
 });
