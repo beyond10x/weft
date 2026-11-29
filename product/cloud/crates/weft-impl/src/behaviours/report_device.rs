@@ -13,7 +13,7 @@
 //! 3. `reported` otherwise: a new device in `Wiping`, the state a new device starts in, and
 //!    `DeviceReported`.
 
-use weft_types::behaviour::{DeviceStorage, ResourceClassStorage};
+use crate::behaviour::{DeviceStorage, ResourceClassStorage};
 use weft_types::inventory::obligations::ReportDeviceBehavior;
 use weft_types::inventory::{
     ClassRetired, DeviceData, DeviceKnown, DeviceReported, DeviceSnapshot, DeviceState,
