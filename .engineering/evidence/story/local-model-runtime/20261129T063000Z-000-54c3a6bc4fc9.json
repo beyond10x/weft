@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T06:30:00Z",
+  "actor": "human:operator",
+  "artifact": "story:local-model-runtime",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, relayed by cloudspec on 2026-11-29: add a local model runtime (Ollama) on the host behind the gateway; cloudspec 25a0a68 holds the local-models part and the session end"
+  }
+}
