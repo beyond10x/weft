@@ -29,7 +29,7 @@ a silent session. The agent dials plain HTTP.
 ## Build
 
 You need the Rust toolchain pinned in `rust-toolchain.toml` and `ess` at the version
-`ess/ess-inputs.yaml` requires (0.99.18). [Getting started](../getting-started.md#what-you-need)
+`ess/ess-inputs.yaml` requires (0.99.21). [Getting started](../getting-started.md#what-you-need)
 lists both. The control host's crates are generated from the specification, so generate them
 first:
 

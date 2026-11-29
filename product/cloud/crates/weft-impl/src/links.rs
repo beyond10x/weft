@@ -1,9 +1,10 @@
 //! The links of the formations (`weft.architecture.Link`, `ess/cloud/9-composition/architecture.yaml`),
 //! kept beside the rows (`story:slot-node-host-paths`).
 //!
-//! Every command and view of `Link` is an obligation (`AddLink`, `RemoveLink`,
-//! `FormationLinks`), so the generated memory store keeps no `Link` and `build.rs` writes no
-//! storage port for it. This module is that port by hand: one table of the state file, [`TABLE`],
+//! `AddLink` and the view `FormationLinks` are obligations; `RemoveLink` is generated from
+//! cloudspec 6f71abf on, and reads and deletes the link through the storage port of `Link`. That
+//! port forwards to this module (`build.rs` finds [`TABLE`] here), so the generated behaviour reads
+//! the rows this module writes. This module is the port: one table of the state file, [`TABLE`],
 //! created with the others ([`crate::storage::Store::open`]), a row per link keyed by its
 //! identity, written in the open transaction like every row. The row is the link's state and data
 //! as the state file writes a struct ([`crate::storage::codec`]): its identities as text, the

@@ -54,4 +54,4 @@ or test it: the gate makes no network request.
 
 cloudspec-sim depends on an ESS revision from `main`, not on a tag. The run record of each report
 records it (`run.ess` in `result.json`). The validation of the gate uses the released `ess`
-0.99.18.
+0.99.21.

@@ -1419,15 +1419,15 @@ commands:
       # weft-sim, 2026-11-26: the interpreter answers an unknown subject id before any guard and,
       # with no `unknown_instance` outcome, with a refusal no outcome declares. `unknown-<x>` is
       # that answer, here and in every command of this file that updates, moves or deletes the
-      # row its input names. `no-such-<x>` stays: ESS 0.99.2 requires it for the `foreign-<x>`
-      # guard that reads the row through `via` (ESS-COMMAND-005); `when_subject` cannot replace
-      # that guard beside a row set (ESS-COMMAND-009) or after `no-such-formation`
-      # (ESS-COMMAND-004).
+      # row its input names, and the only one: a `no-such-<x>` branch (`when_related: {via:
+      # input.<x>_id, exists: false}`) beside it could never answer, so none is declared
+      # (story:dead-outcome-pairs; scripts/check-outcomes.sh refuses one). `foreign-<x>` reads
+      # the row itself: as the subject (`when_subject`) ahead of `no-such-formation`
+      # (ESS-COMMAND-004), or, beside a row set, where ESS admits no `when_subject`
+      # (ESS-COMMAND-009), as a row set by its identity. Read through `via`, it would ask for the
+      # dead branch again (ESS-COMMAND-005).
       - name: unknown-component
         unknown_instance: true
-        error: weft.architecture.NoSuchComponent
-      - name: no-such-component
-        when_related: {via: input.component_id, exists: false}
         error: weft.architecture.NoSuchComponent
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
@@ -1438,7 +1438,13 @@ commands:
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
       - name: foreign-component
-        when_related: {via: input.component_id, predicate: formation_id != input.formation_id}
+        when_related:
+          entity: weft.architecture.Component
+          where:
+            all:
+              - component_id == input.component_id
+              - formation_id != input.formation_id
+          exists: true
         error: weft.architecture.NoSuchComponent
       # A link names the component as its caller (`linked`) or as its target (`linked-as-target`).
       # Two row sets with one equality each, not one with `any:`: synthesis scopes a row set only
@@ -1557,9 +1563,6 @@ commands:
       - name: unknown-component
         unknown_instance: true
         error: weft.architecture.NoSuchComponent
-      - name: no-such-component
-        when_related: {via: input.component_id, exists: false}
-        error: weft.architecture.NoSuchComponent
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -1569,7 +1572,13 @@ commands:
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
       - name: foreign-component
-        when_related: {via: input.component_id, predicate: formation_id != input.formation_id}
+        when_related:
+          entity: weft.architecture.Component
+          where:
+            all:
+              - component_id == input.component_id
+              - formation_id != input.formation_id
+          exists: true
         error: weft.architecture.NoSuchComponent
       - name: routed
         when_related:
@@ -1714,15 +1723,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-link
         unknown_instance: true
         error: weft.architecture.NoSuchLink
-      - name: no-such-link
-        when_related: {via: input.link_id, exists: false}
+      - name: foreign-link
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchLink
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -1731,9 +1740,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-link
-        when_related: {via: input.link_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchLink
       - name: removed
         deletes: weft.architecture.Link
         instance: link_id
@@ -1835,15 +1841,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-route
         unknown_instance: true
         error: weft.architecture.NoSuchRoute
-      - name: no-such-route
-        when_related: {via: input.route_id, exists: false}
+      - name: foreign-route
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchRoute
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -1852,9 +1858,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-route
-        when_related: {via: input.route_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchRoute
       - name: removed
         deletes: weft.architecture.Route
         instance: route_id
@@ -2029,15 +2032,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-config
         unknown_instance: true
         error: weft.architecture.NoSuchConfig
-      - name: no-such-config
-        when_related: {via: input.config_id, exists: false}
+      - name: foreign-config
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchConfig
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2046,9 +2049,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-config
-        when_related: {via: input.config_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchConfig
       - name: changed
         updates: weft.architecture.Config
         instance: config_id
@@ -2083,9 +2083,6 @@ commands:
       - name: unknown-config
         unknown_instance: true
         error: weft.architecture.NoSuchConfig
-      - name: no-such-config
-        when_related: {via: input.config_id, exists: false}
-        error: weft.architecture.NoSuchConfig
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2095,7 +2092,13 @@ commands:
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
       - name: foreign-config
-        when_related: {via: input.config_id, predicate: formation_id != input.formation_id}
+        when_related:
+          entity: weft.architecture.Config
+          where:
+            all:
+              - config_id == input.config_id
+              - formation_id != input.formation_id
+          exists: true
         error: weft.architecture.NoSuchConfig
       - name: mounted
         when_related:
@@ -2207,15 +2210,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-mount
         unknown_instance: true
         error: weft.architecture.NoSuchMount
-      - name: no-such-mount
-        when_related: {via: input.mount_id, exists: false}
+      - name: foreign-mount
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchMount
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2224,9 +2227,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-mount
-        when_related: {via: input.mount_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchMount
       - name: unmounted
         deletes: weft.architecture.ConfigMount
         instance: mount_id
@@ -2324,15 +2324,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-override
         unknown_instance: true
         error: weft.architecture.NoSuchOverride
-      - name: no-such-override
-        when_related: {via: input.override_id, exists: false}
+      - name: foreign-override
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchOverride
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2341,9 +2341,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-override
-        when_related: {via: input.override_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchOverride
       - name: changed
         updates: weft.architecture.ConfigOverride
         instance: override_id
@@ -2372,15 +2369,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-override
         unknown_instance: true
         error: weft.architecture.NoSuchOverride
-      - name: no-such-override
-        when_related: {via: input.override_id, exists: false}
+      - name: foreign-override
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchOverride
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2389,9 +2386,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-override
-        when_related: {via: input.override_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchOverride
       - name: removed
         deletes: weft.architecture.ConfigOverride
         instance: override_id
@@ -2513,15 +2507,15 @@ commands:
             - max_replicas < 1
             - min_replicas > max_replicas
         error: weft.architecture.InvalidScaleBounds
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-scale-setting
         unknown_instance: true
         error: weft.architecture.NoSuchScaleSetting
-      - name: no-such-scale-setting
-        when_related: {via: input.scale_setting_id, exists: false}
+      - name: foreign-scale-setting
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchScaleSetting
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2530,9 +2524,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-scale-setting
-        when_related: {via: input.scale_setting_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchScaleSetting
       - name: over-quota
         external: the maximum replicas times the component's claims exceed the environment's quota slice
         error: weft.architecture.QuotaExceeded
@@ -2567,15 +2558,15 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-scale-setting
         unknown_instance: true
         error: weft.architecture.NoSuchScaleSetting
-      - name: no-such-scale-setting
-        when_related: {via: input.scale_setting_id, exists: false}
+      - name: foreign-scale-setting
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchScaleSetting
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       # Isolation pass 2: a formation of another account answers like a missing one, after the
       # existence checks and before its state is read.
       - name: formation-of-other-scope
@@ -2584,9 +2575,6 @@ commands:
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-scale-setting
-        when_related: {via: input.scale_setting_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchScaleSetting
       - name: removed
         deletes: weft.architecture.ScaleSetting
         instance: scale_setting_id
@@ -2835,24 +2823,21 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.architecture.NoSuchFormation
-      - name: no-such-formation
-        when_related: {via: input.formation_id, exists: false}
-        error: weft.architecture.NoSuchFormation
       - name: unknown-tier
         unknown_instance: true
         error: weft.architecture.NoSuchTier
-      - name: no-such-tier
-        when_related: {via: input.tier_id, exists: false}
+      - name: foreign-tier
+        when_subject: {predicate: formation_id != input.formation_id}
         error: weft.architecture.NoSuchTier
+      - name: no-such-formation
+        when_related: {via: input.formation_id, exists: false}
+        error: weft.architecture.NoSuchFormation
       - name: formation-of-other-scope
         when_related: {via: input.formation_id, predicate: scope_id != input.scope_id}
         error: weft.architecture.NoSuchFormation
       - name: retired
         when_related: {via: input.formation_id, predicate: state == Retired}
         error: weft.architecture.FormationStateConflict
-      - name: foreign-tier
-        when_related: {via: input.tier_id, predicate: formation_id != input.formation_id}
-        error: weft.architecture.NoSuchTier
       - name: removed
         deletes: weft.architecture.Tier
         instance: tier_id

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-idle-scale-down
 kind: story
-status: active
+status: implemented
 title: The gateway routes a model to a Runpod pod and, when enabled, stops the pod after idle time and resumes it on a request
 relations:
 - decomposes: epic:model-gateway
@@ -25,10 +25,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T16:49:31Z", actor: "human:operator", revision: 10}
 - {from: "proposed", to: "active", at: "2026-11-29T16:49:31Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T18:17:41Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
