@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-secure-pods
 kind: story
-status: active
+status: implemented
 title: 'Runpod: GPU types with unknown counts read; weft starts and stops a secure-cloud pod for a model on a chosen GPU'
 relations:
 - decomposes: epic:model-gateway
@@ -18,10 +18,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: website/docs/
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T15:05:59Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-29T15:06:00Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T16:27:00Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
