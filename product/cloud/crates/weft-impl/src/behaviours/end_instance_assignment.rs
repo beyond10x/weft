@@ -10,7 +10,7 @@
 //!    `r2-release-placement-on-end` releases its placement, so the node's capacity comes back
 //!    without the node's `Stopped` observation.
 //!
-//! The outcome carries one `AssignmentEnded` (ESS 0.99.18 generates one member for `each:
+//! The outcome carries one `AssignmentEnded` (ESS 0.99.21 generates one member for `each:
 //! changed`). `weft.nodes.Assign` refuses a second `Active` assignment of one instance
 //! (`already-assigned`), so `ended` changes exactly one row; a state that holds more answers an
 //! unmet obligation and changes nothing, rather than end a row whose event is not published.

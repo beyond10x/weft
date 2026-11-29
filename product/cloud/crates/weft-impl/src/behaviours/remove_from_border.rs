@@ -3,11 +3,12 @@
 //!
 //! 1. the input refusal `not-callers-scope` (a caller acting in no scope counts as another
 //!    scope's);
-//! 2. the existence checks in declaration order: `no-such-formation`, then `unknown-component`
-//!    for a component no row carries (its `no-such-component` names the same case and is never
-//!    reached);
-//! 3. the predicates in declaration order: `formation-of-other-scope`, `retired`,
-//!    `foreign-component` (a component of another formation), `routed`;
+//! 2. the existence of the addressed row: `unknown-component` for a component no row carries,
+//!    also when the formation is missing (cloudspec 6f71abf dropped the `no-such-component`
+//!    beside it, which could never answer);
+//! 3. the rows around it: `no-such-formation`, then the refusals in declaration order:
+//!    `formation-of-other-scope`, `retired`, `foreign-component` (a component of another
+//!    formation, read as a row set by its identity, so after a missing formation), `routed`;
 //! 4. `unbordered` otherwise: the component reads `on_border` false, and `ComponentUnbordered`. A
 //!    component off the border is unbordered again, unchanged.
 //!
@@ -33,14 +34,14 @@ impl RemoveFromBorderBehavior for Ports {
                 error: NoSuchFormation,
             });
         }
-        let Some(formation) = FormationStorage::get(self, &input.formation_id) else {
-            return Ok(RemoveFromBorderOutcome::NoSuchFormation {
-                error: NoSuchFormation,
-            });
-        };
         let Some(mut component) = ComponentStorage::get(self, &input.component_id) else {
             return Ok(RemoveFromBorderOutcome::UnknownComponent {
                 error: NoSuchComponent,
+            });
+        };
+        let Some(formation) = FormationStorage::get(self, &input.formation_id) else {
+            return Ok(RemoveFromBorderOutcome::NoSuchFormation {
+                error: NoSuchFormation,
             });
         };
         if formation.data.scope_id != input.scope_id {

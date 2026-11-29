@@ -11,12 +11,12 @@ from source, see [control host and node](run/control-host-and-node.md).
 | Tool | Version | Used for |
 |---|---|---|
 | `git` | any | cloning the repository |
-| [`ess`](https://beyond10x.github.io/ess/docs/start/install) | 0.99.18, the version `ess/ess-inputs.yaml` requires | validating the specification |
+| [`ess`](https://beyond10x.github.io/ess/docs/start/install) | 0.99.21, the version `ess/ess-inputs.yaml` requires | validating the specification |
 | Rust, through `rustup` | 1.98.1, pinned in `rust-toolchain.toml` | installing cloudspec-sim |
 | [Task](https://taskfile.dev) | 3 | running the gate and the simulator tasks |
 | `cargo-nextest` | any recent | the tests in `task check` |
 
-Set `version=0.99.18` on the ESS install page, which shows the release archive for any version.
+Set `version=0.99.21` on the ESS install page, which shows the release archive for any version.
 
 ## Clone
 
