@@ -73,7 +73,9 @@ p { margin: 0; }
 .nav-other:hover { color: var(--color-nav_text, var(--color-text)); background: var(--color-nav_active, var(--color-raised)); }
 .nav-scrim { display: none; }
 
-.frame { min-width: 0; display: flex; flex-direction: column; }
+/* The content column paints its own background: over the shell's gradient (the sidebar column)
+   axe-core cannot decide the contrast of any text, so contrast went unchecked above 900 px. */
+.frame { min-width: 0; display: flex; flex-direction: column; background: var(--color-bg); }
 .topbar {
   position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 0.75rem;
   min-height: 3.25rem; padding: 0.4rem 1.5rem; background: color-mix(in srgb, var(--color-bg) 88%, transparent);
@@ -286,13 +288,18 @@ p { margin: 0; }
 /* ── Chart ─────────────────────────────────────────────────────────────────────────────── */
 
 .chart { margin: 0; display: flex; flex-direction: column; gap: 0.6rem; }
-.bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
-.bar-row { display: grid; grid-template-columns: minmax(6rem, 14rem) minmax(0, 1fr) 4.5rem; gap: 0.6rem; align-items: center; font-size: 0.84rem; }
+/* The rows share the list's columns (subgrid), so the bars line up; the value column is as wide as
+   the widest value in the reader's font, never a fixed width a wider font runs past. */
+.bars {
+  list-style: none; margin: 0; padding: 0; display: grid; column-gap: 0.6rem; row-gap: 0.45rem; font-size: 0.84rem;
+  grid-template-columns: minmax(6rem, 14rem) minmax(0, 1fr) minmax(4.5rem, max-content);
+}
+.bar-row { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
 /* The whole meter name, wrapped where it does not fit (no ellipsis); the title repeats it. */
 .bar-label { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
 .bar-track { height: 0.75rem; background: var(--color-neutral_fill); border-radius: var(--radius-sm); overflow: hidden; }
 .bar-fill { display: block; height: 100%; background: linear-gradient(90deg, color-mix(in srgb, var(--color-accent) 70%, transparent), var(--color-accent)); border-radius: inherit; }
-.bar-value { text-align: right; }
+.bar-value { text-align: right; white-space: nowrap; }
 .chart-caption { font-size: var(--type-caption-size); color: var(--color-muted); }
 
 /* ── Buttons, menus ────────────────────────────────────────────────────────────────────── */
@@ -475,6 +482,8 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--c
   }
   /* Visible at once when it opens, so focus can move into it; hidden only after it slid out. */
   .nav-open .sidebar { transform: none; visibility: visible; transition: transform 0.2s ease, visibility 0s; }
+  /* Without motion the drawer is in place at once: no link of it is half off screen after the open. */
+  @media (prefers-reduced-motion: reduce) { .sidebar, .nav-open .sidebar { transition: none; } }
   .nav-open .nav-scrim { display: block; position: fixed; inset: 0; z-index: 45; background: var(--color-backdrop, rgb(0 0 0 / 0.45)); }
   .btn.nav-close, .btn.nav-toggle { display: inline-flex; }
   .shell { background: var(--color-bg); }
@@ -487,7 +496,9 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--c
   .area-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-md); }
   .area-wide, .area-full { grid-column: 1 / -1; }
   .layout-areas, .layout-stack, .layout-col, .page { gap: var(--space-md); }
-  .topbar-env, .account-name { display: none; }
+  .topbar-env { display: none; }
+  /* The account name leaves the screen, not the button's accessible name. */
+  .account-name { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); border: 0; }
   .page-head h1 { font-size: 1.3rem; }
   .metric-value { font-size: 1.5rem; }
   .card-head { padding: 0.7rem 0.8rem 0; }
@@ -496,7 +507,7 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--c
   .filter-search { max-width: none; flex-basis: 100%; }
   .filter-choice { flex: 1 1 100%; }
   .filter-choice select { flex: 1; min-width: 0; }
-  .bar-row { grid-template-columns: minmax(5rem, 9rem) minmax(0, 1fr) 3.5rem; }
+  .bars { grid-template-columns: minmax(5rem, 9rem) minmax(0, 1fr) max-content; }
   .cards { grid-template-columns: minmax(0, 1fr); }
   .logtail-lines li { grid-template-columns: 4.2rem minmax(0, 1fr); }
   .logtail-stream { display: none; }

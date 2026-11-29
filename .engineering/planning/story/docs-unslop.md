@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:docs-unslop
 kind: story
-status: active
+status: implemented
 title: The hand-written documentation pages read plainly; README states the current status
 relations:
 - serves: vision:weft
@@ -11,10 +11,11 @@ scope:
   path: README.md
 - confidence: cited
   path: website/docs/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T22:32:15Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T22:32:15Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-28T23:31:21Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
