@@ -127,7 +127,9 @@ impl HttpClient for PlainHttp {
     }
 }
 
-/// The status and body of the answer `bytes`: a body by its `Content-Length`, else to the end.
+/// The status and body of the answer `bytes`: a body in the chunked coding by its chunks
+/// ([`crate::chunked`]), else by its `Content-Length`, else to the end. Any transfer coding other
+/// than `chunked` alone is refused.
 fn parse(bytes: &[u8]) -> Result<HttpAnswer, TransportError> {
     let malformed = |detail: &str| TransportError::Malformed {
         detail: detail.to_owned(),
@@ -144,6 +146,7 @@ fn parse(bytes: &[u8]) -> Result<HttpAnswer, TransportError> {
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|status| status.parse::<u16>().ok())
         .ok_or_else(|| malformed("no status line"))?;
+    let mut chunked = false;
     let mut length = None;
     for line in lines {
         let Some((name, value)) = line.split_once(':') else {
@@ -151,7 +154,12 @@ fn parse(bytes: &[u8]) -> Result<HttpAnswer, TransportError> {
         };
         let name = name.trim();
         if name.eq_ignore_ascii_case("transfer-encoding") {
-            return Err(malformed("a transfer encoding is not read"));
+            if !value.trim().eq_ignore_ascii_case("chunked") {
+                return Err(malformed(
+                    "a transfer coding other than chunked is not read",
+                ));
+            }
+            chunked = true;
         }
         if name.eq_ignore_ascii_case("content-length") {
             length = Some(
@@ -163,13 +171,12 @@ fn parse(bytes: &[u8]) -> Result<HttpAnswer, TransportError> {
         }
     }
     let body = &bytes[end + 4..];
+    // The chunked coding wins over a Content-Length (RFC 9112 § 6.3).
     let body = match length {
+        _ if chunked => crate::chunked::decode(body).map_err(malformed)?,
         Some(length) if length > body.len() => return Err(malformed("the body ends early")),
-        Some(length) => &body[..length],
-        None => body,
+        Some(length) => body[..length].to_vec(),
+        None => body.to_vec(),
     };
-    Ok(HttpAnswer {
-        status,
-        body: body.to_vec(),
-    })
+    Ok(HttpAnswer { status, body })
 }

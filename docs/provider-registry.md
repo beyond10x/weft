@@ -24,7 +24,11 @@ contributes, a secret reference (never a value) and a state.
   parser, the `SecretSource` trait and the `Adapter` trait.
 - `product/cloud/crates/weft-platform/src/providers/http.rs`: the `HttpClient` trait every adapter
   calls through, and `PlainHttp`, the one client of this build: HTTP/1.1 over TCP for `http://`
-  and over TLS for `https://`.
+  and over TLS for `https://`. It reads a body in `Transfer-Encoding: chunked` (Runpod answers its
+  GPU types so), else by its `Content-Length`, else to the connection's end, and refuses any other
+  transfer coding.
+- `product/cloud/crates/weft-platform/src/chunked.rs`: the decoder of the chunked coding, shared
+  by `PlainHttp` and the host-process client.
 - `product/cloud/crates/weft-platform/src/providers/tls.rs`: the connection both HTTP clients open
   (this one and the gateway's, `weft-testkit/src/http_json.rs`). TLS is rustls with ring; the
   server is verified against the host's root certificates (rustls-native-certs: `SSL_CERT_FILE`

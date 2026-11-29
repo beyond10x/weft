@@ -23,6 +23,7 @@ mod plan_apply;
 mod plan_from_source;
 mod provider_members;
 mod providers;
+mod providers_chunked;
 mod providers_claude;
 mod ratchet;
 mod release_later_steps;
