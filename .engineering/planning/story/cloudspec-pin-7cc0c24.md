@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-7cc0c24
 kind: story
-status: active
+status: implemented
 title: 'weft vendors cloudspec''s blocks at 7cc0c24: platform scope, grants on parts, pool figures and KPIs'
 relations:
 - decomposes: epic:model-gateway
@@ -31,10 +31,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/
-revision: 14
+revision: 15
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T12:03:22Z", actor: "human:operator", revision: 13}
 - {from: "proposed", to: "active", at: "2026-11-29T12:03:22Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T16:26:59Z", actor: "human:operator", revision: 15, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

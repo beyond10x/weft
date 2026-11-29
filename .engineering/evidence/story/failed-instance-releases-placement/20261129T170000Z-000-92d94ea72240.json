@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T17:00:00Z",
+  "actor": "human:operator",
+  "artifact": "story:failed-instance-releases-placement",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's order of 2026-11-29 (the placement-release defect story)"
+  }
+}
