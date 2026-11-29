@@ -60,7 +60,8 @@
 #           2. The binding and every file beside it of the same name stem (<stem>.binding.yaml,
 #              <stem>.*) are copied into the state directory's apply/, with each
 #              @WEFT_LOCAL_DIR@ replaced by the state directory, @OLLAMA@ by the path of step 0,
-#              @OLLAMA_MODELS@ by the model store and @HOME@ by $HOME.
+#              @OLLAMA_MODELS@ by the model store and @HOME@ by $HOME, in a command word and in
+#              a value of a program's environment map alike.
 #           3. The architecture with every scope placed on a host placed on node local-1
 #              instead: weft resolves a host placement by the node's identity, so the copy names
 #              that identity. It is written beside the architecture in that checkout, as

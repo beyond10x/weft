@@ -14,17 +14,17 @@
 # model-gateway-host names its architecture, gives gateway and pool their programs under the
 # placeholder of the state directory, the pool its members file, the gateway the stub provider on
 # 8403 and the local model runtime on 8402 with the local model qwen2.5, and local-models Ollama
-# by placeholder with its environment file, and holds no home directory; the environment file sets
-# Ollama's listen address on loopback 8402, its model store and HOME by placeholder; the members
-# file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. No network, under
-# a second.
+# by placeholder with its environment in the binding's map (programs.local-models.environment):
+# Ollama's listen address on loopback 8402, its model store and HOME by placeholder, no
+# environment file; no environment file template is beside it, and it holds no home directory; the
+# members file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. No
+# network, under a second.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 script=$root/tools/local-weft.sh
 binding=deploy/local/model-gateway-host.binding.yaml
 members=deploy/local/model-gateway-host.members.json
-env_file=deploy/local/model-gateway-host.local-models.env
 architecture=architectures/model-gateway-host.yaml
 fx=$root/target/test-local-weft
 fail=0
@@ -168,13 +168,12 @@ fi
 
 # The binding and the members file of model-gateway-host.
 cases=$((cases + 1))
-if [ ! -f "$root/$binding" ] || [ ! -f "$root/$members" ] || [ ! -f "$root/$env_file" ]; then
-  echo "FAIL: $binding, $members or $env_file is missing"
+if [ ! -f "$root/$binding" ] || [ ! -f "$root/$members" ]; then
+  echo "FAIL: $binding or $members is missing"
   fail=1
 else
   b=$(cat "$root/$binding")
   m=$(cat "$root/$members")
-  e=$(cat "$root/$env_file")
   has "the binding" "architecture: model-gateway-host" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/model-gateway" "$b"
   has "the binding" "@WEFT_LOCAL_DIR@/bin/credential-pool" "$b"
@@ -185,13 +184,13 @@ else
   has "the binding" "--listen, '127.0.0.1:8400'" "$b"
   has "the binding" "--listen, '127.0.0.1:8401'" "$b"
   has "the binding" "command: ['@OLLAMA@', serve]" "$b"
-  has "the binding" "environment_files: ['@WEFT_LOCAL_DIR@/apply/model-gateway-host.local-models.env']" "$b"
+  has "the binding" "environment: {OLLAMA_HOST: '127.0.0.1:8402', OLLAMA_MODELS: '@OLLAMA_MODELS@', HOME: '@HOME@'}" "$b"
+  lacks "the binding" "environment_files" "$b"
   lacks "the binding" "/home/" "$b"
   lacks "the binding" "/usr/bin/true" "$b"
-  has "the environment file" "OLLAMA_HOST=127.0.0.1:8402" "$e"
-  has "the environment file" "OLLAMA_MODELS=@OLLAMA_MODELS@" "$e"
-  has "the environment file" "HOME=@HOME@" "$e"
-  lacks "the environment file" "/home/" "$e"
+  for f in "$root"/deploy/local/model-gateway-host.*.env; do
+    [ ! -e "$f" ] || { echo "FAIL: an environment file template is beside the binding: ${f#"$root"/}"; fail=1; }
+  done
   grep -q '^provider_port=8403$' "$script" ||
     { echo "FAIL: the stub provider's port: $script sets no provider_port=8403"; fail=1; }
   has "the members file" '"secret": "MODEL_CREDENTIAL_A"' "$m"
