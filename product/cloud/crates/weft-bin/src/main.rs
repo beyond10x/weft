@@ -26,9 +26,10 @@
 //! ([`weft_bin::Host::tick`]) under the same lock as the requests.
 //!
 //! With `--docs-dir <dir>` the built documentation site in `<dir>` is served under `/docs/`
-//! ([`weft_bin::site`]); `/docs/weft-api` and `/docs/weft-control` keep their markdown answers.
-//! A `<dir>` that is not a directory is refused (exit 2). Without it `/docs` is the markdown of
-//! both API documents ([`weft_bin::contract`]).
+//! ([`weft_bin::site`]); `/docs/weft-api`, `/docs/weft-control` and the
+//! route of each domain page keep their answers. A `<dir>` that is not a directory is refused
+//! (exit 2). Without it `/docs` is the documentation of both API documents, HTML for a browser
+//! and Markdown for a tool ([`weft_bin::docs`]).
 //!
 //! With `--providers <file>` the providers of the YAML or JSON list in `<file>` are registered
 //! ([`weft_bin::providers`], `docs/provider-registry.md`); a file it refuses stops the start (exit

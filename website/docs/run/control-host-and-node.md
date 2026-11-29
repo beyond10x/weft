@@ -74,7 +74,7 @@ The routes, all on that one port:
 | `POST /weft/commands/<Command>` | A command, by the last part of its name: `/weft/commands/JoinNode` for `weft.infrastructure.JoinNode`. |
 | `GET /weft/views/<View>?<parameters>` | A view, by the last part of its name. |
 | `GET /openapi.json` | The OpenAPI documents of both surfaces, joined. Each alone: `/openapi/weft-api.json`, `/openapi/weft-control.json`. |
-| `GET /docs` | The documentation of both surfaces. Each alone: `/docs/weft-api`, `/docs/weft-control`. |
+| `GET /docs` | The documentation of both surfaces. Each alone: `/docs/weft-api`, `/docs/weft-control`. Each domain page alone: `/docs/<domain>`, such as `/docs/weft-access`. A browser (`Accept: text/html`) gets HTML; any other request gets the Markdown as `text/markdown; charset=utf-8`. |
 | `POST /node/hello` | The node channel: the node agent opens its session. |
 | `POST /cloudspec/submissions?formation_id=<id>`, `POST /cloudspec/plans/<plan_id>/apply` | A cloudspec submission and its apply ([Submit a cloudspec architecture](cloudspec-submission.md)). |
 | `GET /weft/providers` | The registered providers with their state and reason, for the cluster operator ([Providers](#providers)). |
