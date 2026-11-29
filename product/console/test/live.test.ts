@@ -12,10 +12,10 @@ import { createServer as createViteServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CONSOLE } from '../build/bundle.ts';
 import { CONTROL_PATH, controlHostFromEnv, controlHostPlugin, injectLive, proxyToControl } from '../build/control-host.ts';
-import { ControlHostError, callerHeader, liveRead, parseLiveConfig, readerActor } from '../src/renderer/live.ts';
+import { ControlHostError, callerHeader, commandActor, liveCommand, liveRead, parseLiveConfig, readerActor } from '../src/renderer/live.ts';
 import { grantsOf } from '../src/renderer/grants.ts';
 import type { Doc, Json, ModelMeta } from '../src/renderer/types.ts';
-import { LIVE_CALLER, LIVE_NODE, RECORDED, closedPort, startControlStub } from '../e2e/live-stub.ts';
+import { LIVE_CALLER, LIVE_FORMATION, LIVE_LINK, LIVE_NODE, RECORDED, closedPort, startControlStub } from '../e2e/live-stub.ts';
 import type { ControlStub } from '../e2e/live-stub.ts';
 
 const model: ModelMeta = {
@@ -91,6 +91,51 @@ describe('reads from a control host', () => {
     expect(readerActor(doc, 'a', g)).toBe('weft.actors.AccountAdmin');
     expect(readerActor(doc, 'b', g)).toBe('weft.actors.Deployer');
     expect(readerActor(doc, undefined, g)).toBe('weft.actors.Deployer');
+  });
+});
+
+describe('commands to a control host', () => {
+  const header = JSON.stringify({ actor: 'weft.actors.Deployer', caller: { scope_id: LIVE_CALLER.scope_id } });
+  const input = { formation_id: LIVE_FORMATION, scope_id: LIVE_CALLER.scope_id, link_id: LIVE_LINK };
+
+  it('posts the input as the body with the caller, and an accepting outcome is accepted', async () => {
+    const own = await startControlStub();
+    try {
+      const a = await liveCommand(`${own.url}${CONTROL_PATH}`, 'weft.architecture.RemoveLink', input, header);
+      expect(a).toEqual({ status: 202, outcome: 'removed', accepted: true, error: undefined });
+      expect(own.seen.at(-1)).toEqual({ method: 'POST', path: '/weft/commands/RemoveLink', query: {}, caller: JSON.parse(header), body: input });
+      // The same command again: the link is gone, so the control host refuses it.
+      const again = await liveCommand(`${own.url}${CONTROL_PATH}`, 'weft.architecture.RemoveLink', input, header);
+      expect(again).toEqual({ status: 404, outcome: 'unknown-link', accepted: false, error: 'weft.architecture.NoSuchLink' });
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('an answer without an outcome fails the command with the status; an unreachable control host fails it with status 0', async () => {
+    const err = await liveCommand(`${stub.url}${CONTROL_PATH}`, 'weft.nope.Missing', {}, header).catch((e) => e);
+    expect(err).toBeInstanceOf(ControlHostError);
+    expect(err.status).toBe(404);
+    expect(err.message).toContain('weft.nope.Missing');
+    const down = await liveCommand(`http://127.0.0.1:${await closedPort()}${CONTROL_PATH}`, 'weft.architecture.RemoveLink', input, header).catch((e) => e);
+    expect(down).toBeInstanceOf(ControlHostError);
+    expect(down.status).toBe(0);
+    expect(down.message).toContain('cannot be reached');
+  });
+
+  it("a command names the page's actor when it is granted the command, else the first held actor that is", () => {
+    const granting: ModelMeta = {
+      ...model,
+      actors: {
+        ...model.actors,
+        'weft.actors.Deployer': { ...model.actors['weft.actors.Deployer'], may: ['weft.architecture.RemoveLink'] },
+        'weft.actors.AccountAdmin': { ...model.actors['weft.actors.AccountAdmin'], may: ['weft.architecture.CreateFormation'] },
+      },
+    };
+    const doc = { pages: { a: { name: 'a', actor: 'weft.actors.AccountAdmin', sections: [] } } } as unknown as Doc;
+    const g = grantsOf(granting, { roles: ['deployer', 'account_admin'] });
+    expect(commandActor(granting, doc, 'a', g, 'weft.architecture.CreateFormation')).toBe('weft.actors.AccountAdmin');
+    expect(commandActor(granting, doc, 'a', g, 'weft.architecture.RemoveLink')).toBe('weft.actors.Deployer');
   });
 });
 

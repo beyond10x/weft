@@ -3,7 +3,10 @@
 // control host; then every read is `GET <base>views/<View>?<params>`, answered `{"rows": [...]}`
 // (the response schema `<view>.Response` of the control host's OpenAPI document), and names the
 // reading actor in `X-Weft-Caller: {"actor": "<qualified actor>", "caller": {...}}`. A read the
-// control host does not answer fails; nothing answers it from the fixtures.
+// control host does not answer fails; nothing answers it from the fixtures. A command is
+// `POST <base>commands/<Command>` with its input as the JSON body, named the same way, and is
+// answered `{"outcome": "<branch>", "published": [...], "error"?: "<error>"}` with the status the
+// contract declares for that branch (2xx for an accepting one).
 
 import { matchParams } from './fixtures.ts';
 import type { ReadResult } from './fixtures.ts';
@@ -103,4 +106,47 @@ export async function liveRead(base: string, model: ModelMeta, view: string, par
   if (!Array.isArray(body?.rows)) throw new ControlHostError(view, res.status, `The control host answered ${view} without rows.`);
   const rows = body.rows.filter((r: Json) => matchParams(r, rest));
   return { rows, total: rows.length };
+}
+
+/** The actor a command names: the page's actor when its grants include the command, else the first held actor whose grants do. */
+export function commandActor(model: ModelMeta, doc: Doc, page: string | undefined, grants: Grants, command: string): string | undefined {
+  const may = (a: string | undefined) => !!a && !!model.actors[a]?.may.includes(command);
+  const own = page ? doc.pages[page]?.actor : undefined;
+  if (may(own)) return own;
+  return [...grants.actors].find(may) ?? own ?? [...grants.actors][0];
+}
+
+/** What the control host answered a command: its status, the outcome it took and the declared error of a refusal. */
+export interface CommandAnswer {
+  status: number;
+  outcome: string;
+  accepted: boolean;
+  error?: string;
+}
+
+/**
+ * Sends `command` with `input` to the control host under `base`. Resolves with the outcome the
+ * control host answered, accepting (2xx) or refusing; rejects with a ControlHostError when no
+ * answer came or the answer names no outcome (an unmet obligation, a refused grant).
+ */
+export async function liveCommand(base: string, command: string, input: Record<string, Json>, header: string, fetchImpl: typeof fetch = fetch): Promise<CommandAnswer> {
+  const url = `${base}commands/${command.split('.').pop()}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(url, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json', 'X-Weft-Caller': header }, body: JSON.stringify(input) });
+  } catch (e) {
+    throw new ControlHostError(command, 0, `The control host cannot be reached for ${command}: ${(e as Error)?.message ?? e}`);
+  }
+  const text = await res.text();
+  let body: Json;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = undefined;
+  }
+  if (typeof body?.outcome !== 'string') {
+    const detail = text.trim().slice(0, 300);
+    throw new ControlHostError(command, res.status, `The control host answered ${res.status} for ${command}${detail ? `: ${detail}` : '.'}`);
+  }
+  return { status: res.status, outcome: body.outcome, accepted: res.ok, error: typeof body.error === 'string' ? body.error : undefined };
 }

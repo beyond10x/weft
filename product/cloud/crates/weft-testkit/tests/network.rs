@@ -19,7 +19,6 @@
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Value};
@@ -45,6 +44,7 @@ use crate::host_paths::{
     follow, follow_with, lines, operator, text_of, wait_until, workload_of, World,
 };
 use crate::node_records::instance_row;
+use crate::short_dir::ShortDir;
 use crate::single_rules::Checks;
 
 /// slot's architecture as cloudspec reads it.
@@ -264,15 +264,6 @@ fn an_egress_whose_link_names_no_link_is_refused_and_nothing_is_written() {
     );
 }
 
-/// A new, empty directory of this test process under `CARGO_TARGET_TMPDIR`, short enough for a
-/// socket path below it (`sun_path` holds 108 bytes).
-fn short_dir() -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("n{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).expect("the directory is made");
-    path
-}
-
 /// Acceptance 3. slot's `slot-daemon` with its three ports (its web port moved to a free port of
 /// the test's listener on `127.0.0.1`) runs on a node whose deployer's home and runtime directory
 /// are directories of this test: through the stub `workloads` port it reaches `Running`, the
@@ -282,7 +273,8 @@ fn short_dir() -> PathBuf {
 /// check (`slot status`, through an `exec` port that passes it) ran.
 #[test]
 fn a_process_part_with_three_ports_runs_and_its_instance_records_them_observed() {
-    let dir = short_dir();
+    let short = ShortDir::new("net");
+    let dir = short.path().to_path_buf();
     let home = dir.join("h");
     let runtime = dir.join("r");
     let state = home.join(".local/state/slot");
@@ -524,7 +516,8 @@ mod fake_processes;
 /// `story:ports-ready-either-order` fixes; the stub test above fails on it as well.
 #[test]
 fn a_process_part_runs_through_host_workloads_and_its_ports_are_observed() {
-    let dir = short_dir();
+    let short = ShortDir::new("net");
+    let dir = short.path().to_path_buf();
     let home = dir.join("h");
     let runtime = dir.join("r");
     let state = home.join(".local/state/slot");
