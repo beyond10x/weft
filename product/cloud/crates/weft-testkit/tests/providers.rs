@@ -343,7 +343,7 @@ fn the_config_is_a_yaml_or_json_list_and_a_broken_entry_is_refused() {
         .expect("JSON parses");
     assert_eq!(from_yaml, from_json);
     assert_eq!(from_yaml[0].name, "runpod");
-    assert_eq!(from_yaml[0].secret, SECRET_NAME);
+    assert_eq!(from_yaml[0].secret.as_deref(), Some(SECRET_NAME));
 
     let without_settings = parse_config(
         "- name: runpod\n  adapter: runpod\n  contributes: [offerings]\n  secret: s\n",

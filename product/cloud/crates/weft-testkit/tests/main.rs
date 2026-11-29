@@ -18,10 +18,12 @@ mod placement_not_served;
 mod plan_apply;
 mod plan_from_source;
 mod providers;
+mod providers_claude;
 mod ratchet;
 mod release_later_steps;
 mod release_live;
 mod release_steps;
+mod secret_store;
 mod single_rules;
 mod workload_inputs;
 
