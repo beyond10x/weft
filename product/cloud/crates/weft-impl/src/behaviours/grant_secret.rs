@@ -1,22 +1,26 @@
 //! `weft.secrets.GrantSecret` (`ess/cloud/6-platform/secrets.yaml`,
 //! `story:ports-cloud-secret-store-local`), in declaration order: the two pin guards, the target
 //! rules of a file and of a variable, `not-callers-scope`, `no-such-secret`, `no-such-version`,
-//! `secret-of-other-scope`, `secret-deleted`, `version-of-other-secret`, `version-disabled`,
+//! `secret-of-other-scope`, `secret-deleted`, `grantee-not-platform-part` (a `Platform` secret only to a
+//! `Defined` workload of the platform's marked scope, cloudspec 7cc0c24), `version-of-other-secret`, `version-disabled`,
 //! `target-taken`; `identity-outside-scope` decided here: the identity's first segment is the
 //! secret's scope, and a formation or environment secret's path is a whole-segment prefix of the
 //! identity; `granted` otherwise.
 
-use crate::behaviour::{Context, SecretGrantStorage, SecretStorage, SecretVersionStorage};
+use crate::behaviour::{
+    Context, ScopeStorage, SecretGrantStorage, SecretStorage, SecretVersionStorage, WorkloadStorage,
+};
 use weft_types::obligation::UnmetObligation;
 use weft_types::primitives::Uuid;
 use weft_types::secrets::obligations::GrantSecretBehavior;
 use weft_types::secrets::{
-    DeliveryMode, GrantSecret, GrantSecretOutcome, IdentityOutsideScope, NoSuchSecret,
-    NoSuchVersion, PinMismatch, SecretGrantData, SecretGrantSnapshot, SecretGrantState,
-    SecretGranted, SecretState, SecretVersionState, TargetNotAdmitted, TargetTaken,
-    VersionDisabled, VersionPin,
+    DeliveryMode, GrantSecret, GrantSecretOutcome, GranteeNotPlatformPart, IdentityOutsideScope,
+    NoSuchSecret, NoSuchVersion, PinMismatch, SecretGrantData, SecretGrantSnapshot,
+    SecretGrantState, SecretGranted, SecretScope, SecretState, SecretVersionState,
+    TargetNotAdmitted, TargetTaken, VersionDisabled, VersionPin,
 };
-use weft_types::shared::SecretGrantId;
+use weft_types::shared::{ScopeId, SecretGrantId, WorkloadIdentity};
+use weft_types::workloads::WorkloadState;
 
 use crate::context::mint;
 use crate::Ports;
@@ -40,6 +44,18 @@ fn variable_not_admitted(target: &str) -> bool {
     target.is_empty()
         || target.contains(['/', '.', '-'])
         || target.starts_with(|first: char| first.is_ascii_digit())
+}
+
+/// Whether `identity` is a part of the platform (`grantee-not-platform-part`, cloudspec 7cc0c24,
+/// `story:platform-scope-marker`): a `Defined` workload of `scope_id` holds it, and that scope is
+/// marked as the platform's. The identity's text decides nothing.
+fn platform_part(ports: &Ports, scope_id: &ScopeId, identity: &WorkloadIdentity) -> bool {
+    ScopeStorage::get(ports, scope_id).is_some_and(|scope| scope.data.platform == Some(true))
+        && WorkloadStorage::list(ports).iter().any(|row| {
+            row.state == WorkloadState::Defined
+                && row.data.scope_id == *scope_id
+                && row.data.identity == *identity
+        })
 }
 
 /// Whether `prefix` is `identity` or a whole-segment prefix of it.
@@ -101,6 +117,13 @@ impl GrantSecretBehavior for Ports {
         if secret.state == SecretState::Deleted {
             return Ok(GrantSecretOutcome::SecretDeleted {
                 error: NoSuchSecret,
+            });
+        }
+        if secret.data.scope == SecretScope::Platform
+            && !platform_part(self, &secret.data.scope_id, &input.identity)
+        {
+            return Ok(GrantSecretOutcome::GranteeNotPlatformPart {
+                error: GranteeNotPlatformPart,
             });
         }
         if let Some(version) = &pinned {

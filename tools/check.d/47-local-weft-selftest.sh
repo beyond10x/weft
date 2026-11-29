@@ -28,16 +28,17 @@
 # (story local-weft-secret-delivery): status prints each provider and member with state, reason
 # and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the two
 # credentials members of the providers file (claude-token-a/b, provider_id claude) to the copied
-# members file once, and, for each member's secret, sends CreateSecret and GrantSecret (EnvVar
-# MODEL_CREDENTIAL_A/B and CLAUDE_TOKEN_A/B, pin Latest, identity of gateway) once, writing each
-# identity to tenant.env; a second apply sends none of them and adds no member again; an Enabled
+# members file once, and, for each secret the submission grants (model-credential-a/b to gateway,
+# cloudspec 7cc0c24), sends CreateSecret of kind Platform once and no GrantSecret (the apply grants
+# them), writing each identity to tenant.env, and names each member's secret no grant names
+# (claude-token-a/b); a second apply sends none of them and adds no member again; an Enabled
 # version entered since applies the same file again, and one already applied does not; an
-# existing environment file of gateway refuses the apply. The first apply restarts the control host
-# alone with --secret-scope of tenant.env (control.scope differs) and stops no other unit, the second
-# changes no unit; a part of the applied release whose instance failed applies the same file again
-# (story state-upgrade-and-restart). probe sends the gateway's POST /probe for each listed model or
-# the one given, prints status, route, member and duration, and exits 1 on a probe that is not 2xx
-# or a gateway that does not answer. No network, a few seconds.
+# existing environment file of gateway refuses the apply. No apply starts or stops a unit (the
+# control host has no --secret-scope since cloudspec 7cc0c24); a part of the applied release whose
+# instance failed applies the same file again (story state-upgrade-and-restart). probe sends the
+# gateway's POST /probe for each listed model or the one given, prints status, route, member and
+# duration, and exits 1 on a probe that is not 2xx or a gateway that does not answer. No network, a
+# few seconds.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -236,8 +237,8 @@ run "status prints the providers" 3 status && {
 
 # apply on a state directory whose operator and tenant steps ran, with the units active, the
 # cloudspec CLI a stub that writes a submission of gateway, local-models and pool, and the
-# control host's answers from answers/: the trust domain once, each member's secret made and
-# granted to gateway once, as its upper snake case; a second apply sends neither again; a value
+# control host's answers from answers/: the trust domain once, each secret the submission grants
+# made once as a Platform secret, and no grant sent; a second apply sends neither again; a value
 # entered since (an Enabled version) applies the same file again; an environment file of gateway
 # that exists is refused before the apply. No network, nothing started.
 state=$fx/state
@@ -251,7 +252,7 @@ mkdir -p "$state/cloudspec/src/.git" "$state/cloudspec/src/architectures" "$stat
 printf 'cloud_id=c-1\nnode_pool_id=np-1\nnode_id=n-1\njoin_token=t\n' > "$state/node.env"
 printf '%s\n' cluster_id=k-1 tenant_id=t-1 account_id=a-1 scope_id=s-1 quota_id=q-1 principal_id=pr-1 \
   formation_id=f-1 pinned=k-1 environment_id=e-1 artifact=sha256:x runtime_id=rt-1 egress_class=egress > "$state/tenant.env"
-submission='{"architecture": {"parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "coverage": {"steps": []}}'
+submission='{"architecture": {"architecture": "model-gateway-host", "parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}], "grants": [{"secret": "model-credential-a", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest"}, {"secret": "model-credential-b", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_B", "pin": "Latest"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "coverage": {"steps": []}}'
 printf '%s' "$submission" > "$fx/submission.json"
 cat > "$state/cloudspec/$rev/cloudspec" << EOF
 #!/bin/sh
@@ -263,7 +264,6 @@ answer /weft/commands/CreateTrustDomain '{"outcome": "created", "published": [{"
 answer /weft/views/SecretBackends '{"rows": [{"backend_id": "b-1", "name": "cluster-store", "kind": "ClusterStore", "state": "Registered"}]}'
 answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
 answer /weft/commands/CreateSecret '{"outcome": "created", "published": [{"payload": {"secret_id": "sec-1"}}]}'
-answer /weft/commands/GrantSecret '{"outcome": "granted", "published": [{"payload": {"grant_id": "g-1"}}]}'
 answer /weft/views/SecretVersions?secret_id=sec-1 '{"rows": []}'
 answer /weft/views/DeploymentSources?scope_id=s-1 "{\"rows\": [{\"source_id\": \"src-1\", \"source_digest\": \"$digest\", \"formation_id\": \"f-1\"}]}"
 answer /weft/views/Plans?environment_id=e-1 '{"rows": [{"plan_id": "p-0", "source_id": "src-1"}]}'
@@ -285,16 +285,17 @@ home_saved=$HOME
 HOME=$fx/home
 export HOME
 : > "$fx/calls"
-run "apply grants the members' secrets" 0 apply "$architecture" "$binding" && {
-  has "apply grants the members' secrets" "CreateTrustDomain: created" "$out"
-  has "apply grants the members' secrets" "secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A" "$out"
-  has "apply grants the members' secrets" "secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B" "$out"
-  has "apply grants the members' secrets" "not submitted again" "$out"
-  has "apply grants the members' secrets" "part gateway: started" "$out"
-  # The credentials members of the providers file, added to the pool's members file and granted.
+run "apply makes the granted secrets" 0 apply "$architecture" "$binding" && {
+  has "apply makes the granted secrets" "CreateTrustDomain: created" "$out"
+  has "apply makes the granted secrets" "secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A" "$out"
+  has "apply makes the granted secrets" "secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B" "$out"
+  has "apply makes the granted secrets" "not submitted again" "$out"
+  has "apply makes the granted secrets" "part gateway: started" "$out"
+  # The credentials members of the providers file, added to the pool's members file; no grant of
+  # the submission names their secrets.
   for t in a b; do
     has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
-    has "apply adds the providers' members" "secret claude-token-$t: granted to gateway as CLAUDE_TOKEN_$(echo "$t" | tr a-z A-Z)" "$out"
+    has "apply adds the providers' members" "member secret claude-token-$t: no grant names it, so gateway does not get it" "$out"
   done
 }
 # provider_members <case>: the copied members file holds the two members of the file and the two
@@ -306,36 +307,28 @@ provider_members() {
     { echo "FAIL: $1: the copied members file holds $pm"; fail=1; }
 }
 provider_members "the first apply"
-for command in CreateTrustDomain:1 CreateSecret:4 GrantSecret:4 PlanFromSource:0; do
+for command in CreateTrustDomain:1 CreateSecret:2 GrantSecret:0 PlanFromSource:0; do
   got=$(sent "${command%:*}")
   [ "$got" = "${command#*:}" ] || { echo "FAIL: the first apply sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
 done
-grants=$(grep '/weft/commands/GrantSecret ' "$fx/calls")
-for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"target": "CLAUDE_TOKEN_A"' '"target": "CLAUDE_TOKEN_B"' '"mode": "EnvVar"' '"pin": "Latest"'; do
-  has "the grants" "$want" "$grants"
+made=$(grep '/weft/commands/CreateSecret ' "$fx/calls")
+for want in '"scope": "Platform"' '"name": "model-credential-a"' '"name": "model-credential-b"' '"scope_id": "s-1"' '"backend_id": "b-1"'; do
+  has "the secrets" "$want" "$made"
 done
+lacks "the secrets" "claude-token" "$made"
 has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
-for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1 grant_claude_token_a=g-1 grant_claude_token_b=g-1; do
+for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 secret_model_credential_b=sec-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
 done
-# The control host ran without the scope (no control.scope): the first apply restarts it alone,
-# with --secret-scope of tenant.env, and stops no other unit.
-has "the control host's restart" "restarting weft-local-control alone with it" "$out"
-has "the control host's restart" "systemctl --user stop weft-local-control.service" "$(cat "$fx/calls")"
-for unit in weft-local-substrate weft-local-agent weft-local-provider; do
-  lacks "the control host's restart" "stop $unit" "$(grep '^systemctl' "$fx/calls")"
-done
-runs=$(grep '^systemd-run ' "$fx/calls")
-[ "$(printf '%s\n' "$runs" | grep -c .)" = 1 ] || { echo "FAIL: the first apply started $(printf '%s\n' "$runs" | grep -c .) units, want 1: $runs"; fail=1; }
-has "the control host's restart" "--unit weft-local-control" "$runs"
-has "the control host's restart" "--secret-scope s-1" "$runs"
-[ "$(cat "$state/control.scope" 2> /dev/null)" = s-1 ] ||
-  { echo "FAIL: control.scope after the restart is '$(cat "$state/control.scope" 2> /dev/null)', want s-1"; fail=1; }
+lacks "the first apply" "grant_" "$(cat "$state/tenant.env")"
+# The control host reads the platform's scope by its mark: no apply starts or stops a unit.
+grep -q '^systemd-run \|^systemctl --user stop' "$fx/calls" &&
+  { echo "FAIL: the first apply changed a unit: $(grep '^systemd-run \|^systemctl --user stop' "$fx/calls" | head -n 1)"; fail=1; }
+lacks "the first apply" "secret-scope" "$(cat "$fx/calls")"
 
 : > "$fx/calls"
 run "a second apply" 0 apply "$architecture" "$binding" && {
   has "a second apply" "not submitted again" "$out"
-  lacks "a second apply" "restarting weft-local-control" "$out"
 }
 provider_members "a second apply"
 for command in CreateTrustDomain CreateSecret GrantSecret PlanFromSource; do
@@ -360,13 +353,31 @@ answer /weft/views/Instances '{"rows": [{"instance_id": "i-g", "state": "Running
 answer /weft/views/SecretVersions?secret_id=sec-1 '{"rows": [{"version_id": "v-1", "secret_id": "sec-1", "state": "Enabled"}]}'
 : > "$fx/calls"
 run "an apply after a value was entered" 0 apply "$architecture" "$binding" && {
-  has "an apply after a value was entered" "applied again, so gateway starts again" "$out"
+  has "an apply after a value was entered" "applied again, so the parts granted it (gateway) start again" "$out"
   has "an apply after a value was entered" "applied: release r-2" "$out"
 }
 [ "$(sent PlanFromSource)" = 1 ] || { echo "FAIL: the apply after a value was entered did not plan again"; fail=1; }
 lacks "an apply after a value was entered" "v-1" "$out"
 : > "$fx/calls"
 run "an apply with the same value" 0 apply "$architecture" "$binding" && has "an apply with the same value" "not submitted again" "$out"
+
+# A state upgraded from before the platform mark (weft-impl storage::upgrade): claude-token-a is a
+# Platform secret with the grant an earlier local-weft.sh sent to the gateway, kept; claude-token-b
+# has none. The kept grant is named and its secret's versions are read like a granted one's; the
+# other is named as not granted. No grant is sent.
+answer /weft/views/Secrets?scope_id=s-1 '{"rows": [{"secret_id": "sec-ca", "name": "claude-token-a", "scope": "Platform", "state": "Active"}]}'
+answer /weft/views/SecretGrants?secret_id=sec-ca '{"rows": [{"grant_id": "g-ca", "secret_id": "sec-ca", "identity": "w/f/e/gateway", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Active"}, {"grant_id": "g-old", "secret_id": "sec-ca", "identity": "w/f/e/old", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Revoked"}]}'
+answer /weft/views/SecretVersions?secret_id=sec-ca '{"rows": []}'
+: > "$fx/calls"
+run "an apply on an upgraded state" 0 apply "$architecture" "$binding" && {
+  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-b: no grant names it, so gateway does not get it" "$out"
+  lacks "an apply on an upgraded state" "w/f/e/old" "$out"
+  has "an apply on an upgraded state" "not submitted again" "$out"
+}
+[ "$(sent GrantSecret)" = 0 ] || { echo "FAIL: the apply on an upgraded state sent GrantSecret"; fail=1; }
+has "an apply on an upgraded state" "SecretVersions?secret_id=sec-ca" "$(cat "$fx/calls")"
+answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
 
 mkdir -p "$fx/home/.config/model-gateway"
 : > "$fx/home/.config/model-gateway/credentials.env"

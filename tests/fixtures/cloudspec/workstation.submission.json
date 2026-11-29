@@ -1179,7 +1179,7 @@
         "counts": {
           "mapped": 4,
           "mapped_with_loss": 0,
-          "refused": 34
+          "refused": 29
         },
         "entries": [
           {
@@ -1206,9 +1206,9 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a secret at start (model-api-key)",
+            "note": "weft does not run this yet: a secret with every key at start (secrets): weft grants one value to one variable (model-api-key)",
             "object": "parts.gateway.secrets[0]",
-            "rule": "weft_secret_unsupported",
+            "rule": "weft_secret_keys_unsupported",
             "status": "refused"
           },
           {
@@ -1241,9 +1241,9 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a secret at start (chat-token)",
+            "note": "weft does not run this yet: a secret with every key at start (secrets): weft grants one value to one variable (chat-token)",
             "object": "parts.operator.secrets[0]",
-            "rule": "weft_secret_unsupported",
+            "rule": "weft_secret_keys_unsupported",
             "status": "refused"
           },
           {
@@ -1380,41 +1380,6 @@
             "note": "part core field image needs the runtime port images (N6), which generate weft does not serve",
             "object": "parts.core.image",
             "port": "images",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part builds field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
-            "object": "parts.builds.secrets",
-            "port": "secret-store",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part gateway field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
-            "object": "parts.gateway.secrets",
-            "port": "secret-store",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part operator field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
-            "object": "parts.operator.secrets",
-            "port": "secret-store",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part worker field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
-            "object": "parts.worker.secrets",
-            "port": "secret-store",
-            "rule": "port_not_served",
-            "status": "refused"
-          },
-          {
-            "note": "part core field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
-            "object": "parts.core.secrets",
-            "port": "secret-store",
             "rule": "port_not_served",
             "status": "refused"
           }

@@ -91,9 +91,11 @@ changes. Nothing checks it on a timer.
 
 `SecretSource` resolves a secret by its name. The store is the backend `ClusterStore` of the port
 `secret-store` (`story:ports-cloud-secret-store-local`): a control host started with
-`--secret-store <dir> --secret-scope <scope_id>` resolves a name to the newest `Enabled` version of
-the `Active` secret of that name (kind `Scope`) in that scope, read from the store. Without both,
-every name is missing, so every provider stays Registered with `secret-missing` and none is called.
+`--secret-store <dir>` resolves a name to the newest `Enabled` version of the `Active` secret of
+that name of kind `Platform` in the open scope marked as the platform's (`weft.scope.Scope.platform`,
+opened by the cluster operator with `OpenScope {platform: true}`, cloudspec 7cc0c24), read from the
+store. Without the store, or while no open scope has the mark, every name is missing, so every
+provider stays Registered with `secret-missing` and none is called.
 A value added to the store makes the control host check its providers again. Tests use an
 in-memory source or the store.
 
@@ -184,9 +186,9 @@ operation.
   offerings of `model_endpoint`. weft then takes the provider from its vendored blocks and drops the
   config file, or keeps the file as the operator's way to send the register commands. That is
   decided when cloudspec lands it.
-- OPEN: a provider's secrets are secrets of one account's scope (`--secret-scope`); cloudspec's
-  secrets have no cluster scope, and `AddSecretVersion` is granted to account actors only, not to
-  the cluster operator.
+- OPEN: a provider's secrets are `Platform` secrets of the platform's scope (cloudspec 7cc0c24),
+  which an account acts in once it records that scope as its own (`tools/local-weft.sh` does);
+  `AddSecretVersion` is granted to account actors only, not to the cluster operator.
 - OPEN: the registry adds no credentials member to the credential pool itself. `tools/local-weft.sh
   apply` writes each member of a provider of `credentials` into the pool's members file with its
   `provider_id` (the provider's name), and pool and gateway read this file with `--providers`

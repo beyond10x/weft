@@ -45,6 +45,9 @@ impl AccountOpensScopeTransformation for Transformations {
                 event.account_id.clone(),
             )?,
             placement: None,
+            // An account's scope is never the platform's (cloudspec 7cc0c24,
+            // story:platform-scope-marker; the binding maps the literal false).
+            platform: false,
         })
     }
 }
@@ -60,6 +63,9 @@ impl SubAccountOpensScopeTransformation for Transformations {
                 event.account_id.clone(),
             )?,
             placement: None,
+            // An account's scope is never the platform's (cloudspec 7cc0c24,
+            // story:platform-scope-marker; the binding maps the literal false).
+            platform: false,
         })
     }
 }

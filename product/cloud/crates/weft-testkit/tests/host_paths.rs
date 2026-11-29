@@ -68,6 +68,17 @@ impl World {
     /// As [`World::new`], the control host started with `args` added
     /// ([`ControlHost::start_with`]).
     pub(crate) fn new_with(args: &[&str]) -> Self {
+        Self::start(args, steps::record_account_scope)
+    }
+
+    /// As [`World::new_with`], the account acting in the platform's own scope
+    /// ([`steps::record_platform_scope`], cloudspec 7cc0c24): its parts are parts of the platform,
+    /// the grantees of a `Platform` secret, and its secrets are the ones the providers read.
+    pub(crate) fn new_platform_with(args: &[&str]) -> Self {
+        Self::start(args, steps::record_platform_scope)
+    }
+
+    fn start(args: &[&str], scope: fn(&Client, &str) -> String) -> Self {
         let host = ControlHost::start_with(args);
         let client = host.client();
         let cloud_id = steps::create_cloud(&client);
@@ -93,7 +104,7 @@ impl World {
         let cluster_id = published(&cluster, "cluster_id");
         let tenant_id = steps::create_tenant(&client, "acme");
         let account_id = steps::create_account(&client, &tenant_id);
-        let scope_id = steps::record_account_scope(&client, &account_id);
+        let scope_id = scope(&client, &account_id);
         steps::grant_top_quota(&client, &account_id);
         let mut caller = steps::account_caller(&tenant_id, &account_id, &scope_id);
         caller["principal_id"] = json!(mint());

@@ -39,7 +39,7 @@ entities:
         summary: What the provider contributes; never empty.
       - name: secret
         type: weft.secrets.SecretName
-        summary: The secret the provider authenticates with, by name; the provider never holds its value.
+        summary: The Platform secret (weft.secrets.SecretScope Platform, in the platform's scope) the provider authenticates with, by name; the provider never holds its value.
       - name: reason
         type: Optional<String>
         summary: Why the provider is Failing or Retired; cleared when it is verified again.

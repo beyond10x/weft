@@ -6,20 +6,24 @@
 //! Paths:
 //!
 //! - `POST /commands/<Command>` with the command's input as a JSON object: `AddMember`,
-//!   `RecordCredentialRejected`, `ReinstateMember`, `RetireMember`, `RecordLimit`, `CountSession`,
-//!   `OpenSession`, `BindSession`, `ReleaseSession`, `EndSession`, `ExpireSession`. The answer is
-//!   `200 {"outcome": "<outcome>", "row": <the entity's row>}`; the outcome is the domain's
-//!   (`added`, `rejected`, `reinstated`, `retired`, `recorded`, `counted`, `opened`,
-//!   `held-no-active-member`, `held`, `bound`, `released`, `ended`, `expired`). `EndSession` and
-//!   `ExpireSession` answer the member's row, the entity they update.
+//!   `RecordCredentialRejected`, `ReinstateMember`, `RequireLogin`, `CompleteLogin`,
+//!   `RetireMember`, `RecordLimit`, `CountSession`, `OpenSession`, `BindSession`,
+//!   `ReleaseSession`, `EndSession`, `ExpireSession`, `QueueRequest`, `StartRequest`,
+//!   `RecordRequest`. The answer is `200 {"outcome": "<outcome>", "row": <the entity's row>}`;
+//!   the outcome is the domain's (`added`, `rejected`, `reinstated`, `login-required`,
+//!   `logged-in`, `retired`, `recorded`, `counted`, `opened`, `held-no-active-member`, `held`,
+//!   `bound`, `released`, `ended`, `expired`, `queued`, `started`). `EndSession` and
+//!   `ExpireSession` answer the member's row, the entity they update; the request commands answer
+//!   the session's row.
 //! - `GET /views/Members`, `GET /views/Sessions`, `GET /views/Capacity`: `200` and a JSON list of
 //!   rows, ordered by id (`Capacity` by model). A row holds the view's fields with the lifecycle
-//!   `state` of a member (`Active`, `Rejected`, `Retired`) or a session (`Pending`, `Held`,
+//!   `state` of a member (`Active`, `LoginRequired`, `Rejected`, `Retired`) or a session (`Pending`, `Held`,
 //!   `Bound`, `Ended`); a member's row keeps its `secret`.
 //!
 //! Refusals answer `{"error": "<code>"}`: the domain's errors as `409` (`not_pending`,
 //! `hold_not_over`, `not_bound`, `not_idle`, `member_not_active`, `member_not_rejected`,
-//! `member_retired`, `member_has_sessions`, `not_contributed`); a member or session that does not
+//! `member_retired`, `member_has_sessions`, `not_contributed`, `login_not_required`,
+//! `session_ended`); a member or session that does not
 //! exist as `404` (`unknown_member`, `unknown_session`), and a provider the pool does not hold as
 //! `404` (`no_such_provider`); an id that does exist on a create as `409` (`exists`), an unknown
 //! command or view as `404`, an input that does not read as `400` (`bad_input`).
@@ -46,6 +50,30 @@
 //! `resets_at` of an active member whose `remaining` is 0, `null` when none is). A model with no
 //! `Active` member has no row.
 //!
+//! The pool's figures (cloudspec 7cc0c24, `story:credential-pool-kpis`). `AddMember` takes
+//! `counted` (whether the member counts in the usable capacity; absent reads as `true`, as
+//! cloudspec 6be94bc has it, so a members file written before 7cc0c24 still loads) and an optional
+//! `in_flight_cap`. `RecordLimit` takes the report's optional `windows` (each a
+//! `LimitWindow`: `name`, `length`, `used_percent`, `resets_at`, optional `limited_until` and
+//! `model`), `weekly_used_percent` and `limited_until`, and sets all three, so a report with no
+//! `limited_until` lifts the limit. `RequireLogin {member_id, retry_at}` moves an `Active` member
+//! `LoginRequired` with `login_retry_at` (`member_not_active` otherwise); `CompleteLogin
+//! {member_id}` makes it `Active` and clears the instant (`login_not_required` otherwise). A
+//! `LoginRequired` member takes no session and counts in no `Capacity` row. A session opens with
+//! `attempts` and `rebinds` 0. `QueueRequest {session_id, model, at}` sets `last_seen`
+//! (`session_ended` on an `Ended` session); `StartRequest {session_id, member_id, model,
+//! queue_wait_ms}` sets `last_model` and `queue_wait_ms` (`not_bound` unless the session is
+//! `Bound` to that member); `RecordRequest {session_id, member_id?, model, outcome, attempts,
+//! rebinds, queue_wait_ms, ttfb_ms?, duration_ms, at}` adds the attempts and rebinds to the
+//! session's, sets its `last_model`, `queue_wait_ms`, `last_ttfb_ms` and `last_seen`, and the
+//! named member's `last_outcome` and `last_model`. `Capacity` adds `usable_now` (the counted
+//! members with no `limited_until`), `usable_with_weekly_room` (of them, those whose weekly window
+//! is under 100 % or absent), `usable_in_use` (of them, those with `live > 0`) and
+//! `weekly_room_percent` (the mean of `100 - weekly_used_percent` over the counted members that
+//! reported one, `null` when none did). As the domain's OPEN note has it, `limited_until` is
+//! compared with no clock: a member counts as limited until a `RecordLimit` lifts it. The pool
+//! keeps no event log, so the contract's KPIs over the request events are not served here.
+//!
 //! A member names its secret by name; the pool never holds a value. A timestamp is a count of
 //! seconds since the Unix epoch, and `now` is the pool's clock.
 //!
@@ -71,10 +99,12 @@
 //! falls by 1, its `remaining` unchanged. The session's `ended_reason` is `ended` or `expired`.
 //!
 //! cloudspec 74a1185 gives component `credential-pool` a level step (`PendingSessions` ->
-//! `BindSession` every `PT1S`). The pool runs no level step. It writes the record of the refused
-//! step (`cloudspec-step-refusal/1`, cloudspec a910c53) as one JSON line on its standard error
-//! before it listens ([`REFUSED_STEPS`], [`RefusedStep::record`]); it has no status endpoint or
-//! file to write it to as well.
+//! `BindSession` every `PT1S`), and cloudspec 6be94bc two more, which grant and revoke a member's
+//! secret (`UngrantedDeliveries` -> `weft.secrets.GrantPlatformSecret` and `RetiredGrants` ->
+//! `weft.secrets.RevokePlatformGrant`, as `ControlPlane` every `PT5S`). The pool runs no level
+//! step. It writes the record of each refused step (`cloudspec-step-refusal/1`, cloudspec
+//! a910c53) as one JSON line on its standard error before it listens ([`REFUSED_STEPS`],
+//! [`RefusedStep::record`]); it has no status endpoint or file to write it to as well.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -112,6 +142,24 @@ pub struct Member {
     pub rejected_at: Option<i64>,
     /// The provider that contributed the credential, when one did.
     pub provider_id: Option<String>,
+    /// Whether the member counts in the usable capacity of its model (`false` for a member shared
+    /// with callers outside the pool).
+    pub counted: bool,
+    /// The requests in flight the member takes at most, when a cap is set.
+    pub in_flight_cap: Option<i64>,
+    /// The member's limit windows as the provider last reported them, each read as a
+    /// `weft.credentials.LimitWindow`.
+    pub windows: Option<Value>,
+    /// The used percent of the member's weekly window, when the provider reported one.
+    pub weekly_used_percent: Option<i64>,
+    /// The instant a window limits the member until, while one does.
+    pub limited_until: Option<i64>,
+    /// When the login of a member whose login is required is tried again.
+    pub login_retry_at: Option<i64>,
+    /// How the last request the member took ended.
+    pub last_outcome: Option<RequestOutcome>,
+    /// The model of the last request the member took.
+    pub last_model: Option<String>,
 }
 
 impl Member {
@@ -122,6 +170,11 @@ impl Member {
             "remaining": self.remaining, "resets_at": self.resets_at,
             "rejected_reason": self.rejected_reason.map(RejectionReason::name),
             "rejected_at": self.rejected_at, "provider_id": self.provider_id,
+            "counted": self.counted, "in_flight_cap": self.in_flight_cap, "windows": self.windows,
+            "weekly_used_percent": self.weekly_used_percent, "limited_until": self.limited_until,
+            "login_retry_at": self.login_retry_at,
+            "last_outcome": self.last_outcome.map(RequestOutcome::name),
+            "last_model": self.last_model,
         })
     }
 
@@ -141,6 +194,9 @@ impl Member {
 pub enum MemberState {
     /// Takes sessions.
     Active,
+    /// The provider asks for a new login of its credential; takes no session until the login is
+    /// renewed.
+    LoginRequired,
     /// The provider refused its credential; takes no session until reinstated.
     Rejected,
     /// Gone for good.
@@ -151,6 +207,7 @@ impl MemberState {
     fn name(self) -> &'static str {
         match self {
             Self::Active => "Active",
+            Self::LoginRequired => "LoginRequired",
             Self::Rejected => "Rejected",
             Self::Retired => "Retired",
         }
@@ -215,6 +272,47 @@ impl SessionEndReason {
     }
 }
 
+/// How a request ended (`weft.credentials.RequestOutcome`, cloudspec 7cc0c24).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestOutcome {
+    /// Answered.
+    Ok,
+    /// Refused by the pool before a member took it.
+    Refused,
+    /// Throttled by the provider.
+    Throttled,
+    /// Not authorized by the provider.
+    Unauthorized,
+    /// Failed otherwise.
+    Failed,
+}
+
+impl RequestOutcome {
+    /// The outcome's name on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Refused => "refused",
+            Self::Throttled => "throttled",
+            Self::Unauthorized => "unauthorized",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// The outcome named `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Ok,
+            Self::Refused,
+            Self::Throttled,
+            Self::Unauthorized,
+            Self::Failed,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.name() == name)
+    }
+}
+
 /// The lifecycle state of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
@@ -261,6 +359,18 @@ pub struct Session {
     pub invocations_spent: Option<i64>,
     /// How the session ended, recorded when it ended.
     pub ended_reason: Option<SessionEndReason>,
+    /// The attempts the session's requests made, summed.
+    pub attempts: i64,
+    /// The times a request of the session moved to another member, summed.
+    pub rebinds: i64,
+    /// How long the last request waited for a member, in milliseconds.
+    pub queue_wait_ms: Option<i64>,
+    /// The model of the session's last request.
+    pub last_model: Option<String>,
+    /// The time to the first byte of the session's last answered request, in milliseconds.
+    pub last_ttfb_ms: Option<i64>,
+    /// When a request of the session was last queued or recorded.
+    pub last_seen: Option<i64>,
     /// The lifecycle state.
     pub state: SessionState,
 }
@@ -272,6 +382,9 @@ impl Session {
             "held_until": self.held_until, "used_at": self.used_at,
             "tokens_spent": self.tokens_spent, "invocations_spent": self.invocations_spent,
             "ended_reason": self.ended_reason.map(SessionEndReason::name),
+            "attempts": self.attempts, "rebinds": self.rebinds,
+            "queue_wait_ms": self.queue_wait_ms, "last_model": self.last_model,
+            "last_ttfb_ms": self.last_ttfb_ms, "last_seen": self.last_seen,
             "state": self.state.name(),
         })
     }
@@ -350,6 +463,14 @@ const NOT_CONTRIBUTED: Refused = Refused {
     status: 409,
     code: "not_contributed",
 };
+const LOGIN_NOT_REQUIRED: Refused = Refused {
+    status: 409,
+    code: "login_not_required",
+};
+const SESSION_ENDED: Refused = Refused {
+    status: 409,
+    code: "session_ended",
+};
 
 /// A level step of cloudspec's component `credential-pool` (`blocks/components.yaml`, format
 /// `ess/38`) that the pool does not run.
@@ -391,15 +512,36 @@ impl RefusedStep {
 /// pool's standard error before it listens (cloudspec a910c53, `story:step-refusal-record`: a
 /// runtime runs each step or writes its record). Reason `step_loop_deferred`: the ESS generators
 /// of 0.99.18 refuse the step under that name, and the pool follows them. A `Pending` session stays
-/// `Pending` until a caller sends `BindSession`, as the gateway does.
-pub const REFUSED_STEPS: &[RefusedStep] = &[RefusedStep {
-    component: "credential-pool",
-    view: "weft.credentials.PendingSessions",
-    command: "weft.credentials.BindSession",
-    actor: "weft.actors.Instance",
-    every: "PT1S",
-    reason: "step_loop_deferred",
-}];
+/// `Pending` until a caller sends `BindSession`, as the gateway does. Reason
+/// `member_deliveries_not_served` (cloudspec 6be94bc, `story:member-secret-grants`): the two grant
+/// steps read the member deliveries `weft.credentials.DeliverMemberSecret` writes, and no component
+/// of weft accepts that command or serves those views, so there is no row to grant or revoke.
+pub const REFUSED_STEPS: &[RefusedStep] = &[
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.PendingSessions",
+        command: "weft.credentials.BindSession",
+        actor: "weft.actors.Instance",
+        every: "PT1S",
+        reason: "step_loop_deferred",
+    },
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.UngrantedDeliveries",
+        command: "weft.secrets.GrantPlatformSecret",
+        actor: "weft.actors.ControlPlane",
+        every: "PT5S",
+        reason: "member_deliveries_not_served",
+    },
+    RefusedStep {
+        component: "credential-pool",
+        view: "weft.credentials.RetiredGrants",
+        command: "weft.secrets.RevokePlatformGrant",
+        actor: "weft.actors.ControlPlane",
+        every: "PT5S",
+        reason: "member_deliveries_not_served",
+    },
+];
 
 /// The pool's state: its members and sessions by id, and the providers it serves by id.
 #[derive(Debug, Default)]
@@ -443,11 +585,62 @@ impl Pool {
             }
             "RetireMember" => self.retire_member(input),
             "RecordLimit" => {
+                let remaining = int(input, "remaining")?;
+                let resets_at = int(input, "resets_at")?;
+                let windows = limit_windows(&input["windows"])?;
+                let weekly_used_percent = optional_int(input, "weekly_used_percent")?;
+                let limited_until = optional_int(input, "limited_until")?;
                 let member = self.member_mut(input)?;
-                member.remaining = int(input, "remaining")?;
-                member.resets_at = int(input, "resets_at")?;
+                member.remaining = remaining;
+                member.resets_at = resets_at;
+                member.windows = windows;
+                member.weekly_used_percent = weekly_used_percent;
+                member.limited_until = limited_until;
                 Ok(answer("recorded", member.row()))
             }
+            "RequireLogin" => {
+                let retry_at = int(input, "retry_at")?;
+                let member = self.member_mut(input)?;
+                if member.state != MemberState::Active {
+                    return Err(MEMBER_NOT_ACTIVE);
+                }
+                member.state = MemberState::LoginRequired;
+                member.login_retry_at = Some(retry_at);
+                Ok(answer("login-required", member.row()))
+            }
+            "CompleteLogin" => {
+                let member = self.member_mut(input)?;
+                if member.state != MemberState::LoginRequired {
+                    return Err(LOGIN_NOT_REQUIRED);
+                }
+                member.state = MemberState::Active;
+                member.login_retry_at = None;
+                Ok(answer("logged-in", member.row()))
+            }
+            "QueueRequest" => {
+                text(input, "model")?;
+                let at = int(input, "at")?;
+                let session = self.session_mut(input)?;
+                if session.state == SessionState::Ended {
+                    return Err(SESSION_ENDED);
+                }
+                session.last_seen = Some(at);
+                Ok(answer("queued", session.row()))
+            }
+            "StartRequest" => {
+                let member_id = text(input, "member_id")?;
+                let model = text(input, "model")?;
+                let queue_wait_ms = int(input, "queue_wait_ms")?;
+                let session = self
+                    .session_mut(input)
+                    .ok()
+                    .filter(|session| session.bound_to(&member_id))
+                    .ok_or(NOT_BOUND)?;
+                session.last_model = Some(model);
+                session.queue_wait_ms = Some(queue_wait_ms);
+                Ok(answer("started", session.row()))
+            }
+            "RecordRequest" => self.record_request(input),
             "CountSession" => {
                 let member = self.member_mut(input)?;
                 member.live += 1;
@@ -483,6 +676,10 @@ impl Pool {
         models
             .into_iter()
             .map(|(model, members)| {
+                let usable: Vec<&&Member> = members
+                    .iter()
+                    .filter(|member| member.counted && member.limited_until.is_none())
+                    .collect();
                 json!({
                     "model": model,
                     "members_active": members.len(),
@@ -495,6 +692,19 @@ impl Pool {
                         .filter(|member| member.remaining == 0)
                         .map(|member| member.resets_at)
                         .min(),
+                    "usable_now": usable.len(),
+                    "usable_with_weekly_room": usable
+                        .iter()
+                        .filter(|member| member.weekly_used_percent.is_none_or(|used| used < 100))
+                        .count(),
+                    "usable_in_use": usable.iter().filter(|member| member.live > 0).count(),
+                    "weekly_room_percent": mean(
+                        members
+                            .iter()
+                            .filter(|member| member.counted)
+                            .filter_map(|member| member.weekly_used_percent)
+                            .map(|used| 100 - used)
+                    ),
                 })
             })
             .collect()
@@ -561,6 +771,14 @@ impl Pool {
             rejected_reason: None,
             rejected_at: None,
             provider_id: optional_text(input, "provider_id")?,
+            counted: optional_bool(input, "counted")?.unwrap_or(true),
+            in_flight_cap: optional_int(input, "in_flight_cap")?,
+            windows: None,
+            weekly_used_percent: None,
+            limited_until: None,
+            login_retry_at: None,
+            last_outcome: None,
+            last_model: None,
         };
         if let Some(provider_id) = &member.provider_id {
             let provider = self.providers.get(provider_id).ok_or(NO_SUCH_PROVIDER)?;
@@ -581,6 +799,39 @@ impl Pool {
         self.members.get_mut(&member_id).ok_or(UNKNOWN_MEMBER)
     }
 
+    fn session_mut(&mut self, input: &Value) -> Result<&mut Session, Refused> {
+        let session_id = text(input, "session_id")?;
+        self.sessions.get_mut(&session_id).ok_or(UNKNOWN_SESSION)
+    }
+
+    /// `RecordRequest`: the session's `attempts` and `rebinds` grow by the input's, its
+    /// `last_model`, `queue_wait_ms`, `last_ttfb_ms` and `last_seen` are the input's, and the
+    /// member the input names (none for a request the pool refused) takes the outcome and model.
+    fn record_request(&mut self, input: &Value) -> Result<Value, Refused> {
+        let member_id = optional_text(input, "member_id")?;
+        let model = text(input, "model")?;
+        let outcome = RequestOutcome::parse(&text(input, "outcome")?).ok_or(BAD_INPUT)?;
+        let attempts = int(input, "attempts")?;
+        let rebinds = int(input, "rebinds")?;
+        let queue_wait_ms = int(input, "queue_wait_ms")?;
+        let ttfb_ms = optional_int(input, "ttfb_ms")?;
+        int(input, "duration_ms")?;
+        let at = int(input, "at")?;
+        let session = self.session_mut(input)?;
+        session.attempts += attempts;
+        session.rebinds += rebinds;
+        session.last_model = Some(model.clone());
+        session.queue_wait_ms = Some(queue_wait_ms);
+        session.last_ttfb_ms = ttfb_ms;
+        session.last_seen = Some(at);
+        let row = session.row();
+        if let Some(member) = member_id.and_then(|id| self.members.get_mut(&id)) {
+            member.last_outcome = Some(outcome);
+            member.last_model = Some(model);
+        }
+        Ok(answer("recorded", row))
+    }
+
     fn open_session(&mut self, input: &Value) -> Result<Value, Refused> {
         let session = Session {
             session_id: text(input, "session_id")?,
@@ -591,6 +842,12 @@ impl Pool {
             tokens_spent: None,
             invocations_spent: None,
             ended_reason: None,
+            attempts: 0,
+            rebinds: 0,
+            queue_wait_ms: None,
+            last_model: None,
+            last_ttfb_ms: None,
+            last_seen: None,
             state: SessionState::Pending,
         };
         if self.sessions.contains_key(&session.session_id) {
@@ -708,6 +965,19 @@ impl Pool {
     }
 }
 
+/// The mean of `values` as a JSON number, `null` for none (an ESS `avg` with `skip_absent`).
+fn mean(values: impl Iterator<Item = i64>) -> Value {
+    let (sum, count) = values.fold((0_i64, 0_i64), |(sum, count), value| {
+        (sum + value, count + 1)
+    });
+    if count == 0 {
+        return Value::Null;
+    }
+    #[expect(clippy::cast_precision_loss, reason = "percent sums are small")]
+    let mean = sum as f64 / count as f64;
+    json!(mean)
+}
+
 fn answer(outcome: &str, row: Value) -> Value {
     json!({"outcome": outcome, "row": row})
 }
@@ -727,6 +997,40 @@ fn optional_int(input: &Value, field: &str) -> Result<Option<i64>, Refused> {
         Value::Null => Ok(None),
         value => value.as_i64().map(Some).ok_or(BAD_INPUT),
     }
+}
+
+/// An optional flag: absent or `null` is `None`; any other value that is not a boolean does not
+/// read.
+fn optional_bool(input: &Value, field: &str) -> Result<Option<bool>, Refused> {
+    match &input[field] {
+        Value::Null => Ok(None),
+        value => value.as_bool().map(Some).ok_or(BAD_INPUT),
+    }
+}
+
+/// The limit windows of a `RecordLimit` (`Optional<List<weft.credentials.LimitWindow>>`): absent
+/// or `null` is `None`; otherwise a list whose every element reads as a window (`name`, `length`
+/// and optional `model` texts, `used_percent` and `resets_at` integers, optional
+/// `limited_until`), each kept with exactly those fields.
+fn limit_windows(value: &Value) -> Result<Option<Value>, Refused> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let windows = value.as_array().ok_or(BAD_INPUT)?;
+    windows
+        .iter()
+        .map(|window| {
+            Ok(json!({
+                "name": text(window, "name")?,
+                "length": text(window, "length")?,
+                "used_percent": int(window, "used_percent")?,
+                "resets_at": int(window, "resets_at")?,
+                "limited_until": optional_int(window, "limited_until")?,
+                "model": optional_text(window, "model")?,
+            }))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|windows| Some(Value::Array(windows)))
 }
 
 /// An optional text: absent or `null` is `None`; any other value that is not a string does not

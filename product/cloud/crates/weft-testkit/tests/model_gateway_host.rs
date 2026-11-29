@@ -822,16 +822,18 @@ fn a_probe_answers_the_route_the_status_and_the_member_of_a_local_and_a_hosted_m
 }
 
 /// The per-minute counts of the gateway's `GET /stats` for the route and the status class
-/// (`2xx`, `4xx`, `429`, `5xx`) of the current minute; the two minutes summed when the invokes
+/// (`success`, `client_error`, `throttled`, `server_error`) of the current minute; the two minutes summed when the invokes
 /// crossed a minute's end between `before` and `after` (seconds since the epoch).
 fn counts_now(stats: &Value, route: &str, before: i64, after: i64) -> Value {
-    let minutes = stats["requests"].as_array().expect("requests is a list");
+    let minutes = stats["per_minute"]
+        .as_array()
+        .expect("per_minute is a list");
     let newest = minutes.last().expect("a minute");
     assert_eq!(newest["minute"], after - after % 60, "{stats}");
     let span = usize::from(before / 60 != after / 60) + 1;
-    let mut counts = json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0});
+    let mut counts = json!({"success": 0, "client_error": 0, "throttled": 0, "server_error": 0});
     for minute in &minutes[minutes.len() - span..] {
-        for class in ["2xx", "4xx", "429", "5xx"] {
+        for class in ["success", "client_error", "throttled", "server_error"] {
             let sum =
                 counts[class].as_u64().unwrap_or(0) + minute[route][class].as_u64().unwrap_or(0);
             counts[class] = json!(sum);
@@ -842,7 +844,7 @@ fn counts_now(stats: &Value, route: &str, before: i64, after: i64) -> Value {
 
 /// `story:gateway-probe-and-counters`, Acceptance 2: after three invokes of hosted models, two
 /// answered `200` and one `429` because the stub provider answered `429` for its member's
-/// credential ([`Stub::limiting`]), `GET /stats` counts 2 in `2xx` and 1 in `429` for the hosted
+/// credential ([`Stub::limiting`]), `GET /stats` counts 2 in `success` and 1 in `throttled` for the hosted
 /// route in the current minute and lists the three recent requests, newest first, with the time,
 /// route, member, model, status, attempts and duration. `GET /stats` and `GET /models` are not
 /// counted; nothing is in flight or queued after the answers.
@@ -859,7 +861,7 @@ fn stats_count_the_requests_per_route_and_status_class_and_list_the_recent_ones(
     );
     let empty = host.stats();
     assert_eq!(empty["recent"], json!([]), "{empty}");
-    assert_eq!(empty["ttfb_ms_p50"], Value::Null, "{empty}");
+    assert_eq!(empty["time_to_first_byte_p50"], Value::Null, "{empty}");
     let (status, _) = get(&host.gateway.url(), "/models");
     assert_eq!(status, 200);
 
@@ -876,23 +878,23 @@ fn stats_count_the_requests_per_route_and_status_class_and_list_the_recent_ones(
     let stats = host.stats();
     assert_eq!(stats["window_minutes"], 15, "{stats}");
     assert_eq!(
-        stats["requests"].as_array().map(Vec::len),
+        stats["per_minute"].as_array().map(Vec::len),
         Some(15),
         "{stats}"
     );
     assert_eq!(
         counts_now(&stats, "hosted", before, after),
-        json!({"2xx": 2, "4xx": 0, "429": 1, "5xx": 0}),
+        json!({"success": 2, "client_error": 0, "throttled": 1, "server_error": 0}),
         "{stats}"
     );
     assert_eq!(
         counts_now(&stats, "local", before, after),
-        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0}),
+        json!({"success": 0, "client_error": 0, "throttled": 0, "server_error": 0}),
         "{stats}"
     );
     assert_eq!(
-        stats["by_status_class"]["hosted"],
-        json!({"2xx": 2, "4xx": 0, "429": 1, "5xx": 0}),
+        stats["by_route"]["hosted"],
+        json!({"success": 2, "client_error": 0, "throttled": 1, "server_error": 0}),
         "{stats}"
     );
     assert_eq!(
@@ -900,7 +902,10 @@ fn stats_count_the_requests_per_route_and_status_class_and_list_the_recent_ones(
         (&json!(0), &json!(0)),
         "{stats}"
     );
-    let (p50, p95) = (stats["ttfb_ms_p50"].as_u64(), stats["ttfb_ms_p95"].as_u64());
+    let (p50, p95) = (
+        stats["time_to_first_byte_p50"].as_u64(),
+        stats["time_to_first_byte_p95"].as_u64(),
+    );
     assert!(p50.is_some() && p50 <= p95, "{stats}");
 
     let recent = stats["recent"].as_array().expect("recent is a list");
@@ -991,16 +996,108 @@ fn stats_count_a_request_in_flight_until_it_is_answered() {
         (&json!(0), &json!(0)),
         "{stats}"
     );
-    let ttfb = stats["ttfb_ms_p50"].as_u64().expect("a sample");
+    let ttfb = stats["time_to_first_byte_p50"].as_u64().expect("a sample");
     assert!(
         ttfb >= 500,
         "the provider's delay is in the time to first byte: {stats}"
     );
 }
 
+/// The KPI ids of a contract copy in `tests/fixtures/cloudspec-format/` (`format.lock` holds it at
+/// the pin), each without its contract's prefix: `model_endpoint.requests` is `requests`.
+pub(crate) fn kpi_names(file: &str, contract: &str) -> Vec<String> {
+    let path = weft_testkit::repo_root()
+        .join("tests/fixtures/cloudspec-format")
+        .join(file);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let prefix = format!("- {{id: {contract}.");
+    let names: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix(&prefix))
+        .filter_map(|rest| rest.split_once(',').map(|(name, _)| name.to_owned()))
+        .collect();
+    assert!(
+        !names.is_empty(),
+        "{} names no KPI of {contract}",
+        path.display()
+    );
+    names
+}
+
+/// `story:cloudspec-pin-7cc0c24`, Acceptance 4: `GET /stats` names every KPI of the contract
+/// `model_endpoint` (cloudspec 7cc0c24, `contracts/core/model_endpoint.yaml`), each a number or
+/// `null`, and counts an answered invoke under `requests` and `success`, a `429` under
+/// `throttled`. `stats_fields::ALL` holds each name, so the console reads the same ones.
+#[test]
+fn stats_name_every_model_endpoint_kpi() {
+    use weft_testkit::model_gateway::stats_fields;
+    let resets = now() + 3600;
+    let host = Host::start_with(
+        &[
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, resets),
+            member("c", "MODEL_CREDENTIAL_C", "busy@1", 4, 900, resets),
+        ],
+        Stub::limiting(&["credential-value-c"]),
+        &[],
+    );
+    let (ok, _) = host.invoke("m", "1", "hello there");
+    let (limited, _) = host.invoke("busy", "1", "hello busy");
+    assert_eq!((ok, limited), (200, 429));
+    let stats = host.stats();
+    let names = kpi_names("model_endpoint.yaml", "model_endpoint");
+    for name in &names {
+        let value = stats
+            .get(name)
+            .unwrap_or_else(|| panic!("GET /stats has no {name}: {stats}"));
+        assert!(
+            value.is_u64() || value.is_null(),
+            "{name} is no count or time: {stats}"
+        );
+        assert!(
+            stats_fields::ALL.contains(&name.as_str()),
+            "stats_fields::ALL lacks {name}"
+        );
+    }
+    assert_eq!(
+        (
+            &stats["requests"],
+            &stats["success"],
+            &stats["throttled"],
+            &stats["client_error"],
+            &stats["server_error"],
+            &stats["timeouts"],
+        ),
+        (
+            &json!(2),
+            &json!(1),
+            &json!(1),
+            &json!(0),
+            &json!(0),
+            &json!(0)
+        ),
+        "{stats}"
+    );
+    let (p50, p95) = (
+        stats["time_to_first_byte_p50"].as_u64(),
+        stats["time_to_first_byte_p95"].as_u64(),
+    );
+    assert!(p50.is_some() && p50 <= p95, "{stats}");
+    let (d50, d95) = (
+        stats["duration_p50"].as_u64(),
+        stats["duration_p95"].as_u64(),
+    );
+    assert!(d50.is_some() && d50 <= d95, "{stats}");
+    assert_eq!(
+        stats["first_token_latency_p99"],
+        Value::Null,
+        "no streaming invoke: {stats}"
+    );
+}
+
 /// The counters of `GET /stats` (`model_gateway::Stats`) at a clock the test sets: a request older
-/// than the window of 15 minutes leaves the counts but stays in the last 50; `429` is its own class
-/// and not in `4xx`; a request without a route counts under `none`; the time to first byte p50 and
+/// than the window of 15 minutes leaves the counts but stays in the last 50; `429` is its own class,
+/// `throttled`, and not in `client_error`; a `504` is a timeout; the latency p99 is over the
+/// requests that are not streaming, the first token latency p99 over the streaming ones; a request without a route counts under `none`; the time to first byte p50 and
 /// p95 are the nearest ranks of the window's requests, `null` without any; the last 50 requests
 /// are kept, newest first; the fields are those of `stats_fields::ALL`.
 #[test]
@@ -1020,9 +1117,10 @@ fn the_counters_keep_fifteen_minutes_per_route_and_status_class_and_the_last_fif
         attempts: u32::from(route.is_some()),
         ttfb_ms: ms,
         duration_ms: ms,
+        streaming: false,
     };
     let stats = Stats::new();
-    assert_eq!(stats.snapshot(now)["ttfb_ms_p50"], Value::Null);
+    assert_eq!(stats.snapshot(now)["time_to_first_byte_p50"], Value::Null);
     stats.record(done(now - 16 * 60, Some(Route::Hosted), 200, 9000));
     stats.record(done(now - 60, Some(Route::Hosted), 200, 10));
     stats.record(done(now, Some(Route::Hosted), 429, 20));
@@ -1042,40 +1140,71 @@ fn the_counters_keep_fifteen_minutes_per_route_and_status_class_and_the_last_fif
     want.sort_unstable();
     assert_eq!(keys, want);
 
-    let minutes = s["requests"].as_array().expect("a list");
+    let minutes = s["per_minute"].as_array().expect("a list");
     assert_eq!(minutes.len(), 15);
     assert_eq!(minutes[0]["minute"], minute - 14 * 60);
     assert_eq!(minutes[14]["minute"], minute);
-    let zero = json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 0});
+    let zero = json!({"success": 0, "client_error": 0, "throttled": 0, "server_error": 0});
     assert_eq!(
         minutes[14]["hosted"],
-        json!({"2xx": 0, "4xx": 1, "429": 1, "5xx": 0})
+        json!({"success": 0, "client_error": 1, "throttled": 1, "server_error": 0})
     );
     assert_eq!(
         minutes[13]["hosted"],
-        json!({"2xx": 1, "4xx": 0, "429": 0, "5xx": 0})
+        json!({"success": 1, "client_error": 0, "throttled": 0, "server_error": 0})
     );
     assert_eq!(
         minutes[14]["local"],
-        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 1})
+        json!({"success": 0, "client_error": 0, "throttled": 0, "server_error": 1})
     );
     assert_eq!(
         minutes[14]["none"],
-        json!({"2xx": 0, "4xx": 1, "429": 0, "5xx": 0})
+        json!({"success": 0, "client_error": 1, "throttled": 0, "server_error": 0})
     );
     assert_eq!(minutes[0]["hosted"], zero);
     assert_eq!(
-        s["by_status_class"]["hosted"],
-        json!({"2xx": 1, "4xx": 1, "429": 1, "5xx": 0})
+        s["by_route"]["hosted"],
+        json!({"success": 1, "client_error": 1, "throttled": 1, "server_error": 0})
     );
     assert_eq!(
-        s["by_status_class"]["local"],
-        json!({"2xx": 0, "4xx": 0, "429": 0, "5xx": 1})
+        s["by_route"]["local"],
+        json!({"success": 0, "client_error": 0, "throttled": 0, "server_error": 1})
     );
     // Nearest rank over 10, 20, 30, 40, 50 ms: the 3rd and the 5th; the old 9000 ms is out.
     assert_eq!(
-        (&s["ttfb_ms_p50"], &s["ttfb_ms_p95"]),
+        (&s["time_to_first_byte_p50"], &s["time_to_first_byte_p95"]),
         (&json!(30), &json!(50))
+    );
+    // The model_endpoint KPIs over the window: five requests, the 504 a timeout, the durations
+    // the same nearest ranks; no streaming request, so no first token latency.
+    let kpis = |s: &Value| {
+        [
+            "requests",
+            "success",
+            "client_error",
+            "throttled",
+            "server_error",
+            "timeouts",
+            "duration_p50",
+            "duration_p95",
+            "latency_p99",
+            "first_token_latency_p99",
+        ]
+        .map(|name| s[name].clone())
+    };
+    let mut want: Vec<Value> = [5, 1, 2, 1, 1, 1, 30, 50, 50].map(|n| json!(n)).to_vec();
+    want.push(Value::Null);
+    assert_eq!(kpis(&s).to_vec(), want);
+    let streamed = Stats::new();
+    streamed.record(Done {
+        streaming: true,
+        ..done(now, Some(Route::Hosted), 200, 70)
+    });
+    streamed.record(done(now, Some(Route::Hosted), 200, 90));
+    let t = streamed.snapshot(now);
+    assert_eq!(
+        (&t["first_token_latency_p99"], &t["latency_p99"]),
+        (&json!(70), &json!(90))
     );
     assert_eq!((&s["in_flight"], &s["queued"]), (&json!(0), &json!(0)));
     let recent = s["recent"].as_array().expect("a list");
@@ -1155,9 +1284,13 @@ fn the_pool_serves_member_states_their_commands_and_capacity() {
         capacity(),
         json!([
             {"model": "m@1", "members_active": 2, "live": 0, "cap": 6, "free": 6,
-             "remaining": 900, "next_reset": now + 600},
+             "remaining": 900, "next_reset": now + 600,
+             "usable_now": 2, "usable_with_weekly_room": 2, "usable_in_use": 0,
+             "weekly_room_percent": null},
             {"model": "other@1", "members_active": 1, "live": 0, "cap": 1, "free": 1,
-             "remaining": 100, "next_reset": null},
+             "remaining": 100, "next_reset": null,
+             "usable_now": 1, "usable_with_weekly_room": 1, "usable_in_use": 0,
+             "weekly_room_percent": null},
         ])
     );
 
@@ -1288,7 +1421,9 @@ fn the_pool_serves_member_states_their_commands_and_capacity() {
     assert_eq!(
         capacity()[0],
         json!({"model": "m@1", "members_active": 2, "live": 1, "cap": 6, "free": 5,
-               "remaining": 900, "next_reset": now + 600})
+               "remaining": 900, "next_reset": now + 600,
+               "usable_now": 2, "usable_with_weekly_room": 2, "usable_in_use": 1,
+               "weekly_room_percent": null})
     );
 
     // Retire: refused while a session is bound to the member, then retired; a rejected member
@@ -1332,6 +1467,343 @@ fn the_pool_serves_member_states_their_commands_and_capacity() {
         (status, &added["outcome"], &added["row"]["state"]),
         (200, &json!("added"), &json!("Active")),
         "{added}"
+    );
+}
+
+/// The pool's figures of cloudspec 7cc0c24 (`story:credential-pool-kpis`):
+///
+/// - `AddMember` takes `counted` (absent: `true`) and `in_flight_cap`; a member's row carries
+///   them with `windows`, `weekly_used_percent`, `limited_until`, `login_retry_at`,
+///   `last_outcome` and `last_model`, absent until set.
+/// - `RecordLimit` writes the windows of the report, the weekly used percent and the instant the
+///   member is limited until; a report with no `limited_until` lifts the limit. A window that does
+///   not read is `bad_input`.
+/// - `RequireLogin` moves an `Active` member `LoginRequired` with `login_retry_at` (it takes no
+///   session and counts in no `Capacity` row); `CompleteLogin` makes it `Active` again and clears
+///   the instant; `login_not_required` for a member whose login is not required.
+/// - A session opens with `attempts` and `rebinds` 0. `QueueRequest` sets `last_seen`, refused
+///   `session_ended` on an ended session; `StartRequest` sets `last_model` and `queue_wait_ms`,
+///   refused `not_bound` unless the session is bound to that member; `RecordRequest` adds its
+///   attempts and rebinds to the session's, sets `last_model`, `queue_wait_ms`, `last_ttfb_ms` and
+///   `last_seen`, and the member's `last_outcome` and `last_model` (none for a request with no
+///   member).
+/// - `Capacity` adds `usable_now` (counted members no window limits), `usable_with_weekly_room`
+///   (of them, those with weekly room or no weekly window), `usable_in_use` (of them, those with a
+///   live session) and `weekly_room_percent` (the mean of `100 - weekly_used_percent` over the
+///   counted members that reported one, `null` when none did).
+#[test]
+fn the_pool_records_requests_limit_windows_and_usable_capacity() {
+    let now = now();
+    let mut shared = member("c", "MODEL_CREDENTIAL_C", "m@1", 2, 100, now + 3600);
+    shared["counted"] = json!(false);
+    shared["in_flight_cap"] = json!(3);
+    let host = Host::start(
+        &[
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, now + 3600),
+            member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 800, now + 3600),
+            shared,
+        ],
+        Duration::ZERO,
+        &[],
+    );
+    let pool = host.pool.url();
+    let command = |name: &str, input: Value| post(&pool, &format!("/commands/{name}"), &input);
+    let refused = |answer: (u16, Value), status: u16, code: &str| {
+        assert_eq!(
+            (answer.0, &answer.1["error"]),
+            (status, &json!(code)),
+            "{}",
+            answer.1
+        );
+    };
+    let capacity = || {
+        let (status, rows) = get(&pool, "/views/Capacity");
+        assert_eq!(status, 200, "Capacity: {rows}");
+        rows[0].clone()
+    };
+    let usable = || {
+        let row = capacity();
+        (
+            row["usable_now"].clone(),
+            row["usable_with_weekly_room"].clone(),
+            row["usable_in_use"].clone(),
+            row["weekly_room_percent"].clone(),
+        )
+    };
+
+    let a = host.member("a");
+    assert_eq!(
+        (
+            &a["counted"],
+            &a["in_flight_cap"],
+            &a["windows"],
+            &a["weekly_used_percent"],
+            &a["limited_until"],
+            &a["login_retry_at"],
+            &a["last_outcome"],
+            &a["last_model"],
+        ),
+        (
+            &json!(true),
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+        ),
+        "{a}"
+    );
+    let c = host.member("c");
+    assert_eq!(
+        (&c["counted"], &c["in_flight_cap"]),
+        (&json!(false), &json!(3)),
+        "{c}"
+    );
+    assert_eq!(usable(), (json!(2), json!(2), json!(0), Value::Null));
+
+    // Limit windows: a's weekly window is 40 % used and a short window limits it; b's weekly
+    // window is full; c reports one too, which counts nowhere.
+    let window = |name: &str, length: &str, used: i64, limited: Option<i64>| {
+        json!({"name": name, "length": length, "used_percent": used, "resets_at": now + 600,
+               "limited_until": limited, "model": null})
+    };
+    let windows_a = json!([
+        window("five_hour", "PT5H", 100, Some(now + 600)),
+        window("weekly", "P7D", 40, None),
+    ]);
+    let (status, recorded) = command(
+        "RecordLimit",
+        json!({"member_id": "a", "remaining": 0, "resets_at": now + 600, "windows": windows_a,
+               "weekly_used_percent": 40, "limited_until": now + 600}),
+    );
+    assert_eq!(
+        (status, &recorded["outcome"]),
+        (200, &json!("recorded")),
+        "{recorded}"
+    );
+    let a = host.member("a");
+    assert_eq!(
+        (
+            &a["windows"],
+            &a["weekly_used_percent"],
+            &a["limited_until"]
+        ),
+        (&windows_a, &json!(40), &json!(now + 600)),
+        "{a}"
+    );
+    command(
+        "RecordLimit",
+        json!({"member_id": "b", "remaining": 800, "resets_at": now + 3600,
+               "windows": [window("weekly", "P7D", 100, None)], "weekly_used_percent": 100,
+               "limited_until": null}),
+    );
+    command(
+        "RecordLimit",
+        json!({"member_id": "c", "remaining": 100, "resets_at": now + 3600,
+               "weekly_used_percent": 10}),
+    );
+    refused(
+        command(
+            "RecordLimit",
+            json!({"member_id": "b", "remaining": 1, "resets_at": now,
+                   "windows": [{"name": "weekly"}]}),
+        ),
+        400,
+        "bad_input",
+    );
+    // a is limited, b has no weekly room; the room is the mean over a and b, (60 + 0) / 2.
+    assert_eq!(usable(), (json!(1), json!(0), json!(0), json!(30.0)));
+
+    // A report with no limited_until lifts a's limit.
+    command(
+        "RecordLimit",
+        json!({"member_id": "a", "remaining": 900, "resets_at": now + 3600,
+               "weekly_used_percent": 45}),
+    );
+    let a = host.member("a");
+    assert_eq!(
+        (&a["windows"], &a["limited_until"]),
+        (&Value::Null, &Value::Null),
+        "{a}"
+    );
+    assert_eq!(usable(), (json!(2), json!(1), json!(0), json!(27.5)));
+
+    // A session's requests: queued, started on its member, recorded.
+    let bound = host.bind_at_the_pool("s1", "m@1");
+    let s1 = host.session("s1");
+    assert_eq!(
+        (&s1["attempts"], &s1["rebinds"], &s1["last_seen"]),
+        (&json!(0), &json!(0), &Value::Null),
+        "{s1}"
+    );
+    let on = bound["row"]["member_id"]
+        .as_str()
+        .expect("a member")
+        .to_owned();
+    assert_eq!(usable().2, json!(1));
+    let (status, queued) = command(
+        "QueueRequest",
+        json!({"session_id": "s1", "model": "m@1", "at": now}),
+    );
+    assert_eq!(
+        (status, &queued["outcome"], &queued["row"]["last_seen"]),
+        (200, &json!("queued"), &json!(now)),
+        "{queued}"
+    );
+    refused(
+        command(
+            "QueueRequest",
+            json!({"session_id": "nope", "model": "m@1", "at": now}),
+        ),
+        404,
+        "unknown_session",
+    );
+    let other = if on == "a" { "b" } else { "a" };
+    refused(
+        command(
+            "StartRequest",
+            json!({"session_id": "s1", "member_id": other, "model": "m@1", "queue_wait_ms": 4}),
+        ),
+        409,
+        "not_bound",
+    );
+    let (status, started) = command(
+        "StartRequest",
+        json!({"session_id": "s1", "member_id": on, "model": "m@1", "queue_wait_ms": 4}),
+    );
+    assert_eq!(
+        (
+            status,
+            &started["outcome"],
+            &started["row"]["last_model"],
+            &started["row"]["queue_wait_ms"]
+        ),
+        (200, &json!("started"), &json!("m@1"), &json!(4)),
+        "{started}"
+    );
+    let record = |member: Value, outcome: &str, attempts: i64, rebinds: i64, ttfb: Value| {
+        json!({"session_id": "s1", "member_id": member, "model": "m@1", "outcome": outcome,
+               "attempts": attempts, "rebinds": rebinds, "queue_wait_ms": 4, "ttfb_ms": ttfb,
+               "duration_ms": 30, "at": now + 1})
+    };
+    let (status, recorded) = command("RecordRequest", record(json!(on), "ok", 2, 1, json!(12)));
+    assert_eq!(
+        (status, &recorded["outcome"]),
+        (200, &json!("recorded")),
+        "{recorded}"
+    );
+    command(
+        "RecordRequest",
+        record(Value::Null, "refused", 1, 0, Value::Null),
+    );
+    refused(
+        command(
+            "RecordRequest",
+            record(json!(on), "lost", 1, 0, Value::Null),
+        ),
+        400,
+        "bad_input",
+    );
+    let s1 = host.session("s1");
+    assert_eq!(
+        (
+            &s1["attempts"],
+            &s1["rebinds"],
+            &s1["last_model"],
+            &s1["queue_wait_ms"],
+            &s1["last_ttfb_ms"],
+            &s1["last_seen"]
+        ),
+        (
+            &json!(3),
+            &json!(1),
+            &json!("m@1"),
+            &json!(4),
+            &Value::Null,
+            &json!(now + 1)
+        ),
+        "{s1}"
+    );
+    let member = host.member(&on);
+    assert_eq!(
+        (&member["last_outcome"], &member["last_model"]),
+        (&json!("ok"), &json!("m@1")),
+        "{member}"
+    );
+    let end = json!({"session_id": "s1", "member_id": on, "tokens_spent": 1,
+                     "invocations_spent": 1});
+    command("EndSession", end);
+    refused(
+        command(
+            "QueueRequest",
+            json!({"session_id": "s1", "model": "m@1", "at": now}),
+        ),
+        409,
+        "session_ended",
+    );
+
+    // Login: a member whose login is required takes no session and counts in no Capacity row.
+    let (status, required) = command(
+        "RequireLogin",
+        json!({"member_id": "b", "retry_at": now + 120}),
+    );
+    assert_eq!(
+        (
+            status,
+            &required["outcome"],
+            &required["row"]["state"],
+            &required["row"]["login_retry_at"]
+        ),
+        (
+            200,
+            &json!("login-required"),
+            &json!("LoginRequired"),
+            &json!(now + 120)
+        ),
+        "{required}"
+    );
+    refused(
+        command(
+            "RequireLogin",
+            json!({"member_id": "b", "retry_at": now + 120}),
+        ),
+        409,
+        "member_not_active",
+    );
+    assert_eq!(capacity()["members_active"], 2);
+    command("OpenSession", json!({"session_id": "s2", "model": "m@1"}));
+    let (_, bound) = command(
+        "BindSession",
+        json!({"session_id": "s2", "model": "m@1", "used_at": now}),
+    );
+    assert_ne!(bound["row"]["member_id"], "b", "{bound}");
+    refused(
+        command("CompleteLogin", json!({"member_id": "a"})),
+        409,
+        "login_not_required",
+    );
+    let (status, logged_in) = command("CompleteLogin", json!({"member_id": "b"}));
+    assert_eq!(
+        (
+            status,
+            &logged_in["outcome"],
+            &logged_in["row"]["state"],
+            &logged_in["row"]["login_retry_at"]
+        ),
+        (200, &json!("logged-in"), &json!("Active"), &Value::Null),
+        "{logged_in}"
+    );
+    command(
+        "RequireLogin",
+        json!({"member_id": "b", "retry_at": now + 120}),
+    );
+    let (status, retired) = command("RetireMember", json!({"member_id": "b"}));
+    assert_eq!(
+        (status, &retired["row"]["state"]),
+        (200, &json!("Retired")),
+        "{retired}"
     );
 }
 
@@ -1523,7 +1995,11 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
 /// (`story:step-refusal-record`) it writes the record of the refused step on its standard error
 /// before it listens: one `cloudspec-step-refusal/1` JSON line that validates against the vendored
 /// schema, with reason `step_loop_deferred`, and no other line names the step. A `Pending` session
-/// stays `Pending` until a caller sends `BindSession`.
+/// stays `Pending` until a caller sends `BindSession`. cloudspec 6be94bc
+/// (`story:member-secret-grants`) adds two level steps as `weft.actors.ControlPlane` every `PT5S`,
+/// `UngrantedDeliveries` -> `weft.secrets.GrantPlatformSecret` and `RetiredGrants` ->
+/// `weft.secrets.RevokePlatformGrant`: no component of weft serves the member deliveries they
+/// read, so each has its record too, reason `member_deliveries_not_served`.
 #[test]
 fn the_pool_writes_the_record_of_its_refused_level_step() {
     let dir = TempDir::new();
@@ -1540,13 +2016,34 @@ fn the_pool_writes_the_record_of_its_refused_level_step() {
         .filter(|line| line.starts_with('{'))
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
         .collect();
-    assert_eq!(records.len(), 1, "one record per refused step in {text:?}");
+    assert_eq!(records.len(), 3, "one record per refused step in {text:?}");
     let schema = crate::step_refusal::schema();
+    for record in &records {
+        assert_eq!(
+            crate::step_refusal::errors(&schema, record),
+            Vec::<String>::new(),
+            "{record}"
+        );
+    }
+    let grant_step = |view: &str, command: &str| {
+        json!({
+            "format": "cloudspec-step-refusal/1", "component": "credential-pool",
+            "view": view, "command": command, "actor": "weft.actors.ControlPlane",
+            "every": "PT5S", "reason": "member_deliveries_not_served",
+        })
+    };
     assert_eq!(
-        crate::step_refusal::errors(&schema, &records[0]),
-        Vec::<String>::new(),
-        "{}",
-        records[0]
+        records[1..],
+        [
+            grant_step(
+                "weft.credentials.UngrantedDeliveries",
+                "weft.secrets.GrantPlatformSecret"
+            ),
+            grant_step(
+                "weft.credentials.RetiredGrants",
+                "weft.secrets.RevokePlatformGrant"
+            ),
+        ]
     );
     assert_eq!(
         records[0],

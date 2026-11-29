@@ -15,7 +15,7 @@
 //! one). The held form of `InstanceCreated` is its codec's, as for
 //! `r1-submit-scheduling-request`.
 
-use crate::behaviour::JobStorage;
+use crate::behaviour::WeftWorkloadsJobStorage;
 use serde_json::Value;
 use weft_system::SystemEvent;
 use weft_types::scheduling::{SubmitSchedulingRequest, SubmitSchedulingRequestOutcome};
@@ -50,7 +50,7 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
         return None;
     };
     let job_id = created.job_id.as_ref()?;
-    let job = attempt_ports().and_then(|ports| JobStorage::get(&ports, job_id))?;
+    let job = attempt_ports().and_then(|ports| WeftWorkloadsJobStorage::get(&ports, job_id))?;
     if job.data.gang {
         return None;
     }

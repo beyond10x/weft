@@ -144,11 +144,14 @@ test('"Send test request" shows the probe\'s route, status and member; the Reque
     await page.goto(`${consoleServer.url}${PAGE}`);
     await settled(page);
 
-    // The Requests section from GET /stats: in flight, queued, p50 and p95, the minutes and the recent requests.
+    // The Requests section from GET /stats: in flight, queued, the model_endpoint KPIs, the minutes and the recent requests.
     const requests = page.getByRole('region', { name: 'Requests', exact: true });
     await expect(requests).toContainText('In flight');
     await expect(requests).toContainText('412 ms');
     await expect(requests).toContainText('1,830 ms');
+    await expect(requests).toContainText('Throttled');
+    await expect(requests).toContainText('Latency p99');
+    await expect(requests).toContainText('30,000 ms');
     const minute = row(page, 'Requests per minute', 'Provider through the pool').first();
     await expect(minute).toContainText('08:00 UTC');
     await expect(minute.getByRole('cell').nth(1)).toHaveText('2');

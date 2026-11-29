@@ -77,10 +77,12 @@ fn workstation_is_accepted_with_its_split_binding() {
     assert_eq!(naming, ["operator", "worker"]);
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 4, "mapped_with_loss": 0, "refused": 34})
+        &json!({"mapped": 4, "mapped_with_loss": 0, "refused": 29})
     );
     // Since cloudspec 08fb5d0 (`story:cloudspec-goldens-ports`): the fields that need a runtime
-    // port weft's target does not serve, each inside a part the coverage refuses as a whole.
+    // port weft's target does not serve, each inside a part the coverage refuses as a whole. Since
+    // cloudspec 7cc0c24 weft's target serves `secret-store`, so a part's secrets are no longer
+    // among them (a secret of keys is refused `weft_secret_keys_unsupported`).
     assert_eq!(
         not_served(&s),
         [
@@ -90,11 +92,6 @@ fn workstation_is_accepted_with_its_split_binding() {
             ("parts.operator.package", "images"),
             ("parts.worker.package", "images"),
             ("parts.core.image", "images"),
-            ("parts.builds.secrets", "secret-store"),
-            ("parts.gateway.secrets", "secret-store"),
-            ("parts.operator.secrets", "secret-store"),
-            ("parts.worker.secrets", "secret-store"),
-            ("parts.core.secrets", "secret-store"),
         ]
     );
     assert_inside_refused_parts(&s);
@@ -112,7 +109,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     assert_eq!(unbound, ["parts.gateway.needs[0]"]);
     assert_eq!(
         s.source_digest(),
-        "sha256:00b517c5e367b21366a2d1d2b40ebc152d626a19c8bd6554f2e8e7a1974b025a"
+        "sha256:afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25"
     );
 }
 
@@ -335,10 +332,12 @@ fn process_is_accepted_with_nothing_refused_in_the_weft_step() {
 /// The workload-config golden: a service and an agent, each refused as a whole (weft runs
 /// neither kind), with their text environment and arguments mapped and every secret refused.
 /// Since cloudspec 08fb5d0 (`story:cloudspec-goldens-ports`) the coverage also refuses the fields
-/// that need a runtime port weft's target does not serve: each part's image or package (`images`)
-/// and its environment and secret files (`secret-store`); 15 refused.
+/// that need a runtime port weft's target does not serve: each part's image or package
+/// (`images`). Since cloudspec 7cc0c24 weft's target serves `secret-store`: a variable from a secret
+/// of a part weft does not run is refused `weft_secret_variable_unsupported`, a secret file
+/// `weft_secret_file_unsupported`, and neither field is `port_not_served`; 11 refused.
 #[test]
-fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
+fn workload_config_is_accepted_with_11_refused_in_the_weft_step() {
     let s = accepted("workload-config");
     assert_eq!(
         s.architecture_digest(),
@@ -349,7 +348,7 @@ fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
     assert_eq!(s.architecture()["architecture"], "workload-config");
     assert_eq!(
         weft_counts(&s),
-        &json!({"mapped": 5, "mapped_with_loss": 0, "refused": 15})
+        &json!({"mapped": 5, "mapped_with_loss": 0, "refused": 11})
     );
     assert_eq!(
         weft_objects(&s, "mapped"),
@@ -369,16 +368,12 @@ fn workload_config_is_accepted_with_15_refused_in_the_weft_step() {
         [
             ("parts.api.image", "images"),
             ("parts.assistant.package", "images"),
-            ("parts.api.environment", "secret-store"),
-            ("parts.api.secret_files", "secret-store"),
-            ("parts.assistant.environment", "secret-store"),
-            ("parts.assistant.secret_files", "secret-store"),
         ]
     );
     assert_inside_refused_parts(&s);
     assert_eq!(
         s.source_digest(),
-        "sha256:d80e02da85d8c2919e03e0c590d4eeb79cf06d8086c627a3dc8c808de8bcde87"
+        "sha256:a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821"
     );
 }
 
@@ -492,14 +487,15 @@ fn model_gateway_host_is_accepted_with_its_binding_and_25_mapped() {
     );
 }
 
-/// The six goldens, by short name.
-const GOLDENS: [&str; 6] = [
+/// The seven goldens, by short name (cloudspec 7cc0c24 adds `model-gateway-host-secrets`).
+const GOLDENS: [&str; 7] = [
     "snippet",
     "workstation",
     "host-daemon",
     "process",
     "workload-config",
     "model-gateway-host",
+    "model-gateway-host-secrets",
 ];
 
 /// `story:cloudspec-goldens-kind-only`: cloudspec 84663ec writes `cloudspec-architecture/2`, and

@@ -50,8 +50,8 @@ export interface GatewayModel {
 
 /**
  * A row of the pool's view Members. `state` (`Active`, `Rejected`, `Retired`), `rejected_reason`
- * and `rejected_at` since cloudspec a910c53; an older pool sends none, and its members count as
- * Active.
+ * and `rejected_at` since cloudspec a910c53, `LoginRequired` and `login_retry_at` since 7cc0c24; an
+ * older pool sends none, and its members count as Active.
  */
 export interface Member {
   member_id: string;
@@ -195,12 +195,13 @@ export function capacityOfView(rows: CapacityViewRow[], members: Member[] | unde
 }
 
 /**
- * A member's state: Rejected with the provider's reason, or Retired; an Active member as the pool
- * binds it: exhausted until its reset, full, reset, or available.
+ * A member's state: Rejected with the provider's reason, Retired, or LoginRequired (cloudspec
+ * 7cc0c24) with the instant of the next try; an Active member as the pool binds it: exhausted until its reset, full, reset, or available.
  */
 export function memberStatus(m: Member, now: number): Status {
   if (m.state === 'Rejected') return { label: m.rejected_reason ? `Rejected: ${m.rejected_reason}` : 'Rejected', tone: 'danger' };
   if (m.state === 'Retired') return { label: 'Retired', tone: 'neutral' };
+  if (m.state === 'LoginRequired') return { label: typeof m.login_retry_at === 'number' ? `Login required, retry ${epochText(m.login_retry_at)}` : 'Login required', tone: 'warning' };
   if (exhausted(m, now)) return { label: `Exhausted until ${epochText(m.resets_at)}`, tone: 'danger' };
   if (m.live >= m.cap) return { label: 'Full', tone: 'warning' };
   if (m.remaining <= 0) return { label: 'Window reset', tone: 'info' };
@@ -235,27 +236,44 @@ export function curlRequest(address: string, model: GatewayModel): string {
 
 /**
  * The field names of the gateway's `GET /stats` (model_gateway.rs, `stats_fields`), in this one
- * place: cloudspec sends the model_endpoint KPI names later, and they replace these.
+ * place. The counts and times are named by the KPIs of the contract model_endpoint (cloudspec
+ * 7cc0c24), each id without its prefix `model_endpoint.`; `queued` by `credential_pool.queued`.
  */
 export const STATS_FIELDS = {
   windowMinutes: 'window_minutes',
+  perMinute: 'per_minute',
+  byRoute: 'by_route',
   requests: 'requests',
-  byStatusClass: 'by_status_class',
+  success: 'success',
+  clientError: 'client_error',
+  throttled: 'throttled',
+  serverError: 'server_error',
+  timeouts: 'timeouts',
   inFlight: 'in_flight',
   queued: 'queued',
-  p50: 'ttfb_ms_p50',
-  p95: 'ttfb_ms_p95',
+  p50: 'time_to_first_byte_p50',
+  p95: 'time_to_first_byte_p95',
+  durationP50: 'duration_p50',
+  durationP95: 'duration_p95',
+  latencyP99: 'latency_p99',
+  firstTokenLatencyP99: 'first_token_latency_p99',
   recent: 'recent',
 } as const;
 
 /** The routes of the counters: `none` for a request that took no route. */
 export const STAT_ROUTES = ['hosted', 'local', 'none'] as const;
-/** The status classes of the counters: 429 is its own class and not in 4xx. */
-export const STATUS_CLASSES = ['2xx', '4xx', '429', '5xx'] as const;
+/** The status classes of the counters (model_endpoint KPIs): throttled (429) is not a client error. */
+export const STATUS_CLASSES = ['success', 'client_error', 'throttled', 'server_error'] as const;
 
 export type StatRoute = (typeof STAT_ROUTES)[number];
 export type StatusClass = (typeof STATUS_CLASSES)[number];
 export type ClassCounts = Record<StatusClass, number>;
+
+/** The counts over the window: the requests, each status class, and the timeouts. */
+export interface StatsTotals extends ClassCounts {
+  requests: number;
+  timeouts: number;
+}
 
 /** One request of the gateway's last ones. */
 export interface RecentRequest {
@@ -274,8 +292,16 @@ export interface GatewayStats {
   minutes: { minute: number; counts: Record<StatRoute, ClassCounts> }[];
   inFlight: number;
   queued: number;
+  /** Time to first byte, p50 and p95 over the window, in milliseconds. */
   p50: number | null;
   p95: number | null;
+  totals: StatsTotals;
+  durationP50: number | null;
+  durationP95: number | null;
+  /** The duration of the requests other than streaming ones, p99. */
+  latencyP99: number | null;
+  /** The time to first byte of the streaming requests, p99. */
+  firstTokenLatencyP99: number | null;
   recent: RecentRequest[];
 }
 
@@ -298,8 +324,8 @@ function classCounts(v: Json): ClassCounts {
 
 /** The counters of an answer of `GET /stats`; undefined for a body that is none. */
 export function statsOf(body: Json): GatewayStats | undefined {
-  if (!body || typeof body !== 'object' || !Array.isArray(body[STATS_FIELDS.requests])) return undefined;
-  const minutes = (body[STATS_FIELDS.requests] as Json[]).filter((m) => m && typeof m.minute === 'number').map((m) => {
+  if (!body || typeof body !== 'object' || !Array.isArray(body[STATS_FIELDS.perMinute])) return undefined;
+  const minutes = (body[STATS_FIELDS.perMinute] as Json[]).filter((m) => m && typeof m.minute === 'number').map((m) => {
     const counts = {} as Record<StatRoute, ClassCounts>;
     for (const r of STAT_ROUTES) counts[r] = classCounts(m[r]);
     return { minute: m.minute as number, counts };
@@ -320,6 +346,18 @@ export function statsOf(body: Json): GatewayStats | undefined {
     queued: count(body[STATS_FIELDS.queued]),
     p50: numberOrNull(body[STATS_FIELDS.p50]),
     p95: numberOrNull(body[STATS_FIELDS.p95]),
+    totals: {
+      requests: count(body[STATS_FIELDS.requests]),
+      success: count(body[STATS_FIELDS.success]),
+      client_error: count(body[STATS_FIELDS.clientError]),
+      throttled: count(body[STATS_FIELDS.throttled]),
+      server_error: count(body[STATS_FIELDS.serverError]),
+      timeouts: count(body[STATS_FIELDS.timeouts]),
+    },
+    durationP50: numberOrNull(body[STATS_FIELDS.durationP50]),
+    durationP95: numberOrNull(body[STATS_FIELDS.durationP95]),
+    latencyP99: numberOrNull(body[STATS_FIELDS.latencyP99]),
+    firstTokenLatencyP99: numberOrNull(body[STATS_FIELDS.firstTokenLatencyP99]),
     recent,
   };
 }

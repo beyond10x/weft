@@ -49,6 +49,15 @@ entities:
         type: String
       - name: placement
         type: Optional<weft.scope.Placement>
+      # story:platform-scope-marker: the scope is the platform's own, where only the operator acts;
+      # the blocks above read this field, never the scope's name, to find it. Set when the scope
+      # is opened (OpenScope, the operator's alone) and never changed; at most one open scope
+      # holds it. story:state-compatible-fields: Optional, so a scope stored before the field reads;
+      # absent is false, the old meaning (no scope was the platform's), and every guard that reads
+      # it treats absent as false.
+      - name: platform
+        type: Optional<Boolean>
+        summary: The scope is the platform's own; set when it is opened, never changed, at most one open scope at a time. Absent on a scope opened before the field, read as false.
     lifecycle:
       initial: Open
       states:
@@ -65,6 +74,9 @@ errors:
     summary: The scope is not in a state this command acts from, and nothing changed.
   - name: weft.scope.ScopeNameTaken
     summary: An open scope already has this name, and nothing was created.
+  # story:platform-scope-marker
+  - name: weft.scope.PlatformScopeTaken
+    summary: An open scope is already the platform's, and nothing was created.
   - name: weft.scope.PlacementForm
     summary: The placement names more than one of a host, a pool and pools, none of them, a lease without a pool, or a lease of less than one hour, and nothing was created.
 
@@ -84,6 +96,8 @@ commands:
     input:
       - {name: name, type: String}
       - {name: placement, type: Optional<weft.scope.Placement>}
+      # story:platform-scope-marker: true opens the platform's own scope (Scope.platform).
+      - {name: platform, type: Boolean}
     response:
       - {name: scope_id, type: weft.shared.ScopeId}
     outcomes:
@@ -108,6 +122,20 @@ commands:
               - state == Open
           exists: true
         error: weft.scope.ScopeNameTaken
+      # story:platform-scope-marker: at most one open scope is the platform's; a second is refused
+      # whatever its name, and a closed one leaves the mark free. story:state-compatible-fields: a
+      # scope stored before the mark has none and does not hold it.
+      - name: platform-taken
+        when: platform == true
+        when_related:
+          entity: weft.scope.Scope
+          where:
+            all:
+              - defined(platform)
+              - platform == true
+              - state == Open
+          exists: true
+        error: weft.scope.PlatformScopeTaken
       - name: opened
         creates: weft.scope.Scope
         instance: scope_id
@@ -115,6 +143,7 @@ commands:
         sets:
           name: input.name
           placement: input.placement
+          platform: input.platform
         emits: [weft.scope.ScopeOpened]
         payload:
           weft.scope.ScopeOpened:
@@ -148,4 +177,5 @@ views:
     fields:
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
+      - {name: platform, type: Optional<Boolean>}
       - {name: state, type: weft.scope.Scope.State}

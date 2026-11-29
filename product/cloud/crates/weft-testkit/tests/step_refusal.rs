@@ -275,6 +275,15 @@ fn the_check_refuses_what_the_schema_refuses() {
     );
 }
 
+/// The files of the fixture directory, in the order of `format.lock`: the schema, and the two
+/// contracts whose KPI names weft serves (cloudspec 7cc0c24: `contracts/core/model_endpoint.yaml`
+/// and `architectures/credential_pool.contract.yaml`).
+const LOCKED: [&str; 3] = [
+    "step-refusal.schema.json",
+    "model_endpoint.yaml",
+    "credential_pool.contract.yaml",
+];
+
 /// `format.lock` names the pin (`CLOUDSPEC_REV` of `Taskfile.yml`) and the sha256 of the schema
 /// copy: a pin move that leaves the schema behind, or a changed byte of the copy, fails here.
 #[test]
@@ -301,7 +310,7 @@ fn the_schema_copy_matches_its_lock_at_the_pin() {
         .collect();
     assert_eq!(
         entries.iter().map(|(_, file)| *file).collect::<Vec<_>>(),
-        ["step-refusal.schema.json"]
+        LOCKED
     );
     let mut on_disk: Vec<String> = std::fs::read_dir(dir())
         .expect("the fixture directory")
@@ -315,11 +324,9 @@ fn the_schema_copy_matches_its_lock_at_the_pin() {
         .filter(|name| name != "format.lock")
         .collect();
     on_disk.sort();
-    assert_eq!(
-        on_disk,
-        ["step-refusal.schema.json"],
-        "every file is locked"
-    );
+    let mut locked = LOCKED.to_vec();
+    locked.sort_unstable();
+    assert_eq!(on_disk, locked, "every file is locked");
     for (hex, file) in entries {
         let bytes = std::fs::read(dir().join(file)).expect("the locked file");
         assert_eq!(
@@ -328,4 +335,123 @@ fn the_schema_copy_matches_its_lock_at_the_pin() {
             "{file} does not match its line of format.lock"
         );
     }
+}
+
+/// What the control host does not run (cloudspec 7cc0c24, `story:cloudspec-pin-7cc0c24` outcome
+/// 6): before it listens it writes, on standard error, one `cloudspec-step-refusal/1` line for
+/// each level step of the component `build-pool` (weft runs no build pool), each valid under the
+/// schema, and one `weft-not-run/1` line for each block member it does not run that the step
+/// record cannot name: the component `build-pool` and its time step `MarkDue`, the trace streams
+/// and the telemetry declarations. The commands of both are not served: no component of
+/// `ess/components.yaml` accepts them, so the control host has no route for `OpenPool` or
+/// `OpenTraceStream` (`404`).
+#[test]
+fn the_control_host_lists_the_steps_and_blocks_it_does_not_run() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+
+    let dir = weft_testkit::TempDir::new();
+    let mut child = Command::new(weft_testkit::control_host_binary())
+        .arg("--state")
+        .arg(dir.path().join("state.db"))
+        .arg("--placement")
+        .arg(weft_testkit::PLACEMENT)
+        .arg("--port")
+        .arg("0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the control host starts");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut listening = String::new();
+    stdout.read_line(&mut listening).expect("a line on stdout");
+    let address = listening
+        .strip_prefix("listening ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or_else(|| panic!("no listening line: {listening:?}"))
+        .to_owned();
+    let address: std::net::SocketAddr = address.parse().expect("an address");
+    let client = weft_client::Client::new(address);
+    let answer = |command: &str| {
+        client
+            .command(
+                command,
+                "weft.actors.ClusterOperator",
+                serde_json::json!({}),
+                serde_json::json!({}),
+            )
+            .expect("the control host answers")
+            .status
+    };
+    let statuses = (
+        answer("weft.builds.OpenPool"),
+        answer("weft.observability.OpenTraceStream"),
+    );
+    child.kill().expect("the control host stops");
+    let stderr = child.stderr.take().expect("stderr");
+    let lines: Vec<Value> = BufReader::new(stderr)
+        .lines()
+        .map_while(Result::ok)
+        .filter(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line}: {e}")))
+        .collect();
+    let _ = child.wait();
+    assert_eq!(statuses, (404, 404));
+
+    let schema = schema();
+    let steps: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["format"] == "cloudspec-step-refusal/1")
+        .collect();
+    for step in &steps {
+        assert_eq!(errors(&schema, step), Vec::<String>::new(), "{step}");
+    }
+    let named: Vec<(&str, &str, &str)> = steps
+        .iter()
+        .map(|step| {
+            (
+                step["component"].as_str().unwrap_or_default(),
+                step["view"].as_str().unwrap_or_default(),
+                step["command"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (
+                "build-pool",
+                "weft.builds.QueuedJobs",
+                "weft.builds.AdmitJob"
+            ),
+            (
+                "build-pool",
+                "weft.builds.RecheckJobs",
+                "weft.builds.RequeueJob"
+            ),
+            ("build-pool", "weft.builds.DueJobs", "weft.builds.KillJob"),
+        ]
+    );
+    let not_run: Vec<(&str, &str)> = lines
+        .iter()
+        .filter(|line| line["format"] == "weft-not-run/1")
+        .map(|line| {
+            let keys: Vec<&String> = line.as_object().expect("an object").keys().collect();
+            assert_eq!(keys, ["block", "format", "name", "reason"], "{line}");
+            (
+                line["block"].as_str().unwrap_or_default(),
+                line["name"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        not_run,
+        [
+            ("cloud.builds", "build-pool"),
+            ("cloud.builds", "weft.builds.MarkDue"),
+            ("cloud.observability", "weft.observability.TraceStream"),
+            ("cloud.observability", "telemetry"),
+        ]
+    );
 }
