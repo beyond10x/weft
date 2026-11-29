@@ -134,7 +134,8 @@ the moment Runpod places the pod.
 weft runpod pods --key-file runpod.key
 weft runpod start --key-file runpod.key --vllm-key-file vllm.key \
   --gpu "NVIDIA RTX A6000" --model Qwen/Qwen2.5-32B-Instruct-AWQ --name weft-qwen \
-  --max-model-len 16384 --gpu-memory-utilization 0.92 --volume-gb 80 --container-disk-gb 30
+  --max-model-len 16384 --max-num-seqs 8 --gpu-memory-utilization 0.92 \
+  --volume-gb 80 --container-disk-gb 30
 weft runpod stop <pod id> --key-file runpod.key
 weft runpod terminate <pod id> --key-file runpod.key
 ```
@@ -144,11 +145,16 @@ weft runpod terminate <pod id> --key-file runpod.key
 - `pods` prints a header and one tab-separated line per pod: id, name, GPU, GPU count, status, cost
   per hour in US dollars, and `secure` or `community`.
 - `start` deploys on Runpod's secure cloud only: no argument chooses another cloud. The GPU is a
-  GPU type id of Runpod (the machine types the provider lists). The pod's vLLM server serves
-  `--model`, with `--max-model-len` and `--gpu-memory-utilization` when given, and takes the key in
-  the file `--vllm-key-file` (required) as its `VLLM_API_KEY`: it answers only requests that carry
+  GPU type id of Runpod (the machine types the provider lists). The pod is created with Runpod's
+  REST API v2 (`POST /v2/pods` on the host of `--base-url`), whose `entrypoint` is the whole
+  command of the pod, so the image's own entrypoint takes no part:
+  `vllm serve <model> --host 0.0.0.0 --port 8000 --served-model-name <model>`, then
+  `--max-model-len`, `--max-num-seqs` and `--gpu-memory-utilization` when given, then
+  `--generation-config vllm`. The pod's environment sets
+  `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, and its vLLM server takes the key in the file
+  `--vllm-key-file` (required) as its `VLLM_API_KEY`: it answers only requests that carry
   `Authorization: Bearer <key>`. `--image` replaces the default image, and `--volume-gb` (50) and
-  `--container-disk-gb` (20) size the disks. It prints `pod <id>`, `gpu <name>`,
+  `--container-disk-gb` (20) size the disks. It prints `pod <id>`, `gpu <GPU type>`,
   `cost_per_hr <dollars>` and `url https://<id>-8000.proxy.runpod.net`.
 - `stop` releases the GPU and keeps the volume; `terminate` removes the pod and its volume.
 - Arguments that do not read exit 2 before any request; a request Runpod refuses exits 1 with the
@@ -156,7 +162,8 @@ weft runpod terminate <pod id> --key-file runpod.key
 
 Then name the pod in the providers file, with the secret that holds its vLLM key as `key_secret`
 ([Runpod pods and scale_down](#runpod-pods-and-scale_down)), so the gateway routes its model to it
-with that key.
+with that key. Name its model `<model>@<version>` with the `--model` it was started with: the
+gateway calls the pod with `<model>`, the name its vLLM server serves the model under.
 
 ## Claude members and the Claude Code CLI
 

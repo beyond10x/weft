@@ -5,25 +5,28 @@
 //! ```text
 //! weft runpod pods [--key-file <file>] [--base-url <url>]
 //! weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
-//!      [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
-//!      [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
+//!      [--max-model-len <n>] [--max-num-seqs <n>] [--gpu-memory-utilization <f>]
+//!      [--volume-gb <n>] [--container-disk-gb <n>] [--image <image>] [--key-file <file>]
+//!      [--base-url <url>]
 //! weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
 //! weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 //! ```
 //!
 //! The Runpod key is read from the file `--key-file` names, else from standard input (one line
 //! without echo from a terminal); never from an argument. `--base-url` is Runpod's GraphQL URL
-//! (default [`runpod::DEFAULT_BASE_URL`]; tests point it at a stub on loopback).
+//! (default [`runpod::DEFAULT_BASE_URL`]; tests point it at a stub on loopback); the pod create of
+//! `start` goes to [`runpod::CREATE_PATH`] on its host.
 //!
 //! - `pods` sends [`runpod::PODS`] and prints a header line and one line per pod, tab-separated:
 //!   id, name, GPU, GPU count, status, cost per hour (US dollars), and `secure` or `community`
 //!   (`-` where Runpod answers nothing).
-//! - `start` sends one `podFindAndDeployOnDemand` through
-//!   [`runpod::Runpod::start_pod_with_key`], so the adapter's guards hold: the pod is deployed on
-//!   the secure cloud, and no argument names a cloud type. The pod's vLLM server serves `--model`
-//!   with `--max-model-len` and `--gpu-memory-utilization` when given, and takes the key of the
-//!   file `--vllm-key-file` (required) as its `VLLM_API_KEY` environment variable. It prints
-//!   four lines: `pod <id>`, `gpu <name>`, `cost_per_hr <dollars>` and `url <proxy URL>`.
+//! - `start` sends one pod create of Runpod's REST API v2 through
+//!   [`runpod::Runpod::start_pod_with_key`], so the adapter's guards hold: the pod is created on
+//!   the secure cloud, and no argument names a cloud type. The container runs
+//!   [`runpod::PodSpec::argv`] as its entrypoint: vLLM's server for `--model`, with
+//!   `--max-model-len`, `--max-num-seqs` and `--gpu-memory-utilization` when given, and the key of
+//!   the file `--vllm-key-file` (required) as its `VLLM_API_KEY` environment variable. It prints
+//!   four lines: `pod <id>`, `gpu <GPU>`, `cost_per_hr <dollars>` and `url <proxy URL>`.
 //! - `stop` sends `podStop` and prints `pod <id> <desired status>`; `terminate` sends
 //!   `podTerminate`, which removes the pod and its volume, and prints `pod <id> terminated`.
 //!
@@ -40,8 +43,9 @@ use weft_platform::providers::{PlainHttp, Secret};
 /// The usage of [`cli`].
 pub const USAGE: &str = "usage: weft runpod pods [--key-file <file>] [--base-url <url>]
        weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
-            [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
-            [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
+            [--max-model-len <n>] [--max-num-seqs <n>] [--gpu-memory-utilization <f>]
+            [--volume-gb <n>] [--container-disk-gb <n>] [--image <image>] [--key-file <file>]
+            [--base-url <url>]
        weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
        weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 The Runpod key is read from --key-file, else from standard input.";
@@ -53,11 +57,12 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const COMMON: [&str; 2] = ["--base-url", "--key-file"];
 
 /// The options `start` takes besides [`COMMON`].
-const START: [&str; 9] = [
+const START: [&str; 10] = [
     "--gpu",
     "--model",
     "--name",
     "--max-model-len",
+    "--max-num-seqs",
     "--gpu-memory-utilization",
     "--volume-gb",
     "--container-disk-gb",
@@ -230,6 +235,7 @@ fn start(arguments: &Arguments) -> Result<String, CliError> {
     }
     for (option, field) in [
         ("--max-model-len", "max_model_len"),
+        ("--max-num-seqs", "max_num_seqs"),
         ("--volume-gb", "volume_gb"),
         ("--container-disk-gb", "container_disk_gb"),
     ] {

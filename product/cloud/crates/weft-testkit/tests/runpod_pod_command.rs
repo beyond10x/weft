@@ -1,9 +1,10 @@
 //! `story:runpod-pod-command`: `weft runpod pods|start|stop|terminate`, the operator's command for
 //! a secure Runpod pod whose vLLM server takes an API key.
 //!
-//! Runpod's GraphQL API is a stub of this test process on loopback ([`Stub`]): it records the
-//! GraphQL text and the `Authorization` header of every request and answers the documented shapes.
-//! No request leaves loopback; no pod is started anywhere.
+//! Runpod's GraphQL API and its REST API v2 are a stub of this test process on loopback
+//! ([`Stub`]): it records the method, the path, the body and the `Authorization` header of every
+//! request and answers the documented shapes. No request leaves loopback; no pod is started
+//! anywhere.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,7 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use weft_testkit::http_json;
+use weft_testkit::local_runtime_stub::LocalStub;
 use weft_testkit::TempDir;
+
+use crate::model_gateway_host::{post, Program, GATEWAY, POOL};
 
 /// The Runpod key of these tests: only in a file or on standard input, never in an output.
 const RUNPOD_KEY: &str = "rp-test-key-91d0";
@@ -26,10 +30,14 @@ const POD_ID: &str = "pod-x1";
 /// The model the start tests serve.
 const MODEL: &str = "Qwen/Qwen2.5-32B-Instruct-AWQ";
 
-/// One request the stub got: its GraphQL text and its `Authorization` header.
+/// One request the stub got: its method and path, its GraphQL text (empty for a REST call), its
+/// body as JSON and its `Authorization` header.
 #[derive(Debug, Clone)]
 struct Seen {
+    method: String,
+    path: String,
     query: String,
+    body: Value,
     authorization: Option<String>,
 }
 
@@ -40,8 +48,9 @@ struct Stub {
 }
 
 impl Stub {
-    /// Answers a request with the bearer [`RUNPOD_KEY`] by its GraphQL text: the deploy, the pods
-    /// of the account, `podStop` and `podTerminate`; `401` to any other bearer.
+    /// Answers a request with the bearer [`RUNPOD_KEY`]: `POST /v2/pods` (the pod create of the
+    /// REST API v2) with `201` and the documented pod, and on `/graphql` by its GraphQL text the
+    /// pods of the account, `podStop` and `podTerminate`; `401` to any other bearer.
     fn start() -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&seen);
@@ -50,7 +59,10 @@ impl Stub {
             let query = body["query"].as_str().unwrap_or_default().to_owned();
             let authorization = request.header("authorization").map(str::to_owned);
             record.lock().expect("the record locks").push(Seen {
+                method: request.method.clone(),
+                path: request.path.clone(),
                 query: query.clone(),
+                body: body.clone(),
                 authorization: authorization.clone(),
             });
             if authorization.as_deref() != Some(format!("Bearer {RUNPOD_KEY}").as_str()) {
@@ -59,12 +71,17 @@ impl Stub {
                     &json!({"errors": [{"message": "Unauthorized"}]}),
                 );
             }
-            let answer = if query.contains("podFindAndDeployOnDemand") {
-                json!({"data": {"podFindAndDeployOnDemand": {
-                    "id": POD_ID, "desiredStatus": "RUNNING", "imageName": "recorded-image",
-                    "machineId": "m4x8q2", "costPerHr": 0.79,
-                    "machine": {"gpuDisplayName": "RTX A6000"}}}})
-            } else if query.contains("myself") && query.contains("pods") {
+            if (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/pods") {
+                return http_json::Response::json(
+                    201,
+                    &json!({
+                        "id": POD_ID, "name": body["name"], "image": body["image"],
+                        "status": "PROVISIONING", "cloud": "SECURE", "cost": 0.79,
+                        "gpu": {"id": body["gpu"]["id"], "count": body["gpu"]["count"],
+                                "vcpuCount": 16, "memory": 64}}),
+                );
+            }
+            let answer = if query.contains("myself") && query.contains("pods") {
                 json!({"data": {"myself": {"pods": [
                     {"id": "pod-a", "name": "weft-qwen", "desiredStatus": "RUNNING",
                      "gpuCount": 1, "costPerHr": 0.79,
@@ -157,11 +174,41 @@ fn assert_no_key(output: &Output) {
     }
 }
 
-/// Acceptance 1: `start` sends one `podFindAndDeployOnDemand` with cloudType SECURE, the GPU, the
-/// model, the vLLM arguments and the vLLM key in `env` (not in `dockerArgs`), with the Runpod key
-/// as the bearer; it prints the pod id, the GPU, the cost and the proxy URL, and no key.
+/// The one request of `seen`, which must be the pod create of Runpod's REST API v2.
+fn the_create(seen: &[Seen]) -> &Seen {
+    assert_eq!(seen.len(), 1, "one request: {seen:?}");
+    let create = &seen[0];
+    assert_eq!(
+        (create.method.as_str(), create.path.as_str()),
+        ("POST", "/v2/pods"),
+        "{create:?}"
+    );
+    assert_eq!(
+        create.authorization.as_deref(),
+        Some(format!("Bearer {RUNPOD_KEY}").as_str())
+    );
+    create
+}
+
+/// The container argv of a pod create: its `entrypoint`, as words.
+fn entrypoint(body: &Value) -> Vec<String> {
+    body["entrypoint"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no entrypoint: {body}"))
+        .iter()
+        .map(|word| word.as_str().expect("a word").to_owned())
+        .collect()
+}
+
+/// Acceptance 1 (`story:runpod-pod-command`, `story:runpod-pod-entrypoint`): `start` sends one
+/// pod create of Runpod's REST API v2 (`POST /v2/pods`) on the secure cloud whose `entrypoint` is
+/// the whole argv of the pod's vLLM server, `vllm serve <model> --host 0.0.0.0 --port 8000
+/// --served-model-name <model>`, the given limits, `--generation-config vllm`, and whose `cmd` is
+/// `[]`, so the image's own entrypoint and CMD take no part. The environment holds the model, the
+/// CUDA allocator setting and the vLLM key (never the argv); the Runpod key is the bearer only. It
+/// prints the pod id, the GPU, the cost and the proxy URL, and no key.
 #[test]
-fn start_sends_one_secure_deploy_with_the_vllm_arguments_and_the_key_in_env() {
+fn start_sends_one_secure_create_whose_entrypoint_is_the_vllm_argv_and_the_key_in_env() {
     let stub = Stub::start();
     let keys = Keys::new();
     let output = weft(
@@ -181,6 +228,8 @@ fn start_sends_one_secure_deploy_with_the_vllm_arguments_and_the_key_in_env() {
             "weft-qwen",
             "--max-model-len",
             "16384",
+            "--max-num-seqs",
+            "8",
             "--gpu-memory-utilization",
             "0.92",
             "--volume-gb",
@@ -197,42 +246,177 @@ fn start_sends_one_secure_deploy_with_the_vllm_arguments_and_the_key_in_env() {
     assert_eq!(
         text(&output.stdout),
         format!(
-            "pod {POD_ID}\ngpu RTX A6000\ncost_per_hr 0.79\nurl https://{POD_ID}-8000.proxy.runpod.net\n"
+            "pod {POD_ID}\ngpu NVIDIA RTX A6000\ncost_per_hr 0.79\nurl https://{POD_ID}-8000.proxy.runpod.net\n"
         )
     );
 
     let seen = stub.seen();
-    assert_eq!(seen.len(), 1, "one request: {seen:?}");
-    let mutation = &seen[0].query;
+    let create = the_create(&seen);
+    let argv = [
+        "vllm",
+        "serve",
+        MODEL,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--served-model-name",
+        MODEL,
+        "--max-model-len",
+        "16384",
+        "--max-num-seqs",
+        "8",
+        "--gpu-memory-utilization",
+        "0.92",
+        "--generation-config",
+        "vllm",
+    ];
     assert_eq!(
-        seen[0].authorization.as_deref(),
-        Some(format!("Bearer {RUNPOD_KEY}").as_str())
+        create.body,
+        json!({
+            "name": "weft-qwen",
+            "image": "registry.example/vllm-openai:pinned",
+            "cloud": "SECURE",
+            "gpu": {"id": "NVIDIA RTX A6000", "count": 1},
+            "entrypoint": argv,
+            "cmd": [],
+            "env": {
+                "MODEL_NAME": MODEL,
+                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+                "VLLM_API_KEY": VLLM_KEY,
+            },
+            "ports": ["8000/http"],
+            "disk": 30,
+            "mounts": {"persistent": {"size": 80, "path": "/workspace"}},
+        })
     );
-    let args = format!("{MODEL} --port 8000 --max-model-len 16384 --gpu-memory-utilization 0.92");
-    for part in [
-        "podFindAndDeployOnDemand(input: {",
-        "cloudType: SECURE",
-        "gpuTypeId: \"NVIDIA RTX A6000\"",
-        "gpuCount: 1",
-        "name: \"weft-qwen\"",
-        "imageName: \"registry.example/vllm-openai:pinned\"",
-        &format!("dockerArgs: {}", json!(args)),
-        &format!("{{key: \"MODEL_NAME\", value: {}}}", json!(MODEL)),
-        &format!("{{key: \"VLLM_API_KEY\", value: {}}}", json!(VLLM_KEY)),
-        "volumeInGb: 80",
-        "containerDiskInGb: 30",
-        "costPerHr",
-        "gpuDisplayName",
-    ] {
-        assert!(mutation.contains(part), "lacks `{part}`: {mutation}");
-    }
-    assert_eq!(mutation.matches("cloudType").count(), 1, "{mutation}");
+    let sent = create.body.to_string();
     assert_eq!(
-        mutation.matches(VLLM_KEY).count(),
+        sent.matches(VLLM_KEY).count(),
         1,
-        "the vLLM key is in env only: {mutation}"
+        "the vLLM key is in env only: {sent}"
     );
-    assert!(!mutation.contains(RUNPOD_KEY), "{mutation}");
+    assert!(!sent.contains(RUNPOD_KEY), "{sent}");
+    assert!(!sent.contains("COMMUNITY"), "{sent}");
+}
+
+/// Outcome 1 and 3 (`story:runpod-pod-entrypoint`): without the optional limits the argv is the
+/// model, the host, the port, the served model name and `--generation-config vllm`; and the
+/// gateway calls the started pod with the very name its `--served-model-name` gave it. The pod is
+/// a stub that answers like vLLM: a chat call for any other model is `404`.
+#[test]
+fn the_gateway_calls_a_started_pod_by_the_name_it_was_served_under() {
+    let stub = Stub::start();
+    let keys = Keys::new();
+    let output = weft(
+        &[
+            "start",
+            "--base-url",
+            &stub.url,
+            "--key-file",
+            &keys.runpod(),
+            "--vllm-key-file",
+            &keys.vllm(),
+            "--gpu",
+            "NVIDIA L40S",
+            "--model",
+            MODEL,
+        ],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let seen = stub.seen();
+    let argv = entrypoint(&the_create(&seen).body);
+    assert_eq!(
+        argv,
+        [
+            "vllm",
+            "serve",
+            MODEL,
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8000",
+            "--served-model-name",
+            MODEL,
+            "--generation-config",
+            "vllm",
+        ]
+    );
+    let served = argv[argv
+        .iter()
+        .position(|word| word == "--served-model-name")
+        .expect("a served model name")
+        + 1]
+    .clone();
+
+    // The pod: vLLM serves only its served model name.
+    let chat = Arc::new(LocalStub::new());
+    let answered = Arc::clone(&chat);
+    let known = served.clone();
+    let pod = http_json::serve("127.0.0.1:0", move |request| {
+        let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+        if request.path == "/v1/chat/completions" && body["model"] != json!(known) {
+            return http_json::Response::json(
+                404,
+                &json!({"error": {"message": "The model does not exist.", "type": "NotFoundError"}}),
+            );
+        }
+        answered.route(request)
+    })
+    .expect("the pod stub listens");
+
+    let dir = TempDir::new();
+    let providers = dir.path().join("providers.json");
+    let entry = json!([{
+        "name": "runpod", "adapter": "runpod", "contributes": ["machines"],
+        "secret": "runpod-key",
+        "settings": {
+            "base_url": stub.url,
+            "pods": [{"id": POD_ID, "model": format!("{MODEL}@1"),
+                      "base_url": format!("http://{pod}/v1")}],
+        },
+    }]);
+    std::fs::write(&providers, entry.to_string()).expect("the providers file writes");
+    let members = dir.path().join("members.json");
+    std::fs::write(&members, "[]").expect("the members file writes");
+    let words = |words: &[&str]| -> Vec<String> { words.iter().map(|w| w.to_string()).collect() };
+    let pool = Program::start(
+        POOL,
+        &words(&[
+            "--listen",
+            "127.0.0.1:0",
+            "--members",
+            &members.display().to_string(),
+        ]),
+        &[],
+        dir.path().join("pool.log"),
+    );
+    let gateway = Program::start(
+        GATEWAY,
+        &words(&[
+            "--listen",
+            "127.0.0.1:0",
+            "--pool",
+            &pool.url(),
+            "--provider",
+            "http://127.0.0.1:9",
+            "--providers",
+            &providers.display().to_string(),
+        ]),
+        &[("RUNPOD_KEY", RUNPOD_KEY)],
+        dir.path().join("gateway.log"),
+    );
+    let (status, answer) = post(
+        &gateway.url(),
+        "/invoke",
+        &json!({"model": MODEL, "version": "1", "input": "hello pod"}),
+    );
+    assert_eq!(status, 200, "invoke: {answer}");
+    assert_eq!(answer["output"], "local:hello pod", "{answer}");
+    let calls = chat.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].model, served, "the gateway names the served model");
 }
 
 /// Acceptance 1: `pods` sends the query of the account's pods and prints one row each: id, name,
