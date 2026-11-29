@@ -2,7 +2,8 @@
 // the model gateway's `GET /models`, the credential pool's views Members and Sessions
 // (product/cloud/crates/weft-testkit/src/credential_pool.rs; timestamps in seconds since the epoch)
 // and the control host's `GET /weft/providers`. No React here: test/gateway.test.ts tests it.
-// Capacity is computed from Members until cloudspec's view cloud.credentials.Capacity lands.
+// Capacity comes from the pool's view Capacity (cloudspec a910c53); a pool that does not serve it
+// (an older one answers 404) has it computed from Members, over the Active members only.
 
 import type { Json, Tone } from '../renderer/types.ts';
 
@@ -45,7 +46,11 @@ export interface GatewayModel {
   upstream?: string;
 }
 
-/** A row of the pool's view Members. More fields may come (cloudspec: state, rejected_reason). */
+/**
+ * A row of the pool's view Members. `state` (`Active`, `Rejected`, `Retired`), `rejected_reason`
+ * and `rejected_at` since cloudspec a910c53; an older pool sends none, and its members count as
+ * Active.
+ */
 export interface Member {
   member_id: string;
   secret: string;
@@ -54,10 +59,13 @@ export interface Member {
   cap: number;
   remaining: number;
   resets_at: number;
+  state?: string;
+  rejected_reason?: string | null;
+  rejected_at?: number | null;
   [field: string]: Json;
 }
 
-/** A row of the pool's view Sessions. More fields may come (cloudspec: ended_reason). */
+/** A row of the pool's view Sessions; `ended_reason` since cloudspec a910c53. */
 export interface Session {
   session_id: string;
   model: string;
@@ -67,6 +75,19 @@ export interface Session {
   tokens_spent: number | null;
   invocations_spent: number | null;
   state: string;
+  ended_reason?: string | null;
+  [field: string]: Json;
+}
+
+/** A row of the pool's view Capacity: one per model over its Active members. */
+export interface CapacityViewRow {
+  model: string;
+  members_active: number;
+  live: number;
+  cap: number;
+  free: number;
+  remaining: number;
+  next_reset: number | null;
   [field: string]: Json;
 }
 
@@ -129,10 +150,13 @@ export interface CapacityRow {
 
 const exhausted = (m: Member, now: number) => m.remaining <= 0 && m.resets_at > now;
 
-/** Capacity per model from the members, ordered by model. */
+/** A member the pool binds sessions to: `Active`, or of an older pool that names no state. */
+export const isActive = (m: Member): boolean => m.state === undefined || m.state === null || m.state === 'Active';
+
+/** Capacity per model from the Active members, ordered by model (for a pool without the view). */
 export function capacity(members: Member[], now: number): CapacityRow[] {
   const by = new Map<string, CapacityRow>();
-  for (const m of members) {
+  for (const m of members.filter(isActive)) {
     const r = by.get(m.model) ?? { model: m.model, members: 0, live: 0, cap: 0, free: 0, remaining: 0, next_reset: null, exhausted: 0 };
     r.members += 1;
     r.live += m.live;
@@ -146,8 +170,33 @@ export function capacity(members: Member[], now: number): CapacityRow[] {
   return [...by.values()].sort((a, b) => a.model.localeCompare(b.model));
 }
 
-/** A member's state as the pool binds: exhausted until its reset, full, reset, or available. */
+/**
+ * Capacity per model from the rows of the pool's view Capacity, ordered by model; `exhausted`
+ * counts the Active members of the model whose quota is spent until a reset ahead, from the
+ * members when they are known.
+ */
+export function capacityOfView(rows: CapacityViewRow[], members: Member[] | undefined, now: number): CapacityRow[] {
+  return rows
+    .map((r) => ({
+      model: r.model,
+      members: r.members_active,
+      live: r.live,
+      cap: r.cap,
+      free: r.free,
+      remaining: r.remaining,
+      next_reset: r.next_reset ?? null,
+      exhausted: (members ?? []).filter((m) => m.model === r.model && isActive(m) && exhausted(m, now)).length,
+    }))
+    .sort((a, b) => a.model.localeCompare(b.model));
+}
+
+/**
+ * A member's state: Rejected with the provider's reason, or Retired; an Active member as the pool
+ * binds it: exhausted until its reset, full, reset, or available.
+ */
 export function memberStatus(m: Member, now: number): Status {
+  if (m.state === 'Rejected') return { label: m.rejected_reason ? `Rejected: ${m.rejected_reason}` : 'Rejected', tone: 'danger' };
+  if (m.state === 'Retired') return { label: 'Retired', tone: 'neutral' };
   if (exhausted(m, now)) return { label: `Exhausted until ${epochText(m.resets_at)}`, tone: 'danger' };
   if (m.live >= m.cap) return { label: 'Full', tone: 'warning' };
   if (m.remaining <= 0) return { label: 'Window reset', tone: 'info' };
@@ -155,13 +204,15 @@ export function memberStatus(m: Member, now: number): Status {
 }
 
 /**
- * A session's state. The pool's `Ended` covers both ends: `EndSession` records the tokens spent,
- * `ExpireSession` (idle 30 minutes) does not; so an ended session without tokens spent was
- * expired. `ended_reason`, which cloudspec adds later, wins.
+ * A session's state. An ended session's `ended_reason` (cloudspec a910c53): `ended` by its
+ * caller, `expired` idle, or `credential_rejected` when its member was rejected. An older pool
+ * sends none: `EndSession` records the tokens spent and `ExpireSession` (idle 30 minutes) does
+ * not, so an ended session without tokens spent was expired.
  */
 export function sessionStatus(s: Session): Status {
   if (s.state === 'Ended') {
     const reason = typeof s.ended_reason === 'string' ? s.ended_reason : s.tokens_spent === null || s.tokens_spent === undefined ? 'expired' : 'ended';
+    if (reason === 'credential_rejected') return { label: 'Credential rejected', tone: 'danger' };
     return reason.toLowerCase().startsWith('expire') ? { label: 'Expired', tone: 'warning' } : { label: 'Ended', tone: 'neutral' };
   }
   const tone: Record<string, Tone> = { Bound: 'success', Held: 'warning', Pending: 'info' };

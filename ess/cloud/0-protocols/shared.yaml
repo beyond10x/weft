@@ -219,6 +219,15 @@ types:
   - name: weft.shared.CredentialSessionId
     kind: newtype
     of: Uuid
+  # cloudspec (story:providers-register): the identifiers of a provider
+  # (blocks/6-platform/providers.yaml) and of an offering a provider hosts
+  # (blocks/8-services/services.yaml).
+  - name: weft.shared.ProviderId
+    kind: newtype
+    of: Uuid
+  - name: weft.shared.ProviderOfferingId
+    kind: newtype
+    of: Uuid
   # weft@6798e7d:ess/0-foundation/shared.yaml:218
   - name: weft.shared.ConfigMountId
     kind: newtype

@@ -1285,12 +1285,14 @@ bindings:
   #             operator's RequestKeyRotation carries no time, hardening pass 5)
   #   (scale)  scheduling.ScaleRequestsOfFailedPools -> scheduling.RecordScaleRefused -> ControlPlane
   #             (cloudspec 74a1185, story:level-steps: the step of component control, `every:
-  #             PT5S`, run by weft-controllers scale_refusal on each tick; `reason` from the row)
+  #             PT5S`, run by weft-controllers scale_refusal on each tick; `reason` from the row;
+  #             cloudspec a910c53: the view lists scale-ups only, direction Up)
   #
   # The level step of cloudspec's component credential-pool (credentials.PendingSessions ->
   # credentials.BindSession -> Instance, `every: PT1S`) is not weft-control's: no component of
   # weft owns weft.credentials, and the part `pool` of model-gateway-host runs no level step. weft
-  # refuses it by name (step_loop_deferred; weft-testkit credential_pool, REFUSED_STEPS).
+  # writes its record at start (cloudspec-step-refusal/1, reason step_loop_deferred, cloudspec
+  # a910c53; weft-testkit credential_pool, REFUSED_STEPS).
   #
   # Stamped time (hardening pass 5, tools/check-stamped-time.sh): an input of type
   # weft.shared.StampedAt is weft-control's clock. A step above stamps it from the actor's clock;

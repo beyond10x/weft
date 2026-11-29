@@ -6,28 +6,51 @@
 //! Paths:
 //!
 //! - `POST /commands/<Command>` with the command's input as a JSON object: `AddMember`,
-//!   `RecordLimit`, `CountSession`, `OpenSession`, `BindSession`, `ReleaseSession`, `EndSession`,
-//!   `ExpireSession`. The answer is `200 {"outcome": "<outcome>", "row": <the entity's row>}`; the
-//!   outcome is the domain's (`added`, `recorded`, `counted`, `opened`, `held`, `bound`,
-//!   `released`, `ended`, `expired`). `EndSession` and `ExpireSession` answer the member's row, the
-//!   entity they update.
-//! - `GET /views/Members`, `GET /views/Sessions`: `200` and a JSON list of rows, ordered by id. A
-//!   row holds the view's fields and, for a session, its lifecycle `state` (`Pending`, `Held`,
-//!   `Bound`, `Ended`).
+//!   `RecordCredentialRejected`, `ReinstateMember`, `RetireMember`, `RecordLimit`, `CountSession`,
+//!   `OpenSession`, `BindSession`, `ReleaseSession`, `EndSession`, `ExpireSession`. The answer is
+//!   `200 {"outcome": "<outcome>", "row": <the entity's row>}`; the outcome is the domain's
+//!   (`added`, `rejected`, `reinstated`, `retired`, `recorded`, `counted`, `opened`,
+//!   `held-no-active-member`, `held`, `bound`, `released`, `ended`, `expired`). `EndSession` and
+//!   `ExpireSession` answer the member's row, the entity they update.
+//! - `GET /views/Members`, `GET /views/Sessions`, `GET /views/Capacity`: `200` and a JSON list of
+//!   rows, ordered by id (`Capacity` by model). A row holds the view's fields with the lifecycle
+//!   `state` of a member (`Active`, `Rejected`, `Retired`) or a session (`Pending`, `Held`,
+//!   `Bound`, `Ended`); a member's row keeps its `secret`.
 //!
 //! Refusals answer `{"error": "<code>"}`: the domain's errors as `409` (`not_pending`,
-//! `hold_not_over`, `not_bound`, `not_idle`); a member or session that does not exist as `404`
-//! (`unknown_member`, `unknown_session`), an id that does exist on a create as `409` (`exists`),
-//! an unknown command or view as `404`, an input that does not read as `400` (`bad_input`).
+//! `hold_not_over`, `not_bound`, `not_idle`, `member_not_active`, `member_not_rejected`,
+//! `member_retired`, `member_has_sessions`); a member or session that does not exist as `404`
+//! (`unknown_member`, `unknown_session`), and a provider the pool does not hold as `404`
+//! (`no_such_provider`); an id that does exist on a create as `409` (`exists`), an unknown command
+//! or view as `404`, an input that does not read as `400` (`bad_input`).
+//!
+//! Member states (cloudspec a910c53, `story:credential-member-state`): a member is added
+//! `Active`. `RecordCredentialRejected {member_id, reason, at}` (reason `expired`, `revoked`,
+//! `unauthorized` or `other`) moves an `Active` member `Rejected` with `rejected_reason` and
+//! `rejected_at`, sets its `live` to 0, and ends every session bound to it (`Ended`,
+//! `ended_reason: credential_rejected`, `tokens_spent` and `invocations_spent` 0).
+//! `ReinstateMember {member_id}` makes a `Rejected` member `Active` and clears both fields.
+//! `RetireMember {member_id}` is refused while a session is bound to the member, then makes an
+//! `Active` or `Rejected` member `Retired` (it keeps its `rejected_reason`). `AddMember` takes an
+//! optional `provider_id`; the domain refuses it unless that provider is `Ready` and contributes
+//! credentials, and the pool holds no provider (`weft.providers` is not its domain), so a member
+//! with a `provider_id` is refused `no_such_provider`.
+//!
+//! `Capacity`: one row per model over its `Active` members, `members_active`, the sums of `live`,
+//! `cap` and `remaining`, `free` (the sum of `cap - live`) and `next_reset` (the earliest
+//! `resets_at` of an active member whose `remaining` is 0, `null` when none is). A model with no
+//! `Active` member has no row.
 //!
 //! A member names its secret by name; the pool never holds a value. A timestamp is a count of
 //! seconds since the Unix epoch, and `now` is the pool's clock.
 //!
-//! `BindSession` follows the domain: the members of the input's model with room for a live session
-//! (`live < cap`) and quota left or a window that has reset (`remaining > 0` or `resets_at <= now`)
-//! qualify; the session is bound to the first by fewest live sessions, then most remaining quota,
-//! then member id. When none qualifies the session is held until the earliest `resets_at` of a
-//! member of the model (ordered by `resets_at`, then member id). Binding records the input's
+//! `BindSession` follows the domain: the `Active` members of the input's model with room for a
+//! live session (`live < cap`) and quota left or a window that has reset (`remaining > 0` or
+//! `resets_at <= now`) qualify; the session is bound to the first by fewest live sessions, then
+//! most remaining quota, then member id. When the model has no `Active` member the session is held
+//! with no `held_until` (`held-no-active-member`); when none qualifies it is held until the
+//! earliest `resets_at` of an `Active` member of the model (ordered by `resets_at`, then member
+//! id). Binding records the input's
 //! `used_at` on the session, which is optional since cloudspec 74a1185 (absent or `null`: the
 //! session has none), and does not count it as live: the caller sends `CountSession`, as the
 //! domain has it.
@@ -40,11 +63,13 @@
 //! member_id}` is refused `not_bound` the same way, then `not_idle` while the session's `used_at`
 //! is less than 30 minutes before `now`, or the session has no `used_at` (its bind instant is
 //! unknown, cloudspec 74a1185); otherwise the session moves to `Ended` and the member's `live`
-//! falls by 1, its `remaining` unchanged.
+//! falls by 1, its `remaining` unchanged. The session's `ended_reason` is `ended` or `expired`.
 //!
 //! cloudspec 74a1185 gives component `credential-pool` a level step (`PendingSessions` ->
-//! `BindSession` every `PT1S`). The pool runs no level step and refuses it by name on its
-//! standard error before it listens ([`REFUSED_STEPS`]).
+//! `BindSession` every `PT1S`). The pool runs no level step. It writes the record of the refused
+//! step (`cloudspec-step-refusal/1`, cloudspec a910c53) as one JSON line on its standard error
+//! before it listens ([`REFUSED_STEPS`], [`RefusedStep::record`]); it has no status endpoint or
+//! file to write it to as well.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -73,19 +98,114 @@ pub struct Member {
     pub remaining: i64,
     /// When the current window of the quota ends.
     pub resets_at: i64,
+    /// The lifecycle state.
+    pub state: MemberState,
+    /// Why the provider refused the credential, while rejected (kept when retired).
+    pub rejected_reason: Option<RejectionReason>,
+    /// When the provider refused the credential.
+    pub rejected_at: Option<i64>,
+    /// The provider that contributed the credential, when one did.
+    pub provider_id: Option<String>,
 }
 
 impl Member {
     fn row(&self) -> Value {
         json!({
             "member_id": self.member_id, "secret": self.secret, "model": self.model,
-            "live": self.live, "cap": self.cap, "remaining": self.remaining,
-            "resets_at": self.resets_at,
+            "state": self.state.name(), "live": self.live, "cap": self.cap,
+            "remaining": self.remaining, "resets_at": self.resets_at,
+            "rejected_reason": self.rejected_reason.map(RejectionReason::name),
+            "rejected_at": self.rejected_at,
         })
     }
 
+    fn active_for(&self, model: &str) -> bool {
+        self.state == MemberState::Active && self.model == model
+    }
+
     fn qualifies(&self, model: &str, now: i64) -> bool {
-        self.model == model && self.live < self.cap && (self.remaining > 0 || self.resets_at <= now)
+        self.active_for(model)
+            && self.live < self.cap
+            && (self.remaining > 0 || self.resets_at <= now)
+    }
+}
+
+/// The lifecycle state of a member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberState {
+    /// Takes sessions.
+    Active,
+    /// The provider refused its credential; takes no session until reinstated.
+    Rejected,
+    /// Gone for good.
+    Retired,
+}
+
+impl MemberState {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Active => "Active",
+            Self::Rejected => "Rejected",
+            Self::Retired => "Retired",
+        }
+    }
+}
+
+/// Why the provider refused a member's credential (`weft.credentials.RejectionReason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectionReason {
+    /// The credential expired.
+    Expired,
+    /// The credential was revoked.
+    Revoked,
+    /// The credential is not authorized.
+    Unauthorized,
+    /// Another reason.
+    Other,
+}
+
+impl RejectionReason {
+    /// The reason's name on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
+            Self::Unauthorized => "unauthorized",
+            Self::Other => "other",
+        }
+    }
+
+    /// The reason named `name`.
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Expired,
+            Self::Revoked,
+            Self::Unauthorized,
+            Self::Other,
+        ]
+        .into_iter()
+        .find(|reason| reason.name() == name)
+    }
+}
+
+/// How a session ended (`weft.credentials.SessionEndReason`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionEndReason {
+    /// Its caller ended it.
+    Ended,
+    /// It expired idle.
+    Expired,
+    /// Its member's credential was refused.
+    CredentialRejected,
+}
+
+impl SessionEndReason {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::Expired => "expired",
+            Self::CredentialRejected => "credential_rejected",
+        }
     }
 }
 
@@ -133,6 +253,8 @@ pub struct Session {
     pub tokens_spent: Option<i64>,
     /// The invocations the session made, recorded when it ended.
     pub invocations_spent: Option<i64>,
+    /// How the session ended, recorded when it ended.
+    pub ended_reason: Option<SessionEndReason>,
     /// The lifecycle state.
     pub state: SessionState,
 }
@@ -143,6 +265,7 @@ impl Session {
             "session_id": self.session_id, "model": self.model, "member_id": self.member_id,
             "held_until": self.held_until, "used_at": self.used_at,
             "tokens_spent": self.tokens_spent, "invocations_spent": self.invocations_spent,
+            "ended_reason": self.ended_reason.map(SessionEndReason::name),
             "state": self.state.name(),
         })
     }
@@ -197,13 +320,31 @@ const UNKNOWN_COMMAND: Refused = Refused {
     status: 404,
     code: "unknown_command",
 };
+const MEMBER_NOT_ACTIVE: Refused = Refused {
+    status: 409,
+    code: "member_not_active",
+};
+const MEMBER_NOT_REJECTED: Refused = Refused {
+    status: 409,
+    code: "member_not_rejected",
+};
+const MEMBER_RETIRED: Refused = Refused {
+    status: 409,
+    code: "member_retired",
+};
+const MEMBER_HAS_SESSIONS: Refused = Refused {
+    status: 409,
+    code: "member_has_sessions",
+};
+const NO_SUCH_PROVIDER: Refused = Refused {
+    status: 404,
+    code: "no_such_provider",
+};
 
 /// A level step of cloudspec's component `credential-pool` (`blocks/components.yaml`, format
 /// `ess/38`) that the pool does not run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefusedStep {
-    /// The step's form.
-    pub form: &'static str,
     /// The component that declares it.
     pub component: &'static str,
     /// The view whose rows it acts on.
@@ -214,30 +355,40 @@ pub struct RefusedStep {
     pub actor: &'static str,
     /// The polling period the blocks name.
     pub every: &'static str,
+    /// Why the pool does not run it, a snake_case name.
+    pub reason: &'static str,
 }
 
 impl RefusedStep {
-    /// The refusal by name, as the ESS generators of 0.99.18 refuse a step: `step_loop_deferred`,
-    /// with its form, component, view, command, actor and period.
-    pub fn refusal(&self) -> String {
+    /// The record of the refused step (`cloudspec-step-refusal/1`, cloudspec a910c53,
+    /// `docs/layers/runtime-ports.md` § Level steps): one JSON line with the keys `format`,
+    /// `component`, `view`, `command`, `actor`, `every` and `reason`, in that order, and no other.
+    pub fn record(&self) -> String {
+        let text = |value: &str| Value::String(value.to_string()).to_string();
         format!(
-            "refused step_loop_deferred: form {}, component {}, view {}, command {}, actor {}, every {}",
-            self.form, self.component, self.view, self.command, self.actor, self.every
+            "{{\"format\":\"cloudspec-step-refusal/1\",\"component\":{},\"view\":{},\"command\":{},\"actor\":{},\"every\":{},\"reason\":{}}}",
+            text(self.component),
+            text(self.view),
+            text(self.command),
+            text(self.actor),
+            text(self.every),
+            text(self.reason)
         )
     }
 }
 
-/// The level steps of `credential-pool` the pool refuses, each printed on its standard error
-/// before it listens (cloudspec 74a1185, `story:level-steps`: a runtime runs each step or refuses
-/// it by name). The pool runs no step: a `Pending` session stays `Pending` until a caller sends
-/// `BindSession`, as the gateway does.
+/// The level steps of `credential-pool` the pool does not run, each written as its record on the
+/// pool's standard error before it listens (cloudspec a910c53, `story:step-refusal-record`: a
+/// runtime runs each step or writes its record). Reason `step_loop_deferred`: the ESS generators
+/// of 0.99.18 refuse the step under that name, and the pool follows them. A `Pending` session stays
+/// `Pending` until a caller sends `BindSession`, as the gateway does.
 pub const REFUSED_STEPS: &[RefusedStep] = &[RefusedStep {
-    form: "level",
     component: "credential-pool",
     view: "weft.credentials.PendingSessions",
     command: "weft.credentials.BindSession",
     actor: "weft.actors.Instance",
     every: "PT1S",
+    reason: "step_loop_deferred",
 }];
 
 /// The pool's state: its members and sessions by id.
@@ -256,6 +407,18 @@ impl Pool {
     pub fn command(&mut self, name: &str, input: &Value, now: i64) -> Result<Value, Refused> {
         match name {
             "AddMember" => self.add_member(input),
+            "RecordCredentialRejected" => self.record_credential_rejected(input),
+            "ReinstateMember" => {
+                let member = self.member_mut(input)?;
+                if member.state != MemberState::Rejected {
+                    return Err(MEMBER_NOT_REJECTED);
+                }
+                member.state = MemberState::Active;
+                member.rejected_reason = None;
+                member.rejected_at = None;
+                Ok(answer("reinstated", member.row()))
+            }
+            "RetireMember" => self.retire_member(input),
             "RecordLimit" => {
                 let member = self.member_mut(input)?;
                 member.remaining = int(input, "remaining")?;
@@ -281,10 +444,86 @@ impl Pool {
         match name {
             "Members" => Some(self.members.values().map(Member::row).collect()),
             "Sessions" => Some(self.sessions.values().map(Session::row).collect()),
+            "Capacity" => Some(self.capacity()),
             _ => None,
         }
     }
 
+    /// The view `Capacity`: one row per model over its `Active` members, ordered by model.
+    fn capacity(&self) -> Value {
+        let mut models: BTreeMap<&str, Vec<&Member>> = BTreeMap::new();
+        for member in self.members.values() {
+            if member.state == MemberState::Active {
+                models.entry(&member.model).or_default().push(member);
+            }
+        }
+        models
+            .into_iter()
+            .map(|(model, members)| {
+                json!({
+                    "model": model,
+                    "members_active": members.len(),
+                    "live": members.iter().map(|member| member.live).sum::<i64>(),
+                    "cap": members.iter().map(|member| member.cap).sum::<i64>(),
+                    "free": members.iter().map(|member| member.cap - member.live).sum::<i64>(),
+                    "remaining": members.iter().map(|member| member.remaining).sum::<i64>(),
+                    "next_reset": members
+                        .iter()
+                        .filter(|member| member.remaining == 0)
+                        .map(|member| member.resets_at)
+                        .min(),
+                })
+            })
+            .collect()
+    }
+
+    /// `RecordCredentialRejected`: the member `Rejected` with the reason and the time, its `live`
+    /// 0, and every session bound to it `Ended` with `credential_rejected` and nothing spent.
+    fn record_credential_rejected(&mut self, input: &Value) -> Result<Value, Refused> {
+        let reason = RejectionReason::parse(&text(input, "reason")?).ok_or(BAD_INPUT)?;
+        let at = int(input, "at")?;
+        let member = self.member_mut(input)?;
+        if member.state != MemberState::Active {
+            return Err(MEMBER_NOT_ACTIVE);
+        }
+        member.state = MemberState::Rejected;
+        member.rejected_reason = Some(reason);
+        member.rejected_at = Some(at);
+        member.live = 0;
+        let row = member.row();
+        let member_id = member.member_id.clone();
+        for session in self.sessions.values_mut() {
+            if session.bound_to(&member_id) {
+                session.state = SessionState::Ended;
+                session.ended_reason = Some(SessionEndReason::CredentialRejected);
+                session.tokens_spent = Some(0);
+                session.invocations_spent = Some(0);
+            }
+        }
+        Ok(answer("rejected", row))
+    }
+
+    /// `RetireMember`, in the domain's order: `has-sessions` while a session is bound to the
+    /// member, then `retired` for an `Active` or `Rejected` member, else `retired-already`.
+    fn retire_member(&mut self, input: &Value) -> Result<Value, Refused> {
+        let member_id = text(input, "member_id")?;
+        if self
+            .sessions
+            .values()
+            .any(|session| session.bound_to(&member_id))
+        {
+            return Err(MEMBER_HAS_SESSIONS);
+        }
+        let member = self.members.get_mut(&member_id).ok_or(UNKNOWN_MEMBER)?;
+        if member.state == MemberState::Retired {
+            return Err(MEMBER_RETIRED);
+        }
+        member.state = MemberState::Retired;
+        Ok(answer("retired", member.row()))
+    }
+
+    /// `AddMember`: `no-such-provider` first for a member with a `provider_id` (the pool holds no
+    /// provider), then `added`, `Active`.
     fn add_member(&mut self, input: &Value) -> Result<Value, Refused> {
         let member = Member {
             member_id: text(input, "member_id")?,
@@ -294,7 +533,14 @@ impl Pool {
             cap: int(input, "cap")?,
             remaining: int(input, "remaining")?,
             resets_at: int(input, "resets_at")?,
+            state: MemberState::Active,
+            rejected_reason: None,
+            rejected_at: None,
+            provider_id: optional_text(input, "provider_id")?,
         };
+        if member.provider_id.is_some() {
+            return Err(NO_SUCH_PROVIDER);
+        }
         if self.members.contains_key(&member.member_id) {
             return Err(EXISTS);
         }
@@ -317,6 +563,7 @@ impl Pool {
             used_at: None,
             tokens_spent: None,
             invocations_spent: None,
+            ended_reason: None,
             state: SessionState::Pending,
         };
         if self.sessions.contains_key(&session.session_id) {
@@ -334,6 +581,15 @@ impl Pool {
         let session = self.sessions.get_mut(&session_id).ok_or(UNKNOWN_SESSION)?;
         if session.state != SessionState::Pending {
             return Err(NOT_PENDING);
+        }
+        if !self
+            .members
+            .values()
+            .any(|member| member.active_for(&model))
+        {
+            session.state = SessionState::Held;
+            session.held_until = None;
+            return Ok(answer("held-no-active-member", session.row()));
         }
         let chosen = self
             .members
@@ -358,7 +614,7 @@ impl Pool {
                 session.held_until = self
                     .members
                     .values()
-                    .filter(|member| member.model == model)
+                    .filter(|member| member.active_for(&model))
                     .min_by(|left, right| {
                         (left.resets_at, &left.member_id).cmp(&(right.resets_at, &right.member_id))
                     })
@@ -409,6 +665,11 @@ impl Pool {
         }
         let member = self.members.get_mut(&member_id).ok_or(UNKNOWN_MEMBER)?;
         session.state = SessionState::Ended;
+        session.ended_reason = Some(if expire {
+            SessionEndReason::Expired
+        } else {
+            SessionEndReason::Ended
+        });
         member.live -= 1;
         if let Some((tokens_spent, invocations_spent)) = spent {
             session.tokens_spent = Some(tokens_spent);
@@ -438,6 +699,18 @@ fn optional_int(input: &Value, field: &str) -> Result<Option<i64>, Refused> {
     match &input[field] {
         Value::Null => Ok(None),
         value => value.as_i64().map(Some).ok_or(BAD_INPUT),
+    }
+}
+
+/// An optional text: absent or `null` is `None`; any other value that is not a string does not
+/// read.
+fn optional_text(input: &Value, field: &str) -> Result<Option<String>, Refused> {
+    match &input[field] {
+        Value::Null => Ok(None),
+        value => value
+            .as_str()
+            .map(|text| Some(text.to_string()))
+            .ok_or(BAD_INPUT),
     }
 }
 
@@ -506,7 +779,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
         load_members(&mut state, &path)?;
     }
     for step in REFUSED_STEPS {
-        eprintln!("credential-pool: {}", step.refusal());
+        eprintln!("{}", step.record());
     }
     let pool = Mutex::new(state);
     let address = http_json::serve(&listen, move |request| route(&pool, request))?;

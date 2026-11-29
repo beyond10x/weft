@@ -109,8 +109,13 @@ impl Host {
     /// `provider_delay` before it answers, a stub local runtime, and the gateway with `--local`
     /// naming the local runtime and `gateway_args` added to its own.
     fn start(members: &[Value], provider_delay: Duration, gateway_args: &[&str]) -> Self {
+        Self::start_with(members, Stub::new(provider_delay), gateway_args)
+    }
+
+    /// [`Host::start`] with the stub provider `stub`.
+    fn start_with(members: &[Value], stub: Stub, gateway_args: &[&str]) -> Self {
         let dir = TempDir::new();
-        let stub = Arc::new(Stub::new(provider_delay));
+        let stub = Arc::new(stub);
         let served = Arc::clone(&stub);
         let provider = http_json::serve("127.0.0.1:0", move |request| served.route(request))
             .expect("the stub provider listens");
@@ -620,6 +625,352 @@ fn a_member_with_a_cap_of_one_serves_invocations_one_after_the_other() {
     }
 }
 
+/// `story:cloudspec-pin-a910c53`, Acceptance 3 (cloudspec a910c53,
+/// `story:credential-member-state`): the stub provider answers `401` for member a's credential.
+/// The gateway records it at the pool as `RecordCredentialRejected` with reason `unauthorized`:
+/// a is `Rejected` with `rejected_reason` and `rejected_at`, its session `Ended` with
+/// `ended_reason: credential_rejected` and nothing spent, its `live` 0. The invocation goes on
+/// with a new session, bound to b, and answers b's output; the next invocation is bound to b too,
+/// and `Capacity` counts b only.
+#[test]
+fn a_member_the_provider_refuses_is_rejected_and_the_call_goes_to_the_other_member() {
+    let resets = now() + 3600;
+    let before = now();
+    let host = Host::start_with(
+        &[
+            // a has the most remaining quota, so the order rule picks it first.
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, resets),
+            member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 500, resets),
+        ],
+        Stub::rejecting(&["credential-value-a"]),
+        &[],
+    );
+
+    let (status, first) = host.invoke("m", "1", "hello there");
+    assert_eq!(status, 200, "invoke: {first}");
+    assert_eq!(first["output"], "echo:hello there", "{first}");
+    assert_eq!(first["member_id"], "b", "{first}");
+    assert_eq!(
+        host.credentials_seen(),
+        vec!["credential-value-a", "credential-value-b"]
+    );
+    let a = host.member("a");
+    assert_eq!(a["state"], "Rejected", "{a}");
+    assert_eq!(a["rejected_reason"], "unauthorized", "{a}");
+    assert!(
+        a["rejected_at"].as_i64().is_some_and(|at| at >= before),
+        "{a}"
+    );
+    assert_eq!(a["live"], 0, "{a}");
+    assert_eq!(a["remaining"], 900, "{a}");
+    let sessions = host.sessions();
+    let rejected: Vec<&Value> = sessions
+        .iter()
+        .filter(|row| row["member_id"] == "a")
+        .collect();
+    assert_eq!(rejected.len(), 1, "{sessions:?}");
+    assert_eq!(rejected[0]["state"], "Ended", "{}", rejected[0]);
+    assert_eq!(
+        rejected[0]["ended_reason"], "credential_rejected",
+        "{}",
+        rejected[0]
+    );
+    assert_eq!(rejected[0]["tokens_spent"], 0, "{}", rejected[0]);
+    assert_eq!(rejected[0]["invocations_spent"], 0, "{}", rejected[0]);
+    let served = host.session(first["session_id"].as_str().expect("a session id"));
+    assert_eq!(
+        (&served["member_id"], &served["ended_reason"]),
+        (&json!("b"), &json!("ended")),
+        "{served}"
+    );
+
+    let (status, second) = host.invoke("m", "1", "hello again");
+    assert_eq!(status, 200, "invoke: {second}");
+    assert_eq!(second["member_id"], "b", "{second}");
+    assert_eq!(host.credentials_seen().len(), 3, "a is not called again");
+
+    let (status, capacity) = get(&host.pool.url(), "/views/Capacity");
+    assert_eq!(status, 200, "Capacity: {capacity}");
+    assert_eq!(capacity.as_array().map(Vec::len), Some(1), "{capacity}");
+    assert_eq!(capacity[0]["model"], "m@1", "{capacity}");
+    assert_eq!(capacity[0]["members_active"], 1, "{capacity}");
+    assert_eq!(capacity[0]["cap"], 4, "{capacity}");
+
+    // The gateway's log names the rejection and the member, never the credential.
+    let log = std::fs::read_to_string(&host.gateway_log).expect("the gateway log reads");
+    assert!(
+        log.lines()
+            .any(|line| line.starts_with("credential_rejected ")
+                && line.contains("member=a")
+                && line.contains("reason=unauthorized")),
+        "{log}"
+    );
+    assert!(!log.contains("credential-value"), "{log}");
+}
+
+/// When every member of the model is refused by the provider, the invocation ends held: each
+/// member is `Rejected`, and the pool holds the last session with no reset to wait for
+/// (`held-no-active-member`), which the gateway answers `limit_exceeded` with no `held_until`.
+#[test]
+fn a_model_whose_every_member_is_refused_answers_limit_exceeded() {
+    let resets = now() + 3600;
+    let host = Host::start_with(
+        &[
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, resets),
+            member("b", "MODEL_CREDENTIAL_B", "m@1", 4, 500, resets),
+        ],
+        Stub::rejecting(&["credential-value-a", "credential-value-b"]),
+        &[],
+    );
+    let (status, refused) = host.invoke("m", "1", "hello there");
+    assert_eq!(status, 429, "{refused}");
+    assert_eq!(refused["refusal"], "limit_exceeded", "{refused}");
+    assert_eq!(refused["held_until"], Value::Null, "{refused}");
+    for id in ["a", "b"] {
+        assert_eq!(host.member(id)["state"], "Rejected", "{id}");
+    }
+    let held = host.session(refused["session_id"].as_str().expect("a session id"));
+    assert_eq!(
+        (&held["state"], &held["held_until"]),
+        (&json!("Held"), &Value::Null),
+        "{held}"
+    );
+}
+
+/// The pool's member states and commands (cloudspec a910c53, `story:credential-member-state`),
+/// in the domain's outcomes and order:
+///
+/// - `RecordCredentialRejected` moves an `Active` member `Rejected` with the reason and the time,
+///   ends its bound sessions (`credential_rejected`, nothing spent) and sets its `live` to 0;
+///   `member_not_active` for one that is not `Active`; a reason outside the enum does not read.
+/// - `BindSession` passes over a member that is not `Active`; a model with no `Active` member
+///   holds the session with no `held_until` (`held-no-active-member`).
+/// - `ReinstateMember` makes a `Rejected` member `Active` and clears both fields;
+///   `member_not_rejected` otherwise.
+/// - `RetireMember` refuses a member with a bound session (`member_has_sessions`), retires an
+///   `Active` or `Rejected` one (a rejected one keeps its reason), and refuses a retired one
+///   (`member_retired`).
+/// - `AddMember` with a `provider_id` is refused `no_such_provider`: the pool holds no provider.
+/// - `Capacity`: one row per model over its `Active` members, `free` the sum of `cap - live`,
+///   `next_reset` the earliest reset of an active member whose quota is spent, else `null`.
+#[test]
+fn the_pool_serves_member_states_their_commands_and_capacity() {
+    let now = now();
+    let host = Host::start(
+        &[
+            member("a", "MODEL_CREDENTIAL_A", "m@1", 4, 900, now + 3600),
+            member("b", "MODEL_CREDENTIAL_B", "m@1", 2, 0, now + 600),
+            member("c", "MODEL_CREDENTIAL_C", "other@1", 1, 100, now + 60),
+        ],
+        Duration::ZERO,
+        &[],
+    );
+    let pool = host.pool.url();
+    let command = |name: &str, input: Value| post(&pool, &format!("/commands/{name}"), &input);
+    let refused = |answer: (u16, Value), status: u16, code: &str| {
+        assert_eq!(
+            (answer.0, &answer.1["error"]),
+            (status, &json!(code)),
+            "{}",
+            answer.1
+        );
+    };
+    let capacity = || {
+        let (status, rows) = get(&pool, "/views/Capacity");
+        assert_eq!(status, 200, "Capacity: {rows}");
+        rows
+    };
+
+    let a = host.member("a");
+    assert_eq!(
+        (&a["state"], &a["rejected_reason"], &a["rejected_at"]),
+        (&json!("Active"), &Value::Null, &Value::Null),
+        "{a}"
+    );
+    assert_eq!(
+        capacity(),
+        json!([
+            {"model": "m@1", "members_active": 2, "live": 0, "cap": 6, "free": 6,
+             "remaining": 900, "next_reset": now + 600},
+            {"model": "other@1", "members_active": 1, "live": 0, "cap": 1, "free": 1,
+             "remaining": 100, "next_reset": null},
+        ])
+    );
+
+    // s1 is bound to a and counted, then the provider refuses a's credential.
+    host.bind_at_the_pool("s1", "m@1");
+    assert_eq!(host.member("a")["live"], 1);
+    refused(
+        command(
+            "RecordCredentialRejected",
+            json!({"member_id": "a", "reason": "lost", "at": now}),
+        ),
+        400,
+        "bad_input",
+    );
+    let (status, rejected) = command(
+        "RecordCredentialRejected",
+        json!({"member_id": "a", "reason": "expired", "at": now}),
+    );
+    assert_eq!(
+        (status, &rejected["outcome"]),
+        (200, &json!("rejected")),
+        "{rejected}"
+    );
+    let a = host.member("a");
+    assert_eq!(
+        (
+            &a["state"],
+            &a["rejected_reason"],
+            &a["rejected_at"],
+            &a["live"]
+        ),
+        (
+            &json!("Rejected"),
+            &json!("expired"),
+            &json!(now),
+            &json!(0)
+        ),
+        "{a}"
+    );
+    let s1 = host.session("s1");
+    assert_eq!(
+        (
+            &s1["state"],
+            &s1["ended_reason"],
+            &s1["tokens_spent"],
+            &s1["invocations_spent"]
+        ),
+        (
+            &json!("Ended"),
+            &json!("credential_rejected"),
+            &json!(0),
+            &json!(0)
+        ),
+        "{s1}"
+    );
+    refused(
+        command(
+            "RecordCredentialRejected",
+            json!({"member_id": "a", "reason": "revoked", "at": now}),
+        ),
+        409,
+        "member_not_active",
+    );
+    refused(
+        command(
+            "RecordCredentialRejected",
+            json!({"member_id": "nope", "reason": "revoked", "at": now}),
+        ),
+        404,
+        "unknown_member",
+    );
+    assert_eq!(capacity()[0]["members_active"], 1);
+
+    // a is passed over: b qualifies only after its window reset, so s2 is held until b's reset.
+    command("OpenSession", json!({"session_id": "s2", "model": "m@1"}));
+    let (_, held) = command(
+        "BindSession",
+        json!({"session_id": "s2", "model": "m@1", "used_at": now}),
+    );
+    assert_eq!(held["outcome"], "held", "{held}");
+    assert_eq!(held["row"]["held_until"], now + 600, "{held}");
+
+    // c rejected too: other@1 has no Active member, so a session is held with no reset to wait
+    // for, and the model has no Capacity row.
+    command(
+        "RecordCredentialRejected",
+        json!({"member_id": "c", "reason": "unauthorized", "at": now}),
+    );
+    command(
+        "OpenSession",
+        json!({"session_id": "s3", "model": "other@1"}),
+    );
+    let (_, held) = command(
+        "BindSession",
+        json!({"session_id": "s3", "model": "other@1", "used_at": now}),
+    );
+    assert_eq!(held["outcome"], "held-no-active-member", "{held}");
+    assert_eq!(held["row"]["state"], "Held", "{held}");
+    assert_eq!(held["row"]["held_until"], Value::Null, "{held}");
+    let models: Vec<Value> = capacity()
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|row| row["model"].clone())
+        .collect();
+    assert_eq!(models, [json!("m@1")]);
+
+    // Reinstated, a takes sessions again.
+    refused(
+        command("ReinstateMember", json!({"member_id": "b"})),
+        409,
+        "member_not_rejected",
+    );
+    let (status, reinstated) = command("ReinstateMember", json!({"member_id": "a"}));
+    assert_eq!(
+        (status, &reinstated["outcome"]),
+        (200, &json!("reinstated")),
+        "{reinstated}"
+    );
+    let a = host.member("a");
+    assert_eq!(
+        (&a["state"], &a["rejected_reason"], &a["rejected_at"]),
+        (&json!("Active"), &Value::Null, &Value::Null),
+        "{a}"
+    );
+    let bound = host.bind_at_the_pool("s4", "m@1");
+    assert_eq!(bound["row"]["member_id"], "a", "{bound}");
+    assert_eq!(
+        capacity()[0],
+        json!({"model": "m@1", "members_active": 2, "live": 1, "cap": 6, "free": 5,
+               "remaining": 900, "next_reset": now + 600})
+    );
+
+    // Retire: refused while a session is bound to the member, then retired; a rejected member
+    // keeps its reason; a retired one is refused.
+    refused(
+        command("RetireMember", json!({"member_id": "a"})),
+        409,
+        "member_has_sessions",
+    );
+    let (status, retired) = command("RetireMember", json!({"member_id": "c"}));
+    assert_eq!(
+        (status, &retired["outcome"]),
+        (200, &json!("retired")),
+        "{retired}"
+    );
+    let c = host.member("c");
+    assert_eq!(
+        (&c["state"], &c["rejected_reason"]),
+        (&json!("Retired"), &json!("unauthorized")),
+        "{c}"
+    );
+    refused(
+        command("RetireMember", json!({"member_id": "c"})),
+        409,
+        "member_retired",
+    );
+    refused(
+        command("ReinstateMember", json!({"member_id": "c"})),
+        409,
+        "member_not_rejected",
+    );
+
+    // A member a provider contributes: the pool holds no provider, so none is Ready.
+    let mut contributed = member("d", "MODEL_CREDENTIAL_A", "m@1", 1, 10, now + 60);
+    contributed["provider_id"] = json!("00000000-0000-0000-0000-000000000001");
+    refused(command("AddMember", contributed), 404, "no_such_provider");
+    let mut plain = member("e", "MODEL_CREDENTIAL_A", "m@1", 1, 10, now + 60);
+    plain["provider_id"] = Value::Null;
+    let (status, added) = command("AddMember", plain);
+    assert_eq!(
+        (status, &added["outcome"], &added["row"]["state"]),
+        (200, &json!("added"), &json!("Active")),
+        "{added}"
+    );
+}
+
 /// The pool's `EndSession` and `ExpireSession` (cloudspec 25a0a68, unit session-end): ending a
 /// bound session in the name of its member moves it to `Ended`, lowers the member's `live` by one
 /// and its `remaining` by the tokens spent, and records what it spent; a session that is not
@@ -741,6 +1092,7 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
     let s2 = host.session("s2");
     assert_eq!(s2["state"], "Ended", "{s2}");
     assert_eq!(s2["tokens_spent"], Value::Null, "{s2}");
+    assert_eq!(s2["ended_reason"], "expired", "{s2}");
 
     // s1 ends in a's name: live down by one, remaining down by the tokens spent.
     let (status, ended) = command("EndSession", end("s1", "a", 300, 4));
@@ -760,6 +1112,7 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
     assert_eq!(s1["tokens_spent"], 300, "{s1}");
     assert_eq!(s1["invocations_spent"], 4, "{s1}");
     assert_eq!(s1["used_at"], now, "{s1}");
+    assert_eq!(s1["ended_reason"], "ended", "{s1}");
     // An ended session is not bound any more, and is not bound again.
     refused(command("EndSession", end("s1", "a", 300, 4)), "not_bound");
     refused(
@@ -802,12 +1155,13 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
 
 /// cloudspec 74a1185 (`story:level-steps`) gives component `credential-pool` a level step,
 /// `weft.credentials.PendingSessions` -> `weft.credentials.BindSession` as `weft.actors.Instance`
-/// every `PT1S`. The pool runs no level step: it refuses this one by name, as the ESS generators
-/// of 0.99.18 refuse a step (`step_loop_deferred`, with its form, component, command and actor),
-/// on its standard error before it listens; a `Pending` session stays `Pending` until a caller
-/// sends `BindSession`.
+/// every `PT1S`. The pool runs no level step. Since cloudspec a910c53
+/// (`story:step-refusal-record`) it writes the record of the refused step on its standard error
+/// before it listens: one `cloudspec-step-refusal/1` JSON line that validates against the vendored
+/// schema, with reason `step_loop_deferred`, and no other line names the step. A `Pending` session
+/// stays `Pending` until a caller sends `BindSession`.
 #[test]
-fn the_pool_refuses_the_level_step_of_credential_pool_by_name() {
+fn the_pool_writes_the_record_of_its_refused_level_step() {
     let dir = TempDir::new();
     let log = dir.path().join("pool.log");
     let pool = Program::start(
@@ -817,12 +1171,39 @@ fn the_pool_refuses_the_level_step_of_credential_pool_by_name() {
         log.clone(),
     );
     let text = std::fs::read_to_string(&log).expect("the pool's log reads");
-    let refusal = "credential-pool: refused step_loop_deferred: form level, component \
-                   credential-pool, view weft.credentials.PendingSessions, command \
-                   weft.credentials.BindSession, actor weft.actors.Instance, every PT1S";
+    let records: Vec<Value> = text
+        .lines()
+        .filter(|line| line.starts_with('{'))
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
+        .collect();
+    assert_eq!(records.len(), 1, "one record per refused step in {text:?}");
+    let schema = crate::step_refusal::schema();
+    assert_eq!(
+        crate::step_refusal::errors(&schema, &records[0]),
+        Vec::<String>::new(),
+        "{}",
+        records[0]
+    );
+    assert_eq!(
+        records[0],
+        json!({
+            "format": "cloudspec-step-refusal/1", "component": "credential-pool",
+            "view": "weft.credentials.PendingSessions",
+            "command": "weft.credentials.BindSession", "actor": "weft.actors.Instance",
+            "every": "PT1S", "reason": "step_loop_deferred",
+        })
+    );
+    let line = "{\"format\":\"cloudspec-step-refusal/1\",\"component\":\"credential-pool\",\
+                \"view\":\"weft.credentials.PendingSessions\",\
+                \"command\":\"weft.credentials.BindSession\",\"actor\":\"weft.actors.Instance\",\
+                \"every\":\"PT1S\",\"reason\":\"step_loop_deferred\"}";
     assert!(
-        text.lines().any(|line| line == refusal),
-        "no refusal line in {text:?}"
+        text.lines().any(|candidate| candidate == line),
+        "the record is written as cloudspec's example line: {text:?}"
+    );
+    assert!(
+        !text.contains("refused step_loop_deferred"),
+        "the old refusal line is gone: {text:?}"
     );
     let base = pool.url();
     post(

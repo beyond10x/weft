@@ -14,14 +14,19 @@ pool:
   address: http://127.0.0.1:8401
   answers:
     /views/Members:
-      - {member_id: member-a, secret: MODEL_CREDENTIAL_A, model: assistant-large@2, live: 2, cap: 4, remaining: 812400, resets_at: 4070908800}
-      - {member_id: member-b, secret: MODEL_CREDENTIAL_B, model: assistant-large@2, live: 0, cap: 4, remaining: 0, resets_at: 4070912400}
-      - {member_id: member-c, secret: MODEL_CREDENTIAL_C, model: assistant-mini@2, live: 1, cap: 1, remaining: 95000, resets_at: 4070908800}
+      - {member_id: member-a, secret: MODEL_CREDENTIAL_A, model: assistant-large@2, state: Active, live: 2, cap: 4, remaining: 812400, resets_at: 4070908800, rejected_reason: null, rejected_at: null}
+      - {member_id: member-b, secret: MODEL_CREDENTIAL_B, model: assistant-large@2, state: Active, live: 0, cap: 4, remaining: 0, resets_at: 4070912400, rejected_reason: null, rejected_at: null}
+      - {member_id: member-c, secret: MODEL_CREDENTIAL_C, model: assistant-mini@2, state: Active, live: 1, cap: 1, remaining: 95000, resets_at: 4070908800, rejected_reason: null, rejected_at: null}
+      - {member_id: member-d, secret: MODEL_CREDENTIAL_D, model: assistant-mini@2, state: Rejected, live: 0, cap: 2, remaining: 40000, resets_at: 4070908800, rejected_reason: unauthorized, rejected_at: 1795934000}
     /views/Sessions:
-      - {session_id: session-0001, model: assistant-large@2, member_id: member-a, held_until: null, used_at: 1795935600, tokens_spent: null, invocations_spent: null, state: Bound}
-      - {session_id: session-0002, model: assistant-large@2, member_id: member-a, held_until: null, used_at: 1795932000, tokens_spent: 1840, invocations_spent: 1, state: Ended}
-      - {session_id: session-0003, model: assistant-large@2, member_id: member-b, held_until: null, used_at: 1795925000, tokens_spent: null, invocations_spent: null, state: Ended}
-      - {session_id: session-0004, model: assistant-large@2, member_id: null, held_until: 4070912400, used_at: null, tokens_spent: null, invocations_spent: null, state: Held}
+      - {session_id: session-0001, model: assistant-large@2, member_id: member-a, held_until: null, used_at: 1795935600, tokens_spent: null, invocations_spent: null, ended_reason: null, state: Bound}
+      - {session_id: session-0002, model: assistant-large@2, member_id: member-a, held_until: null, used_at: 1795932000, tokens_spent: 1840, invocations_spent: 1, ended_reason: ended, state: Ended}
+      - {session_id: session-0003, model: assistant-large@2, member_id: member-b, held_until: null, used_at: 1795925000, tokens_spent: null, invocations_spent: null, ended_reason: expired, state: Ended}
+      - {session_id: session-0004, model: assistant-large@2, member_id: null, held_until: 4070912400, used_at: null, tokens_spent: null, invocations_spent: null, ended_reason: null, state: Held}
+      - {session_id: session-0005, model: assistant-mini@2, member_id: member-d, held_until: null, used_at: 1795933000, tokens_spent: 0, invocations_spent: 0, ended_reason: credential_rejected, state: Ended}
+    /views/Capacity:
+      - {model: assistant-large@2, members_active: 2, live: 2, cap: 8, free: 6, remaining: 812400, next_reset: 4070912400}
+      - {model: assistant-mini@2, members_active: 1, live: 1, cap: 1, free: 0, remaining: 95000, next_reset: null}
 control:
   answers:
     /providers:

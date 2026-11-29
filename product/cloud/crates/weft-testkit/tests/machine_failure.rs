@@ -144,12 +144,13 @@ fn a_failed_machine_takes_its_node_gone_and_refuses_its_pools_scale_request() {
     assert_eq!(other.state, ScaleRequestState::Requested);
 }
 
-/// The level step reads the pool, not the event (cloudspec 74a1185, `story:level-steps`): a scale
-/// request open for a pool that holds a machine failure is refused on the next tick, as the
-/// ControlPlane, with the pool's reason, whether it asks for more nodes or fewer; a request of a
-/// pool with no machine failure stays `Requested`, and a second tick sends nothing.
+/// The level step reads the pool, not the event (cloudspec 74a1185, `story:level-steps`): a
+/// scale-up open for a pool that holds a machine failure is refused on the next tick, as the
+/// ControlPlane, with the pool's reason. A scale-down of that pool makes no machine and is not
+/// refused (cloudspec a910c53, `story:step-refusal-record`: the view lists direction `Up` only);
+/// a request of a pool with no machine failure stays `Requested`, and a second tick sends nothing.
 #[test]
-fn a_tick_refuses_each_open_scale_request_of_a_pool_that_holds_a_machine_failure() {
+fn a_tick_refuses_each_open_scale_up_of_a_pool_that_holds_a_machine_failure() {
     let cloud_id = CloudId(Uuid(mint()));
     let failed_pool = NodePoolId(Uuid(mint()));
     let healthy_pool = NodePoolId(Uuid(mint()));
@@ -171,14 +172,17 @@ fn a_tick_refuses_each_open_scale_request_of_a_pool_that_holds_a_machine_failure
     let seq = host.last_seq();
     host.host().tick();
     let ports = host.ports();
-    for scale_id in [&up, &down] {
-        let row = ScaleRequestStorage::get(&ports, scale_id).expect("the scale request");
-        assert_eq!(
-            (row.state, row.data.detail.as_deref()),
-            (ScaleRequestState::Refused, Some("QuotaExceeded")),
-            "{scale_id:?}"
-        );
-    }
+    let row = ScaleRequestStorage::get(&ports, &up).expect("the scale-up");
+    assert_eq!(
+        (row.state, row.data.detail.as_deref()),
+        (ScaleRequestState::Refused, Some("QuotaExceeded"))
+    );
+    let kept_down = ScaleRequestStorage::get(&ports, &down).expect("the scale-down");
+    assert_eq!(
+        (kept_down.state, kept_down.data.detail.as_deref()),
+        (ScaleRequestState::Requested, None),
+        "a scale-down of a pool with a machine failure is not refused"
+    );
     let kept = ScaleRequestStorage::get(&ports, &healthy).expect("the healthy pool's request");
     assert_eq!(kept.state, ScaleRequestState::Requested);
     let sent: Vec<_> = host
@@ -189,7 +193,7 @@ fn a_tick_refuses_each_open_scale_request_of_a_pool_that_holds_a_machine_failure
                 && line["operation"] == json!("weft.scheduling.RecordScaleRefused")
         })
         .collect();
-    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(
         sent.iter()
             .all(|line| line["actor"] == json!("weft.actors.ControlPlane")),

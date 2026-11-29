@@ -1008,10 +1008,13 @@ views:
   # (weft.infrastructure.NodePool machine_failure), with the reason the provider gave. The
   # level step of the control component (blocks/components.yaml) runs RecordScaleRefused once per
   # row; a refused request leaves the view, so the rounds end.
+  # story:step-refusal-record: only a scale-up (direction Up, set by RequestScaleUp) asks the pool
+  # for a machine. A scale-down (RequestScaleDown) gives a node back and makes no machine, so a
+  # machine failure of its pool does not refuse it and it is not a row here.
   - name: weft.scheduling.ScaleRequestsOfFailedPools
     source: weft.scheduling.ScaleRequest
     consistency: read_your_writes
-    filter: {all: [state == Requested, defined(node_pool_id.machine_failure)]}
+    filter: {all: [state == Requested, direction == Up, defined(node_pool_id.machine_failure)]}
     fields:
       - {name: scale_id, type: weft.shared.ScaleRequestId}
       - {name: node_pool_id, type: weft.shared.NodePoolId}

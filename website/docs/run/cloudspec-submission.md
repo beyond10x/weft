@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/74a11855f116806a55bf8cade68f75a597fabf0a/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/a910c53a616c022815abfec2ca0075406b4c43b7/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -91,10 +91,14 @@ The coverage can also refuse one member of a process part and map the rest. A st
 `kill: main` is refused as the member `stop.kill` (`weft_stop_unsupported`). Its grace maps, and
 weft kills the whole group. A check other than a `ready` check of kind `exec` is refused as
 `weft_check_unsupported`. A field that needs a runtime port weft does not serve is refused with
-the rule `port_not_served`, which names the port, such as `images` or `secret-store`.
+the rule `port_not_served`, which names the port, such as `images` or `secret-store`. A need on a
+contract that no part provides, such as a model endpoint, takes the port `managed-services`: the
+binding names its player in `needs.<contract>.<name>.engine`, a built-in service of weft
+(`weft.credential-pool`, `weft.model-gateway`) or an engine. A need whose player no binding names is
+refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/74a11855f116806a55bf8cade68f75a597fabf0a/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/a910c53a616c022815abfec2ca0075406b4c43b7/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -104,14 +108,14 @@ exits 1 and still writes the file.
 holds six submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `74a1185`, which writes `cloudspec-architecture/2`.
+`CLOUDSPEC_REV` are at cloudspec `a910c53`, which writes `cloudspec-architecture/2`.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
 | `snippet.submission.json` | `hello`: one scope and one snippet part, no binding | 4 mapped, 0 mapped with loss, 0 refused | accepts it; runs the snippet `hello` to a `Succeeded` Job |
 | `process.submission.json` | `process`: three process parts on a host and a pool, no binding | 46 mapped, 2 mapped with loss, 0 refused | accepts it; applies three `Daemon` workloads with their ports, links, border and egress |
 | `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 0 mapped with loss, 15 refused (the service, the agent, a port, secrets, and their image, package, environment and secret files as `port_not_served`) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
-| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 34 refused (services, agents, network paths, secrets, a volume, and fields as `port_not_served`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
+| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 34 refused (services, agents, network paths, secrets, a volume, fields as `port_not_served`, and the gateway's model endpoint need as `contract_unbound`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
 | `host-daemon.submission.json` | `host-daemon`: three process parts on a host and a pool, no binding | 32 mapped, 2 mapped with loss, 7 refused (an `http` ready check, a process of shape job, a process run as another user, the links to it) | accepts it; applies `pool-daemon` as a `Daemon` workload with its volumes, ports and links, without its `http` check |
 | `model-gateway-host.submission.json` | `model-gateway-host`: three process parts on a host (gateway, local model runtime, pool), with a binding that names their commands | 25 mapped, 0 mapped with loss, 0 refused (the three commands, the pool's environment file and the variable `MODELS_DIR` of `local-models` from the binding) | accepts it; applies `gateway`, `local-models` and `pool` as `Daemon` workloads, each with the command of the binding, its environment, its environment files and its port, and the gateway's egress; the optional GPU of `local-models` becomes no claim |
 

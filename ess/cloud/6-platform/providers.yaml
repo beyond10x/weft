@@ -1,0 +1,188 @@
+# Providers (story:providers-register): a source of machines, hosted offerings or credentials that
+# an operator activates at run time with a secret, never written into the specification. The
+# provider names its secret by name (weft.secrets, layer 6), never a value. What it contributes
+# appears where architectures use it: the services layer holds its offerings and the credential
+# pool its members; each of those names the provider by `weft.shared.ProviderId` and checks here
+# that it is Ready and contributes that kind (layer rule: the higher block holds the identifier).
+# OPEN: `machines` is declared and contributes nothing yet; the placements and node pools a
+# provider of machines contributes are story:providers-contribute.
+domain: weft.providers
+
+summary: >-
+  Providers an operator activates at run time: each names what it contributes (machines, hosted
+  offerings, credentials) and the secret it authenticates with, by name. A provider is Registered
+  until the runtime verifies that its credential works, then Ready; Failing, with the reason, when
+  the credential stops working, and Ready again once verified; Retired, with the reason, by the
+  operator. Only a Ready provider contributes, and only what it names.
+
+naming:
+  wire: providers
+  display: Providers
+
+types:
+  - name: weft.providers.Contribution
+    kind: enum
+    variants: [machines, offerings, credentials]
+
+entities:
+  - name: weft.providers.Provider
+    naming:
+      summary: A source of machines, hosted offerings or credentials, activated with a secret.
+    identity:
+      name: provider_id
+      type: weft.shared.ProviderId
+    fields:
+      - name: name
+        type: String
+      - name: contributes
+        type: List<weft.providers.Contribution>
+        summary: What the provider contributes; never empty.
+      - name: secret
+        type: weft.secrets.SecretName
+        summary: The secret the provider authenticates with, by name; the provider never holds its value.
+      - name: reason
+        type: Optional<String>
+        summary: Why the provider is Failing or Retired; cleared when it is verified again.
+    lifecycle:
+      initial: Registered
+      states: [Registered, Ready, Failing, Retired]
+      terminal: [Retired]
+      transitions:
+        - {name: verify, from: [Registered, Failing], to: Ready}
+        - {name: fail, from: [Ready], to: Failing}
+        - {name: retire, from: [Registered, Ready, Failing], to: Retired}
+
+errors:
+  - name: weft.providers.NoContribution
+    summary: The provider names nothing it contributes, and it was not registered.
+  - name: weft.providers.NoSuchProvider
+    summary: The named provider was never registered, and nothing changed.
+  - name: weft.providers.NotVerifiable
+    summary: The provider is Ready or Retired, so it is not verified, and nothing changed.
+  - name: weft.providers.NotReady
+    summary: The provider is not Ready, so no failure is recorded, and nothing changed.
+  - name: weft.providers.AlreadyRetired
+    summary: The provider is retired already, and nothing changed.
+  - name: weft.providers.ProviderNotReady
+    summary: The named provider is not Ready, so it contributes nothing, and nothing changed.
+  - name: weft.providers.NotContributed
+    summary: The named provider does not contribute this kind, and nothing changed.
+
+events:
+  - name: weft.providers.ProviderRegistered
+    fields:
+      - {name: provider_id, type: weft.shared.ProviderId}
+  - name: weft.providers.ProviderVerified
+    fields:
+      - {name: provider_id, type: weft.shared.ProviderId}
+  - name: weft.providers.ProviderFailing
+    fields:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: reason, type: String}
+  - name: weft.providers.ProviderRetired
+    fields:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: reason, type: String}
+
+views:
+  - name: weft.providers.Providers
+    source: weft.providers.Provider
+    consistency: read_your_writes
+    fields:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: name, type: String}
+      - {name: contributes, type: List<weft.providers.Contribution>}
+      - {name: secret, type: weft.secrets.SecretName}
+      - {name: reason, type: Optional<String>}
+      - {name: state, type: weft.providers.Provider.State}
+
+commands:
+  - name: weft.providers.RegisterProvider
+    naming:
+      display: Register a provider
+    input:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: name, type: String}
+      - {name: contributes, type: List<weft.providers.Contribution>}
+      - {name: secret, type: weft.secrets.SecretName}
+    outcomes:
+      - name: no-contribution
+        when: input.contributes.count == 0
+        error: weft.providers.NoContribution
+      - name: registered
+        creates: weft.providers.Provider
+        instance: provider_id
+        sets:
+          name: input.name
+          contributes: input.contributes
+          secret: input.secret
+        emits: [weft.providers.ProviderRegistered]
+        payload:
+          weft.providers.ProviderRegistered: {provider_id: input.provider_id}
+
+  # The runtime reports that the provider's credential works: it tried the secret against the
+  # provider. A Failing provider is verified the same way and its reason is cleared.
+  - name: weft.providers.VerifyProvider
+    naming:
+      display: Verify a provider
+    input:
+      - {name: provider_id, type: weft.shared.ProviderId}
+    outcomes:
+      - name: no-such-provider
+        unknown_instance: true
+        error: weft.providers.NoSuchProvider
+      - name: verified
+        moves: weft.providers.Provider.verify
+        instance: provider_id
+        sets:
+          reason: {cleared: true}
+        emits: [weft.providers.ProviderVerified]
+        payload:
+          weft.providers.ProviderVerified: {provider_id: input.provider_id}
+      - {name: not-verifiable, wrong_state: true, error: weft.providers.NotVerifiable}
+
+  - name: weft.providers.RecordProviderFailing
+    naming:
+      display: Record that a provider fails
+    input:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: reason, type: String}
+    outcomes:
+      - name: no-such-provider
+        unknown_instance: true
+        error: weft.providers.NoSuchProvider
+      - name: failing
+        moves: weft.providers.Provider.fail
+        instance: provider_id
+        sets:
+          reason: input.reason
+        emits: [weft.providers.ProviderFailing]
+        payload:
+          weft.providers.ProviderFailing: {provider_id: input.provider_id, reason: input.reason}
+      - {name: not-ready, wrong_state: true, error: weft.providers.NotReady}
+
+  # OPEN: retiring a provider does not retire what it contributed. Its credential pool members
+  # and its offerings are rows of layer 8, and a command of this layer names nothing above it
+  # (layer rule), so one command cannot move them. The credential pool retires a member with its
+  # own RetireMember, which may read this row; nothing runs it for the members of a Retired
+  # provider yet. The services layer retires its offerings by a command of its own layer that
+  # reads this row.
+  - name: weft.providers.RetireProvider
+    naming:
+      display: Retire a provider
+    input:
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: reason, type: String}
+    outcomes:
+      - name: no-such-provider
+        unknown_instance: true
+        error: weft.providers.NoSuchProvider
+      - name: retired
+        moves: weft.providers.Provider.retire
+        instance: provider_id
+        sets:
+          reason: input.reason
+        emits: [weft.providers.ProviderRetired]
+        payload:
+          weft.providers.ProviderRetired: {provider_id: input.provider_id, reason: input.reason}
+      - {name: already-retired, wrong_state: true, error: weft.providers.AlreadyRetired}

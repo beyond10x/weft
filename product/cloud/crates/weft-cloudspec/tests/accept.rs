@@ -95,13 +95,24 @@ fn workstation_is_accepted_with_its_split_binding() {
             ("parts.operator.secrets", "secret-store"),
             ("parts.worker.secrets", "secret-store"),
             ("parts.core.secrets", "secret-store"),
-            ("parts.gateway.needs", "managed-services"),
         ]
     );
     assert_inside_refused_parts(&s);
+    // Since cloudspec a910c53 (`story:weft-managed-services`) generate weft serves the port
+    // managed-services: the gateway's need on model_endpoint, which no part provides and whose
+    // player the split binding does not name, is refused by name as contract_unbound.
+    let steps = s.coverage()["steps"].as_array().expect("coverage.steps");
+    let unbound: Vec<&str> = steps.last().expect("a coverage step")["entries"]
+        .as_array()
+        .expect("coverage entries")
+        .iter()
+        .filter(|entry| entry["rule"] == "contract_unbound")
+        .filter_map(|entry| entry["object"].as_str())
+        .collect();
+    assert_eq!(unbound, ["parts.gateway.needs[0]"]);
     assert_eq!(
         s.source_digest(),
-        "sha256:6450fb9f88afbb5206c8f8facef5b8f1af7df29f444916e69812efe3970efac8"
+        "sha256:00b517c5e367b21366a2d1d2b40ebc152d626a19c8bd6554f2e8e7a1974b025a"
     );
 }
 
