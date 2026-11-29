@@ -25,10 +25,12 @@
 #              --cgroup-root. Ready when GET /v1/machine publishes the exec floor.
 #           5. The control host as unit weft-local-control on 127.0.0.1:$WEFT_LOCAL_PORT,
 #              placement Hosts, over the state file weft.db, with its secret store (the backend
-#              ClusterStore: an encrypted file and its key of mode 0600 in secrets/) and, once
-#              tenant.env names the account's scope, --secret-scope of that scope: the providers'
-#              secrets are read there. A control host started before the scope existed reads
-#              them after down and up.
+#              ClusterStore: an encrypted file and its key of mode 0600 in secrets/), the
+#              providers of deploy/local/providers.json (copied to providers.json in the state
+#              directory on every up, which the control host reads again every second;
+#              --providers) and, once tenant.env names the account's scope, --secret-scope of that
+#              scope: the providers' secrets are read there. A control host started before the
+#              scope existed reads them after down and up.
 #           6. On a new state file, the operator steps of weft-testkit's steps.rs as
 #              ClusterOperator: CreateCloud, ConfigureCloud, DeclareZone z1,
 #              DefinePriorityClass, CreateNodePool, ProvisionPoolNode of the node named
@@ -52,7 +54,10 @@
 #   status  Prints each unit's state, the control host's address, the addresses of the gateway and
 #           the pool of model-gateway-host, the environment of a console that reads all three
 #           (WEFT_CONTROL_URL, WEFT_GATEWAY_URL, WEFT_POOL_URL; website/docs/run/consoles.md),
-#           and the nodes of GET /weft/views/Nodes. Exits 0 when the four units run and the
+#           the nodes of GET /weft/views/Nodes and, when the control host answers, each provider
+#           of GET /weft/providers (as ClusterOperator) with its state, its reason and its
+#           secret's name, and each member of a provider with its state, its reason and its
+#           secret's name; names only, never a value. Exits 0 when the four units run and the
 #           control host answers, else 3.
 #   apply   <architecture> is a path in cloudspec's tree at weft's pinned CLOUDSPEC_REV
 #           (Taskfile.yml), such as architectures/model-gateway-host.yaml; <binding> a binding
@@ -81,24 +86,44 @@
 #              process artifact, the runtime process (isolation None), the resource class egress.
 #              Each identity is written to tenant.env as it is made, and a step whose identity is
 #              there is not sent again.
-#           6. POST /cloudspec/submissions?formation_id=..., PlanFromSource, RecordPlanResult as
+#           6. Once (tenant.env, trust_domain_id): CreateTrustDomain weft.local of the cloud as
+#              ClusterOperator, under which the control host issues the identity document of a
+#              start that gets secrets. "cluster-has-trust-domain" counts as done.
+#           7. When a file of the binding's stem is <stem>.members.json (the members of the
+#              credential pool): each member's secret, a DNS label, is made in the account's
+#              scope without a value when the scope has none of that name (CreateSecret, backend
+#              cluster-store) and granted once to the part $secret_reader, the part that calls the
+#              provider with a member's credential, as an EnvVar named by the secret in upper snake
+#              case (model-credential-a is MODEL_CREDENTIAL_A, the variable model-gateway reads;
+#              GrantSecret, pin Latest), before the part starts. Each secret and grant identity is
+#              written to tenant.env (secret_<name>, grant_<name>, - as _) and not sent again. Then
+#              the first environment file of that part (the architecture's, with ${home} as $HOME)
+#              must not exist: weft writes the granted values into a file it makes, mode 0600, for
+#              each start, and removes it after; an existing file is refused (exit 1) and named.
+#           8. POST /cloudspec/submissions?formation_id=..., PlanFromSource, RecordPlanResult as
 #              the ReleaseController, POST /cloudspec/plans/<plan>/apply. Not when the newest
 #              release of the environment is Applying, Live or Planned and runs a source of the
-#              same digest: its parts are read from its steps, since an apply of the same file
-#              would replace that release with an equal one and start every part again. A changed
-#              submission is applied: weft replaces the release the environment runs, retiring its
-#              workloads and stopping their instances, and each retired workload is printed.
-#           7. Prints each workload part as started (its instance runs on the node) or refused,
+#              same digest, and the Enabled versions of the granted secrets (ids only, from GET
+#              /weft/views/SecretVersions) are those of the last apply (apply/<name>.versions):
+#              its parts are read from its steps, since an apply of the same file would replace
+#              that release with an equal one and start every part again. A value entered since
+#              the last apply applies the same file again, so the part granted it starts again
+#              and gets it. A changed submission is applied: weft replaces the release the
+#              environment runs, retiring its workloads and stopping their instances, and each
+#              retired workload is printed.
+#           9. Prints each workload part as started (its instance runs on the node) or refused,
 #              by name: a part the coverage refuses, a refused apply, an instance that failed or
 #              was declared unschedulable. A part that did neither within $part_limit s is
 #              printed as not started.
-#           8. When the architecture is model-gateway-host: GET /models of the gateway on
+#          10. When the architecture is model-gateway-host: GET /models of the gateway on
 #              127.0.0.1:8400, then one POST /invoke with each model it lists, and each answer.
 #   secret  <name> is a secret name (a DNS label). Prints the one command the operator runs to
 #           enter its value: bin/weft secret set <name> --control <url> --scope <the scope of
 #           tenant.env>. That command reads the value from standard input (no echo on a
-#           terminal), sends AddSecretVersion and prints the name and version only. This script
-#           never reads, writes or prints a value. Exits 1 before apply made the scope.
+#           terminal), sends AddSecretVersion and prints the name and version only. A provider
+#           reads it at once; a member's secret reaches the part granted it at the next apply.
+#           This script never reads, writes or prints a value. Exits 1 before apply made the
+#           scope.
 #
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
@@ -192,6 +217,9 @@ node_name=workstation
 programs="weft weft-agent credential-pool model-gateway model-provider-stub"
 cloudspec_url=${CLOUDSPEC_URL:-https://github.com/beyond10x/cloudspec}
 part_limit=120
+# The part granted the secrets of a members file: the one that calls the provider with a member's
+# credential (cloudspec's model-gateway-host gives it the environment file and the egress).
+secret_reader=gateway
 
 version=0.29.0
 asset=substrate-daemon-$version-x86_64-unknown-linux-musl
@@ -241,11 +269,30 @@ status() {
   if nodes=$(curl -fsS --max-time 5 "$url/weft/views/Nodes" 2> /dev/null); then
     echo "nodes (GET $url/weft/views/Nodes):"
     print_nodes "$nodes" | sed 's/^/  /'
+    if providers=$(curl -fsS --max-time 5 -H "$operator" "$url/weft/providers" 2> /dev/null); then
+      echo "providers (GET $url/weft/providers):"
+      print_providers "$providers" | sed 's/^/  /'
+    fi
   else
     echo "control host: $url does not answer"
     code=3
   fi
   return "$code"
+}
+
+# Each provider of a GET /weft/providers body, one line with its state, reason and secret's name,
+# then a line for each of its members; the body as it came when jq is missing. The route names no
+# value.
+print_providers() {
+  if command -v jq > /dev/null 2>&1; then
+    printf '%s\n' "$1" | jq -r '
+      def said: "\(.state)\(if .reason then ", " + .reason else "" end)";
+      .rows[] | "provider \(.name) (\(.adapter)): \(said)\(if .secret then ", secret " + .secret else "" end)",
+        (.members[]? | "  member \(.member_id): \(said), secret \(.secret)")' 2> /dev/null ||
+      printf '%s\n' "$1"
+  else
+    printf '%s\n' "$1"
+  fi
 }
 
 journal() {
@@ -407,7 +454,8 @@ start_control() {
     say "the operator steps of $dir/weft.db did not finish; moved it to $aside"
   fi
   [ -f "$dir/weft.db" ] || rm -f "$dir/node.env" "$dir/tenant.env"
-  set -- --secret-store "$dir/secrets"
+  providers_file
+  set -- --secret-store "$dir/secrets" --providers "$dir/providers.json"
   scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null)
   [ -z "$scope" ] || set -- "$@" --secret-scope "$scope"
   systemd-run --user --quiet --collect --unit weft-local-control \
@@ -424,6 +472,14 @@ start_control() {
     sleep 0.1
   done
   say "the control host answers on $url"
+}
+
+# deploy/local/providers.json copied to providers.json in the state directory, which the control
+# host reads (--providers) and reads again every second: names of secrets only, never a value.
+providers_file() {
+  install -m 0600 "$root/deploy/local/providers.json" "$dir/providers.json.new" &&
+    mv -f "$dir/providers.json.new" "$dir/providers.json" ||
+    fail "could not copy $root/deploy/local/providers.json to $dir/providers.json"
 }
 
 operator_steps() {
@@ -505,6 +561,7 @@ start_provider() {
 up() {
   if all_active; then
     say "already running at $url"
+    providers_file
     define_gpu_class
     status
     exit 0
@@ -673,6 +730,86 @@ tenant_steps() {
   fi
 }
 
+# Step 6 of apply: the trust domain of the cloud, once (tenant.env).
+trust_domain_step() {
+  [ -z "$(have trust_domain_id)" ] || return 0
+  send weft.actors.ClusterOperator "$none" CreateTrustDomain \
+    "{\"cloud_id\": \"$cloud_id\", \"name\": \"weft.local\", \"signing_key_ref\": \"local-key-1\", \"document_ttl_seconds\": 600}" \
+    'created|cluster-has-trust-domain'
+  id=$(published trust_domain_id "$answer")
+  keep trust_domain_id "${id:-existing}"
+}
+
+# The variable a member's secret is granted as: its name in upper snake case
+# (weft_testkit::model_gateway::variable_of).
+variable_of() { printf '%s' "$1" | tr 'a-z-' 'A-Z_'; }
+
+# Step 7 of apply: the secrets of <stem>.members.json made without a value and granted to
+# $secret_reader, each once (tenant.env); then its environment file must not exist. The secrets in
+# $granted.
+grant_steps() {
+  granted=
+  members=$work/$stem.members.json
+  [ -f "$members" ] || return 0
+  printf '%s\n' "$parts" | grep -qx "$secret_reader" ||
+    fail "the binding $base has a members file and $architecture has no part $secret_reader to grant its secrets to"
+  secrets=$(jq -r '.[].secret' "$members" 2> /dev/null) && [ -n "$secrets" ] ||
+    fail "$members is no JSON list of members that name a secret"
+  identity=$scope_id/$formation_id/$environment_id/$secret_reader
+  backend_id=
+  for secret in $secrets; do
+    case $secret in
+      -* | *- | *[!a-z0-9-]*) fail "$members: the secret '$secret' is not a DNS label (a-z, 0-9, - inside)" ;;
+    esac
+    key=$(printf '%s' "$secret" | tr '-' '_')
+    variable=$(variable_of "$secret")
+    granted="$granted $secret"
+    if [ -z "$(have "secret_$key")" ]; then
+      listed=$(curl -fsS --max-time 10 "$url/weft/views/Secrets?scope_id=$scope_id") ||
+        fail "the Secrets view does not answer"
+      secret_id=$(json ".rows[] | select(.name == \"$secret\" and .scope == \"Scope\" and .state != \"Deleted\") | .secret_id" "$listed" | head -n 1)
+      if [ -z "$secret_id" ]; then
+        if [ -z "$backend_id" ]; then
+          backends=$(curl -fsS --max-time 10 "$url/weft/views/SecretBackends") ||
+            fail "the SecretBackends view does not answer"
+          backend_id=$(json '.rows[] | select(.name == "cluster-store") | .backend_id' "$backends" | head -n 1)
+          [ -n "$backend_id" ] || fail "the control host has no backend cluster-store (--secret-store): $backends"
+        fi
+        send weft.actors.AccountAdmin "$caller" CreateSecret \
+          "{\"scope_id\": \"$scope_id\", \"scope\": \"Scope\", \"path\": null, \"name\": \"$secret\", \"backend_id\": \"$backend_id\"}" created
+        secret_id=$(published secret_id "$answer")
+      fi
+      [ -n "$secret_id" ] || fail "no secret_id for the secret $secret: $answer"
+      keep "secret_$key" "$secret_id"
+    fi
+    if [ -z "$(have "grant_$key")" ]; then
+      send weft.actors.AccountAdmin "$caller" GrantSecret \
+        "{\"secret_id\": \"$(have "secret_$key")\", \"scope_id\": \"$scope_id\", \"identity\": \"$identity\", \"mode\": \"EnvVar\", \"target\": \"$variable\", \"pin\": \"Latest\", \"pinned_version_id\": null}" \
+        'granted|target-taken'
+      id=$(published grant_id "$answer")
+      keep "grant_$key" "${id:-existing}"
+    fi
+    say "secret $secret: granted to $secret_reader as $variable"
+  done
+  file=$(json ".architecture.parts[\"$secret_reader\"].environment_files[0].path // empty" "$submitted")
+  file=$(printf '%s' "$file" | sed -e "s|\${home}|$HOME|g" -e "s|\${runtime_dir}|$XDG_RUNTIME_DIR|g")
+  if [ -n "$file" ] && [ -e "$file" ]; then
+    fail "$file exists: weft writes the secrets granted to $secret_reader into this file for each start (mode 0600) and removes it after, and leaves a file it did not make alone; move it aside and apply again"
+  fi
+}
+
+# The Enabled versions of each granted secret that has one, a line "<secret> <version ids>": ids
+# only, never a value. Another set than at the last apply starts the granted part again.
+secret_versions() {
+  for secret in $granted; do
+    key=$(printf '%s' "$secret" | tr '-' '_')
+    listed=$(curl -fsS --max-time 10 "$url/weft/views/SecretVersions?secret_id=$(have "secret_$key")") ||
+      fail "the SecretVersions view does not answer"
+    ids=$(json '[.rows[] | select(.state == "Enabled") | .version_id] | sort | join(",")' "$listed")
+    [ -z "$ids" ] || printf '%s %s\n' "$secret" "$ids"
+  done
+}
+
 # The state of the instances of a part's workload, one word: started, refused <why>, or waiting
 # <state>. Started: an instance Running on a node. Refused: a Failed instance, or its scheduling
 # request declared unschedulable.
@@ -772,12 +909,22 @@ apply() {
   [ -n "$parts" ] || fail "the architecture $architecture has no process or snippet part"
 
   tenant_steps
+  trust_domain_step
+  grant_steps
   digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
+  versions=$(secret_versions) || exit 1
+  recorded=$(cat "$work/$name.versions" 2> /dev/null)
   if applied_before "$digest"; then
-    say "applied before: release $release_id ($release_state) of source $source_id runs this submission; not submitted again"
+    if [ "$versions" = "$recorded" ]; then
+      say "applied before: release $release_id ($release_state) of source $source_id runs this submission; not submitted again"
+    else
+      say "applied before: release $release_id ($release_state) runs this submission; a granted secret has another value since: applied again, so $secret_reader starts again with it"
+      submit_and_apply
+    fi
   else
     submit_and_apply
   fi
+  printf '%s\n' "$versions" > "$work/$name.versions"
 
   code=0
   pending=
@@ -933,7 +1080,7 @@ secret() {
   [ -n "$scope" ] || fail "$dir/tenant.env names no scope_id: run tools/local-weft.sh apply first"
   say "enter the value of $secret_name with (it reads standard input; a terminal does not echo):"
   echo "$dir/bin/weft secret set $secret_name --control $url --scope $scope"
-  say "it prints the secret's name and version only; a provider of --secret-scope $scope reads it"
+  say "it prints the secret's name and version only; a provider of --secret-scope $scope reads it at once, a member's secret reaches $secret_reader at the next apply"
 }
 
 case $action in

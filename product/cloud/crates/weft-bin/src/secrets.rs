@@ -14,8 +14,12 @@
 //!   `weft.secrets.DeliverSecret` per grant, as the control plane; each records one
 //!   `weft.secrets.SecretDelivery`. The values are then read from the store and written as
 //!   `NAME=value` lines into the instance's first environment file, created with mode 0600 (a
-//!   file that exists is not written: it is not weft's). The node agent reads it as it starts the
-//!   process. [`remove_after_start`] removes it once the instance is no longer `Starting`.
+//!   file that exists is not written: it is not weft's), its missing directories with mode 0700.
+//!   A grant whose secret has no `Enabled` version yet is not delivered (no `DeliverSecret`, no
+//!   line; stderr names the secret and the variable): the file is written with the others, empty
+//!   when none has a value, so the instance still starts (`story:local-weft-secret-delivery`).
+//!   The node agent reads it as it starts the process. [`remove_after_start`] removes it once the
+//!   instance is no longer `Starting`.
 //! - [`StoreSecrets`]: the registry's [`SecretSource`] over the store, by a secret's name in the
 //!   scope `--secret-scope` names: the newest `Enabled` version of the `Active` secret of that
 //!   name.
@@ -26,8 +30,8 @@
 //! No value is written to a log line, an event, a row, an answer or standard output.
 
 use std::io::{BufRead, IsTerminal, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -153,7 +157,9 @@ fn version_of(
 
 /// Delivers the secrets granted to the workload identity of `instance_id`, which
 /// `weft.workloads.RecordArtifactVerified` just moved to `Starting`; answers the environment file
-/// written, or `None` when the instance has no grant of mode `EnvVar` or the host no store.
+/// written, or `None` when the instance has no grant of mode `EnvVar` or the host no store. A
+/// grant whose secret has no `Enabled` version is left out; with none left the file is written
+/// empty and nothing is recorded.
 ///
 /// # Errors
 ///
@@ -202,15 +208,6 @@ pub fn deliver_at_start(host: &Host, instance_id: &str) -> Result<Option<PathBuf
             path.display()
         ));
     }
-    let trust_domain = TrustDomainStorage::list(ports)
-        .into_iter()
-        .find(|row| row.state != TrustDomainState::Retired)
-        .ok_or("no trust domain to issue an identity document under")?;
-    let node_id = instance
-        .data
-        .node_id
-        .clone()
-        .ok_or_else(|| format!("instance {instance_id} is on no node"))?;
     let mut plan = Vec::with_capacity(grants.len());
     for grant in &grants {
         let pinned = match grant.data.pin {
@@ -221,14 +218,34 @@ pub fn deliver_at_start(host: &Host, instance_id: &str) -> Result<Option<PathBuf
                 .map(|id| id.0 .0.as_str()),
             VersionPin::Latest => None,
         };
-        let version = version_of(ports, &grant.data.secret_id, pinned).ok_or_else(|| {
-            format!(
-                "secret {} has no Enabled version to deliver",
-                grant.data.secret_id.0 .0
-            )
-        })?;
-        plan.push((grant.clone(), version));
+        match version_of(ports, &grant.data.secret_id, pinned) {
+            Some(version) => plan.push((grant.clone(), version)),
+            None => eprintln!(
+                "weft: secrets: instance {instance_id}: secret {} has no Enabled version; {} is not delivered",
+                grant.data.secret_id.0 .0, grant.data.target.0
+            ),
+        }
     }
+    if let Some(parent) = path.parent().filter(|parent| !parent.exists()) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    if plan.is_empty() {
+        write_new(&path, "")?;
+        return Ok(Some(path));
+    }
+    let trust_domain = TrustDomainStorage::list(ports)
+        .into_iter()
+        .find(|row| row.state != TrustDomainState::Retired)
+        .ok_or("no trust domain to issue an identity document under")?;
+    let node_id = instance
+        .data
+        .node_id
+        .clone()
+        .ok_or_else(|| format!("instance {instance_id} is on no node"))?;
     host.unit(|unit| -> Result<(), String> {
         let issued = send(
             unit,
@@ -280,14 +297,19 @@ pub fn deliver_at_start(host: &Host, instance_id: &str) -> Result<Option<PathBuf
         text.push_str(value);
         text.push('\n');
     }
+    write_new(&path, &text)?;
+    Ok(Some(path))
+}
+
+/// Writes `text` into the new file `path`, created with mode 0600; a file that exists is refused.
+fn write_new(path: &Path, text: &str) -> Result<(), String> {
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
+        .open(path)
         .and_then(|mut file| file.write_all(text.as_bytes()))
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(Some(path))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Removes each environment file [`deliver_at_start`] wrote whose instance is no longer

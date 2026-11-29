@@ -18,11 +18,18 @@
 # by placeholder with its environment in the binding's map (programs.local-models.environment):
 # Ollama's listen address on loopback 8402, its model store and HOME by placeholder, no
 # environment file; no environment file template is beside it, and it holds no home directory; the
-# members file names the secrets MODEL_CREDENTIAL_A and MODEL_CREDENTIAL_B and no value. The
-# script names the local node workstation and applies the architecture as it is, writing no copy
-# placed on another node; it skips a second apply of the same file only while the environment's
-# newest release runs it, and prints each workload a replacing apply retired. No network, under a
-# second.
+# members file names the secrets model-credential-a and model-credential-b and no value; the
+# providers file names Runpod by its key's secret runpod-api-key and Claude's two members by their
+# secrets, and up gives it to the control host. The script names the local node workstation and
+# applies the architecture as it is, writing no copy placed on another node; it skips a second
+# apply of the same file only while the environment's newest release runs it, and prints each
+# workload a replacing apply retired. Then, with the curl stub answering from fixture files
+# (story local-weft-secret-delivery): status prints each provider and member with state, reason
+# and secret name; apply on a prepared state directory sends CreateTrustDomain once and, for each
+# member's secret, CreateSecret and GrantSecret (EnvVar MODEL_CREDENTIAL_A/B, pin Latest, identity
+# of gateway) once, writing each identity to tenant.env; a second apply sends none of them; an
+# Enabled version entered since applies the same file again, and one already applied does not; an
+# existing environment file of gateway refuses the apply. No network, a few seconds.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -40,13 +47,26 @@ mkdir -p "$fx/bin" "$fx/models" "$fx/bare"
 for tool in dirname basename id grep cat sed; do
   ln -s "$(command -v "$tool")" "$fx/bare/$tool"
 done
+# curl answers a URL whose path (and query), with each / ? = & as _, names a file in answers/: its
+# bytes, and with -w the status of <file>.status (else 200) on a line of its own; any other URL
+# exits 7, as with nothing listening. systemctl answers the unit state in unit-state (else
+# inactive), git the revision in rev for rev-parse.
+mkdir -p "$fx/answers"
 for tool in systemctl systemd-run slot cargo curl ss git ollama; do
   cat > "$fx/bin/$tool" << EOF
 #!/bin/sh
 echo "$tool \$*" >> '$fx/calls'
 case "$tool \$*" in
-  "systemctl --user show"*) echo inactive ;;
-  curl*) exit 7 ;;
+  "systemctl --user show"*) cat '$fx/unit-state' 2> /dev/null || echo inactive ;;
+  "git "*rev-parse*) cat '$fx/rev' ;;
+  curl*)
+    for word in "\$@"; do
+      case \$word in http://*) key=\$(printf '/%s' "\${word#http://*/}" | tr '/?=&' '____') ;; esac
+    done
+    [ -f "$fx/answers/\$key" ] || exit 7
+    cat "$fx/answers/\$key"
+    case "\$*" in *http_code*) printf '\n%s' "\$(cat "$fx/answers/\$key.status" 2> /dev/null || echo 200)" ;; esac
+    ;;
 esac
 exit 0
 EOF
@@ -184,6 +204,124 @@ if grep -q "^curl " "$fx/calls" && grep "^curl " "$fx/calls" | grep -qv "/weft/v
 fi
 [ ! -e "$fx/state" ] || { echo "FAIL: a case made the state directory $fx/state"; fail=1; }
 
+# answer <path?query> <body> [<status>]: what the curl stub answers for that URL.
+answer() {
+  key=$(printf '%s' "$1" | tr '/?=&' '____')
+  printf '%s' "$2" > "$fx/answers/$key"
+  [ -z "${3:-}" ] || printf '%s' "$3" > "$fx/answers/$key.status"
+}
+# sent <command>: how many times a case sent it, by the calls log.
+sent() { grep -c "^curl .*/weft/commands/$1 " "$fx/calls"; }
+
+# status with the control host answering: each provider of GET /weft/providers, sent as the
+# cluster operator, with its state, reason and secret's name, and each member's.
+answer /weft/views/Nodes '{"rows": [{"node_id": "n-1", "name": "workstation", "zone": "z1", "state": "Ready"}]}'
+answer /weft/providers '{"rows": [{"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"], "secret": "runpod-api-key", "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [], "members": []}, {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "secret": null, "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [], "members": [{"member_id": "claude-token-a", "secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4, "state": "Ready", "reason": null}, {"member_id": "claude-token-b", "secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4, "state": "Registered", "reason": "secret-missing"}]}]}'
+: > "$fx/calls"
+run "status prints the providers" 3 status && {
+  has "status prints the providers" "provider runpod (runpod): Registered, secret-missing, secret runpod-api-key" "$out"
+  has "status prints the providers" "provider claude (claude): Registered, secret-missing" "$out"
+  has "status prints the providers" "member claude-token-a: Ready, secret claude-token-a" "$out"
+  has "status prints the providers" "member claude-token-b: Registered, secret-missing, secret claude-token-b" "$out"
+  has "status prints the providers" 'weft.actors.ClusterOperator' "$(grep '/weft/providers' "$fx/calls")"
+}
+
+# apply on a state directory whose operator and tenant steps ran, with the units active, the
+# cloudspec CLI a stub that writes a submission of gateway, local-models and pool, and the
+# control host's answers from answers/: the trust domain once, each member's secret made and
+# granted to gateway once, as its upper snake case; a second apply sends neither again; a value
+# entered since (an Enabled version) applies the same file again; an environment file of gateway
+# that exists is refused before the apply. No network, nothing started.
+state=$fx/state
+rev=$(sed -n 's/^  CLOUDSPEC_REV: \([0-9a-f]\{40\}\)$/\1/p' "$root/Taskfile.yml")
+printf '%s\n' "$rev" > "$fx/rev"
+echo active > "$fx/unit-state"
+mkdir -p "$state/cloudspec/src/.git" "$state/cloudspec/src/architectures" "$state/cloudspec/$rev" "$fx/home"
+: > "$state/cloudspec/src/$architecture"
+printf 'cloud_id=c-1\nnode_pool_id=np-1\nnode_id=n-1\njoin_token=t\n' > "$state/node.env"
+printf '%s\n' cluster_id=k-1 tenant_id=t-1 account_id=a-1 scope_id=s-1 quota_id=q-1 principal_id=pr-1 \
+  formation_id=f-1 pinned=k-1 environment_id=e-1 artifact=sha256:x runtime_id=rt-1 egress_class=egress > "$state/tenant.env"
+submission='{"architecture": {"parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "coverage": {"steps": []}}'
+printf '%s' "$submission" > "$fx/submission.json"
+cat > "$state/cloudspec/$rev/cloudspec" << EOF
+#!/bin/sh
+while [ \$# -gt 0 ]; do [ "\$1" = --out ] && cp '$fx/submission.json' "\$2"; shift; done
+EOF
+chmod +x "$state/cloudspec/$rev/cloudspec"
+digest=sha256:$(sha256sum "$fx/submission.json" | cut -d' ' -f1)
+answer /weft/commands/CreateTrustDomain '{"outcome": "created", "published": [{"payload": {"trust_domain_id": "td-1"}}]}'
+answer /weft/views/SecretBackends '{"rows": [{"backend_id": "b-1", "name": "cluster-store", "kind": "ClusterStore", "state": "Registered"}]}'
+answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
+answer /weft/commands/CreateSecret '{"outcome": "created", "published": [{"payload": {"secret_id": "sec-1"}}]}'
+answer /weft/commands/GrantSecret '{"outcome": "granted", "published": [{"payload": {"grant_id": "g-1"}}]}'
+answer /weft/views/SecretVersions?secret_id=sec-1 '{"rows": []}'
+answer /weft/views/DeploymentSources?scope_id=s-1 "{\"rows\": [{\"source_id\": \"src-1\", \"source_digest\": \"$digest\", \"formation_id\": \"f-1\"}]}"
+answer /weft/views/Plans?environment_id=e-1 '{"rows": [{"plan_id": "p-0", "source_id": "src-1"}]}'
+answer /weft/views/Releases?environment_id=e-1 '{"rows": [{"release_id": "r-1", "formation_id": "f-1", "plan_id": "p-0", "state": "Live", "created_at": "2026-11-29T10:00:00Z"}]}'
+answer /weft/views/ReleaseSteps?release_id=r-1 '{"rows": [{"component": "gateway", "workload_id": "w-g"}, {"component": "local-models", "workload_id": "w-l"}, {"component": "pool", "workload_id": "w-p"}]}'
+for w in g l p; do
+  answer "/weft/views/InstanceList?workload_id=w-$w" "{\"rows\": [{\"instance_id\": \"i-$w\"}]}"
+done
+answer /weft/views/Instances '{"rows": [{"instance_id": "i-g", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-l", "state": "Running", "node_id": "n-1", "health": "Healthy"}, {"instance_id": "i-p", "state": "Running", "node_id": "n-1", "health": "Healthy"}]}'
+answer /weft/views/SchedulingRequests '{"rows": []}'
+answer /models '{"models": [{"name": "stub-model", "version": "1", "upstream": "hosted"}]}'
+answer /invoke '{"output": "echo:hi", "input_tokens": 2, "output_tokens": 7, "session_id": "gw-1", "member_id": "a"}'
+answer /cloudspec/submissions?formation_id=f-1 '{"published": [{"payload": {"source_id": "src-2"}}]}' 202
+answer /weft/commands/PlanFromSource '{"outcome": "planned", "published": [{"payload": {"plan_id": "p-2"}}]}'
+answer /weft/commands/RecordPlanResult '{"outcome": "passed"}'
+answer /cloudspec/plans/p-2/apply '{"release_id": "r-2", "parts": [{"part": "gateway", "workload_id": "w-g"}, {"part": "local-models", "workload_id": "w-l"}, {"part": "pool", "workload_id": "w-p"}], "retired": []}' 202
+home_saved=$HOME
+HOME=$fx/home
+export HOME
+: > "$fx/calls"
+run "apply grants the members' secrets" 0 apply "$architecture" "$binding" && {
+  has "apply grants the members' secrets" "CreateTrustDomain: created" "$out"
+  has "apply grants the members' secrets" "secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A" "$out"
+  has "apply grants the members' secrets" "secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B" "$out"
+  has "apply grants the members' secrets" "not submitted again" "$out"
+  has "apply grants the members' secrets" "part gateway: started" "$out"
+}
+for command in CreateTrustDomain:1 CreateSecret:2 GrantSecret:2 PlanFromSource:0; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the first apply sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+grants=$(grep '/weft/commands/GrantSecret ' "$fx/calls")
+for want in '"identity": "s-1/f-1/e-1/gateway"' '"target": "MODEL_CREDENTIAL_A"' '"target": "MODEL_CREDENTIAL_B"' '"mode": "EnvVar"' '"pin": "Latest"'; do
+  has "the grants" "$want" "$grants"
+done
+has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
+for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 grant_model_credential_a=g-1 grant_model_credential_b=g-1; do
+  grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
+done
+
+: > "$fx/calls"
+run "a second apply" 0 apply "$architecture" "$binding" && has "a second apply" "not submitted again" "$out"
+for command in CreateTrustDomain CreateSecret GrantSecret PlanFromSource; do
+  got=$(sent "$command")
+  [ "$got" = 0 ] || { echo "FAIL: the second apply sent $command $got times, want 0"; fail=1; }
+done
+
+answer /weft/views/SecretVersions?secret_id=sec-1 '{"rows": [{"version_id": "v-1", "secret_id": "sec-1", "state": "Enabled"}]}'
+: > "$fx/calls"
+run "an apply after a value was entered" 0 apply "$architecture" "$binding" && {
+  has "an apply after a value was entered" "applied again, so gateway starts again" "$out"
+  has "an apply after a value was entered" "applied: release r-2" "$out"
+}
+[ "$(sent PlanFromSource)" = 1 ] || { echo "FAIL: the apply after a value was entered did not plan again"; fail=1; }
+lacks "an apply after a value was entered" "v-1" "$out"
+: > "$fx/calls"
+run "an apply with the same value" 0 apply "$architecture" "$binding" && has "an apply with the same value" "not submitted again" "$out"
+
+mkdir -p "$fx/home/.config/model-gateway"
+: > "$fx/home/.config/model-gateway/credentials.env"
+: > "$fx/calls"
+run "apply with gateway's environment file in place" 1 apply "$architecture" "$binding" &&
+  has "apply with gateway's environment file in place" "$fx/home/.config/model-gateway/credentials.env exists" "$err"
+[ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply refused for the environment file planned"; fail=1; }
+HOME=$home_saved
+export HOME
+rm -rf "$state" "$fx/unit-state"
+
 # The binding and the members file of model-gateway-host.
 cases=$((cases + 1))
 if [ ! -f "$root/$binding" ] || [ ! -f "$root/$members" ]; then
@@ -211,9 +349,27 @@ else
   done
   grep -q '^provider_port=8403$' "$script" ||
     { echo "FAIL: the stub provider's port: $script sets no provider_port=8403"; fail=1; }
-  has "the members file" '"secret": "MODEL_CREDENTIAL_A"' "$m"
-  has "the members file" '"secret": "MODEL_CREDENTIAL_B"' "$m"
+  has "the members file" '"secret": "model-credential-a"' "$m"
+  has "the members file" '"secret": "model-credential-b"' "$m"
+  lacks "the members file" "MODEL_CREDENTIAL" "$m"
   lacks "the members file" "placeholder" "$m"
+fi
+
+# The providers file of the local weft: Runpod by its key's secret, Claude contributing credentials
+# with two members by their secrets; names only, no value.
+cases=$((cases + 1))
+providers=deploy/local/providers.json
+if [ ! -f "$root/$providers" ]; then
+  echo "FAIL: $providers is missing"
+  fail=1
+else
+  pj=$(jq -c . "$root/$providers") || { echo "FAIL: $providers is no JSON"; fail=1; }
+  has "the providers file" '{"name":"runpod","adapter":"runpod","contributes":["machines","offerings"],"secret":"runpod-api-key"}' "$pj"
+  has "the providers file" '"name":"claude","adapter":"claude","contributes":["credentials"]' "$pj"
+  has "the providers file" '{"secret":"claude-token-a","model":"claude-sonnet-5-5","cap":4}' "$pj"
+  has "the providers file" '{"secret":"claude-token-b","model":"claude-sonnet-5-5","cap":4}' "$pj"
+  grep -q -- '--providers "$dir/providers.json"' "$script" ||
+    { echo "FAIL: up does not give the control host --providers \$dir/providers.json"; fail=1; }
 fi
 
 # The architecture is applied as it is: weft resolves a host placement by the node's name

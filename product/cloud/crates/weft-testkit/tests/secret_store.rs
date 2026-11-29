@@ -350,3 +350,291 @@ fn the_command_refuses_an_empty_value() {
         .ok_body(200);
     assert_eq!(rows(&secrets), Vec::<Value>::new(), "{secrets}");
 }
+
+/// The secrets of the local weft's members file and the variable each is granted as: the upper
+/// snake case of the secret's name (`tools/local-weft.sh`, `model_gateway::variable_of`).
+const MEMBER_SECRETS: [(&str, &str); 2] = [
+    ("model-credential-a", "MODEL_CREDENTIAL_A"),
+    ("model-credential-b", "MODEL_CREDENTIAL_B"),
+];
+
+/// The environment of each start of `workload` the stub made, in order.
+fn starts_of(stub: &StubWorkloads) -> Vec<std::collections::BTreeMap<String, String>> {
+    stub.events()
+        .into_iter()
+        .filter_map(|event| match event {
+            StubEvent::Started { spec, .. } => Some(spec.env.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `story:local-weft-secret-delivery`, acceptance 1 and outcomes 2 and 3. The steps of
+/// `tools/local-weft.sh apply`: a trust domain, each secret of
+/// `deploy/local/model-gateway-host.members.json` made without a value and granted to the part
+/// `gateway` as the variable its program reads, then the apply. With no value the part starts and
+/// its start holds neither variable. The operator enters a value for `model-credential-a` with
+/// `weft secret set`; the next apply starts the part again, and that start holds the value as
+/// `MODEL_CREDENTIAL_A`, with one `SecretDelivery`, and `MODEL_CREDENTIAL_B` not at all. The
+/// programs `credential-pool` (over the members file of the local weft) and `model-gateway`
+/// (with that start's environment) then answer through the stub provider for member `a`, which
+/// the provider sees calling with the value, and refuse member `b` with `credential_missing`
+/// naming its secret. The marker is in no answer, view row, log line or report line.
+#[test]
+fn a_token_entered_by_the_operator_reaches_the_gateway_at_its_next_start() {
+    use crate::model_gateway_host::{post, Program, GATEWAY, POOL};
+
+    let dir = TempDir::new();
+    let (deployer_json, home) = deployer(dir.path());
+    let w = World::new_with(&["--secret-store", "{dir}/secrets"]);
+    let p = &w.process;
+    let mut seen: Vec<String> = Vec::new();
+    operator(
+        &w.client,
+        "weft.identity.CreateTrustDomain",
+        json!({"cloud_id": w.cloud_id, "name": "weft.local", "signing_key_ref": "local-key-1", "document_ttl_seconds": 600}),
+        "created",
+    );
+    let node = w.node(&w.hosts, &deployer_json);
+    let identity = format!(
+        "{}/{}/{}/gateway",
+        p.scope_id, p.formation_id, p.environment_id
+    );
+    let members_file =
+        weft_testkit::repo_root().join("deploy/local/model-gateway-host.members.json");
+    let members: Value =
+        serde_json::from_slice(&std::fs::read(&members_file).expect("the members file reads"))
+            .expect("the members file is JSON");
+    let named: Vec<&str> = members
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|member| member["secret"].as_str())
+        .collect();
+    assert_eq!(
+        named,
+        MEMBER_SECRETS.map(|(secret, _)| secret).to_vec(),
+        "the members file names the secrets the local weft grants"
+    );
+    for (secret, variable) in MEMBER_SECRETS {
+        assert_eq!(weft_testkit::model_gateway::variable_of(secret), variable);
+    }
+
+    // The secrets without a value, and their grants to the gateway's identity.
+    let backends = view(&w, "weft.secrets.SecretBackends", &[], &mut seen);
+    let backend_id = rows(&backends)[0]["backend_id"].clone();
+    let mut secret_ids = Vec::new();
+    for (secret, variable) in MEMBER_SECRETS {
+        let created = w
+            .client
+            .command(
+                "weft.secrets.CreateSecret",
+                "weft.actors.AccountAdmin",
+                p.caller.clone(),
+                json!({"scope_id": p.scope_id, "scope": "Scope", "path": null, "name": secret, "backend_id": backend_id}),
+            )
+            .expect("the control host answers");
+        assert_eq!(
+            created.body["outcome"],
+            json!("created"),
+            "{}",
+            created.body
+        );
+        let secret_id = created.body["published"][0]["payload"]["secret_id"]
+            .as_str()
+            .expect("a secret id")
+            .to_owned();
+        let granted = w
+            .client
+            .command(
+                "weft.secrets.GrantSecret",
+                "weft.actors.AccountAdmin",
+                p.caller.clone(),
+                json!({
+                    "secret_id": secret_id, "scope_id": p.scope_id, "identity": identity,
+                    "mode": "EnvVar", "target": variable, "pin": "Latest",
+                    "pinned_version_id": null,
+                }),
+            )
+            .expect("the control host answers");
+        assert_eq!(
+            granted.body["outcome"],
+            json!("granted"),
+            "{}",
+            granted.body
+        );
+        seen.push(created.body.to_string());
+        seen.push(granted.body.to_string());
+        secret_ids.push(secret_id);
+    }
+
+    // The gateway as model-gateway-host gives it: its credentials file in the deployer's home.
+    let gateway = json!({
+        "kind": "process",
+        "in": "workstation",
+        "command": ["/usr/local/bin/model-gateway", "--listen", "127.0.0.1:8400"],
+        "run_as": {"user": "deployer"},
+        "isolation": "none",
+        "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}],
+    });
+    let workstation = json!({"kind": "scope", "placement": {"host": w.name_of(&node)}});
+    let submission =
+        cloudspec::submission_with(&[("workstation", workstation), ("gateway", gateway)], &[]);
+    let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
+    let report = dir.path().join("report.jsonl");
+    follow(&w, &node, stub, &report);
+    let file = home.join(".config/model-gateway/credentials.env");
+    let started = |count: usize| {
+        wait_until(
+            "the gateway does not start",
+            || {
+                let said: Vec<Value> = lines(&report)
+                    .into_iter()
+                    .filter(|line| line.get("pass").is_none())
+                    .collect();
+                format!("{} starts, report {said:?}", starts_of(stub).len())
+            },
+            || starts_of(stub).len() >= count,
+        );
+        wait_until(
+            "the environment file is not removed after the start",
+            || file.display().to_string(),
+            || !file.exists(),
+        );
+    };
+
+    // Outcome 3: with no value the part starts and holds no variable of a member.
+    let applied = p.apply(&w.client, &submission);
+    assert_eq!(applied.status, 202, "{}", applied.body);
+    seen.push(applied.body.to_string());
+    started(1);
+    let first = &starts_of(stub)[0];
+    for (_, variable) in MEMBER_SECRETS {
+        assert!(
+            !first.contains_key(variable),
+            "{variable} at a start with no value"
+        );
+    }
+
+    // The operator enters a value; the next apply starts the part again with it.
+    let value = marker("token");
+    let output = set_secret(&w, "model-credential-a", &value);
+    assert!(output.status.success(), "{output:?}");
+    seen.push(String::from_utf8_lossy(&output.stdout).into_owned());
+    seen.push(String::from_utf8_lossy(&output.stderr).into_owned());
+    let applied = p.apply(&w.client, &submission);
+    assert_eq!(applied.status, 202, "{}", applied.body);
+    seen.push(applied.body.to_string());
+    started(2);
+    let second = starts_of(stub)[1].clone();
+    assert!(
+        second.get("MODEL_CREDENTIAL_A") == Some(&value),
+        "the second start did not get the value of model-credential-a"
+    );
+    assert!(
+        !second.contains_key("MODEL_CREDENTIAL_B"),
+        "a variable with no value"
+    );
+    for (secret_id, want) in secret_ids.iter().zip([1, 0]) {
+        let deliveries = view(
+            &w,
+            "weft.secrets.SecretDeliveries",
+            &[("secret_id", secret_id)],
+            &mut seen,
+        );
+        assert_eq!(rows(&deliveries).len(), want, "{deliveries}");
+    }
+
+    // The pool and the gateway programs with that start's environment.
+    let provider = std::sync::Arc::new(weft_testkit::provider_stub::Stub::new(Duration::ZERO));
+    let served = std::sync::Arc::clone(&provider);
+    let provider_address = http_json::serve("127.0.0.1:0", move |request| served.route(request))
+        .expect("the stub provider listens");
+    let pool = Program::start(
+        POOL,
+        &[
+            "--listen".into(),
+            "127.0.0.1:0".into(),
+            "--members".into(),
+            members_file.display().to_string(),
+        ],
+        &[],
+        dir.path().join("pool.log"),
+    );
+    let envs: Vec<(&str, &str)> = second
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let gateway_log = dir.path().join("gateway.log");
+    let gateway = Program::start(
+        GATEWAY,
+        &[
+            "--listen".into(),
+            "127.0.0.1:0".into(),
+            "--pool".into(),
+            pool.url(),
+            "--provider".into(),
+            format!("http://{provider_address}"),
+        ],
+        &envs,
+        gateway_log.clone(),
+    );
+    let invoke = || {
+        post(
+            &gateway.url(),
+            "/invoke",
+            &json!({"model": "stub-model", "version": "1", "input": "hello"}),
+        )
+    };
+    let (status, answer) = invoke();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["member_id"], json!("a"), "{answer}");
+    seen.push(answer.to_string());
+    assert!(
+        provider.credentials_seen() == vec![value.clone()],
+        "the provider was not called with the value of member a"
+    );
+    let (status, refused) = invoke();
+    assert_eq!(status, 500, "{refused}");
+    assert_eq!(refused["error"], json!("credential_missing"), "{refused}");
+    assert_eq!(refused["secret"], json!("model-credential-b"), "{refused}");
+    assert_eq!(
+        refused["variable"],
+        json!("MODEL_CREDENTIAL_B"),
+        "{refused}"
+    );
+    seen.push(refused.to_string());
+    assert_eq!(
+        provider.credentials_seen().len(),
+        1,
+        "member b called the provider"
+    );
+
+    // Acceptance 1: the marker appears nowhere.
+    for path in ["/views/Members", "/views/Sessions"] {
+        let (_, rows) = crate::model_gateway_host::get(&pool.url(), path);
+        seen.push(rows.to_string());
+    }
+    for secret_id in &secret_ids {
+        for name in ["weft.secrets.SecretVersions", "weft.secrets.SecretGrants"] {
+            view(&w, name, &[("secret_id", secret_id)], &mut seen);
+        }
+    }
+    view(
+        &w,
+        "weft.secrets.Secrets",
+        &[("scope_id", &p.scope_id)],
+        &mut seen,
+    );
+    view(&w, "weft.workloads.Instances", &[], &mut seen);
+    seen.push(std::fs::read_to_string(w.host.log_path()).expect("the log reads"));
+    seen.push(std::fs::read_to_string(&report).unwrap_or_default());
+    seen.push(std::fs::read_to_string(&gateway_log).unwrap_or_default());
+    seen.push(std::fs::read_to_string(dir.path().join("pool.log")).unwrap_or_default());
+    for (at, text) in seen.iter().enumerate() {
+        assert!(
+            !text.contains(&value),
+            "the marker is in the text {at} of this run"
+        );
+    }
+}

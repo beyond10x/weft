@@ -31,7 +31,8 @@
 //! pool held the session; the answer adds `session_id` and `held_until`), `timeout` (`504`, the
 //! provider or the local runtime did not answer within `--timeout-ms`). Other failures answer
 //! `{"error": "<code>"}`: `bad_request` (`400`), `pool_failed` (`502`), `provider_failed` (`502`),
-//! `local_failed` (`502`), `credential_missing` (`500`, naming the secret, never a value).
+//! `local_failed` (`502`), `credential_missing` (`500`, naming the secret and its variable, never a
+//! value).
 //!
 //! A local invocation: no credential and no pool session. The local runtime is called at its
 //! OpenAI-compatible chat endpoint, the one Ollama serves beside its native API (and other local
@@ -43,7 +44,11 @@
 //! A remote invocation: `OpenSession` and `BindSession` (with `used_at`, the gateway's clock) at
 //! the pool. Held: `limit_exceeded`, and the session stays held (the domain's `ReleaseSession`
 //! refuses until its reset). Bound: the member's credential is the gateway's environment variable
-//! named by the member's secret (the runtime loads `credentials.env` into the environment);
+//! [`variable_of`] the member's secret, the secret's name in upper snake case (`model-credential-a`
+//! is `MODEL_CREDENTIAL_A`; the node reads `credentials.env` into the environment, and weft writes
+//! a granted secret there at the start, `story:local-weft-secret-delivery`). A variable that is
+//! unset or empty is no credential: the invocation answers `credential_missing` with the secret
+//! and the variable, before `CountSession` and without calling the provider;
 //! `CountSession` counts the bound session; the provider is called as the Anthropic Messages API,
 //! `POST <provider>/v1/messages` with `Authorization: Bearer <credential>`, `anthropic-version:
 //! 2023-06-01`, `anthropic-beta: oauth-2025-04-20` and `{"model": <name>, "max_tokens",
@@ -272,12 +277,17 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         .and_then(|row| row["secret"].as_str())
         .ok_or_else(|| error(502, "pool_failed"))?
         .to_string();
-    let Some(credential) = std::env::var_os(&secret).and_then(|value| value.into_string().ok())
+    let variable = variable_of(&secret);
+    let Some(credential) = std::env::var_os(&variable)
+        .and_then(|value| value.into_string().ok())
+        .filter(|value| !value.is_empty())
     else {
-        eprintln!("credential_missing session={session_id} member={member_id} secret={secret}");
+        eprintln!(
+            "credential_missing session={session_id} member={member_id} secret={secret} variable={variable}"
+        );
         return Err(Response::json(
             500,
-            &json!({"error": "credential_missing", "secret": secret}),
+            &json!({"error": "credential_missing", "secret": secret, "variable": variable}),
         ));
     };
     pool_json(
@@ -306,6 +316,23 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         session_id: Some(session_id),
         member_id: Some(member_id),
     })
+}
+
+/// The environment variable that holds the credential of a member whose secret is `secret`: the
+/// secret's name in upper snake case, each ASCII letter upper case and each `-` an `_`
+/// (`model-credential-a` is `MODEL_CREDENTIAL_A`). A name that is upper snake case already is its
+/// own variable. `tools/local-weft.sh` grants each member's secret to the gateway under this name.
+pub fn variable_of(secret: &str) -> String {
+    secret
+        .chars()
+        .map(|c| {
+            if c == '-' {
+                '_'
+            } else {
+                c.to_ascii_uppercase()
+            }
+        })
+        .collect()
 }
 
 /// A local invocation (the module documentation): no credential, no pool session.
