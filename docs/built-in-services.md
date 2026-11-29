@@ -21,8 +21,8 @@ column is the source: `built` means a program or adapter in this repository serv
 | providers | `weft.providers` | machines (C1), managed-services (C8) offerings | `model_endpoint/1` (offerings) | in progress | the provider registry, `docs/provider-registry.md`: `runpod` registered, refused `secret-missing` until the secret store holds its key; `claude` contributes `credentials` (pool members) and `offerings` | `story:provider-registry-runpod` (built), `story:provider-claude-adapter` |
 
 The runtime ports weft serves itself, not as a built-in service: `exec`, `node-facts`,
-`workloads`, `endpoints`, `devices`, `edge` and `network` (cloudspec's `targets.weft.serves` at
-74a1185, besides `machines`).
+`workloads`, `endpoints`, `devices`, `edge` and `network`. cloudspec's `targets.weft.serves` at
+a910c53 lists these, `machines`, and `managed-services`, which the built-ins above play.
 
 ## Notes
 

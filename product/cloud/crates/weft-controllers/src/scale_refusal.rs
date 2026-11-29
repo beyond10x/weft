@@ -5,8 +5,9 @@
 //!
 //! A pool whose machine the provider could not make holds the provider's reason
 //! (`weft.infrastructure.RecordNodeMachineFailed` sets `NodePool.machine_failure`,
-//! `weft.infrastructure.JoinNode` clears it); each scale request open for such a pool is refused
-//! with that reason. A refused request leaves the view. cloudspec names `every: PT5S`, the period
+//! `weft.infrastructure.JoinNode` clears it); each scale-up open for such a pool is refused with
+//! that reason (a scale-down makes no machine and is not a row, cloudspec a910c53). A refused
+//! request leaves the view. cloudspec names `every: PT5S`, the period
 //! a runtime may poll at; weft runs the step on each tick of the control host, as its other level
 //! steps. A row whose refusal is not `refused` (an unmet obligation, a request answered between
 //! the read and the call) waits before its next attempt ([`crate::waits`]), from one tick doubling

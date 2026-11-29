@@ -4,7 +4,8 @@
 // pool's members and sessions and the control host's providers. Gateway and pool are the recorded
 // stubs of e2e/gateway-stub.ts, the control host the one of e2e/live-stub.ts. A second console
 // points the pool at a loopback port nothing listens on: that part shows its address as
-// unreachable and the rest of the page still shows.
+// unreachable and the rest of the page still shows. A third points it at a pool from before
+// cloudspec a910c53, which has no view Capacity: the page computes the capacity from its members.
 
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
@@ -13,7 +14,7 @@ import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { closedPort, startControlStub } from './live-stub.ts';
 import type { ControlStub } from './live-stub.ts';
-import { SECRET_VALUES, startGatewayStub, startPoolStub } from './gateway-stub.ts';
+import { SECRET_VALUES, startGatewayStub, startOlderPoolStub, startPoolStub } from './gateway-stub.ts';
 import type { ServiceStub } from './gateway-stub.ts';
 
 const CONSOLE = fileURLToPath(new URL('..', import.meta.url));
@@ -42,21 +43,25 @@ let gateway: ServiceStub;
 let pool: ServiceStub;
 let live: Awaited<ReturnType<typeof serveConsole>>;
 let poolDown: Awaited<ReturnType<typeof serveConsole>>;
+let older: ServiceStub;
+let olderPool: Awaited<ReturnType<typeof serveConsole>>;
 let downAddress: string;
 
 test.beforeAll(async () => {
-  [control, gateway, pool] = await Promise.all([startControlStub(), startGatewayStub(), startPoolStub()]);
+  [control, gateway, pool, older] = await Promise.all([startControlStub(), startGatewayStub(), startPoolStub(), startOlderPoolStub()]);
   downAddress = `http://127.0.0.1:${await closedPort()}`;
   // The console's server holds the credential values in its environment, as a host might; the
   // page must not show one.
   live = await serveConsole({ ...SECRET_VALUES, WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: pool.url });
   poolDown = await serveConsole({ WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: downAddress });
+  olderPool = await serveConsole({ WEFT_CONTROL_URL: control.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: older.url });
 });
 
 test.afterAll(async () => {
   live?.proc.kill();
   poolDown?.proc.kill();
-  await Promise.all([control?.close(), gateway?.close(), pool?.close()]);
+  olderPool?.proc.kill();
+  await Promise.all([control?.close(), gateway?.close(), pool?.close(), older?.close()]);
 });
 
 async function settled(page: Page) {
@@ -85,20 +90,30 @@ test('the page shows how to use the gateway, its models, capacity, members, sess
   await expect(row(page, 'Models', 'rec-local-chat')).toContainText('Local runtime');
   await expect(row(page, 'Models', 'rec-hosted-large')).toContainText('Provider through the pool');
 
-  // Capacity from the members: free = (4 - 1) + (2 - 0), remaining 52,000, next reset.
+  // Capacity from the pool's view Capacity (cloudspec a910c53): 5 of 6 free, 51,000 tokens and
+  // the next reset of the exhausted member, the view's row and not a sum over Members.
   const cap = row(page, 'Capacity', 'rec-hosted-large@7');
   await expect(cap).toContainText('5 of 6 free');
-  await expect(cap).toContainText('52,000');
-  await expect(cap).toContainText('2099-01-01 00:00 UTC');
+  await expect(cap).toContainText('51,000');
+  await expect(cap).toContainText('2099-01-01 01:00 UTC');
+  expect(pool.seen.some((s) => s.path === '/views/Capacity')).toBe(true);
 
-  // Members: the secret's name, the exhausted member with its reset time.
+  // Members: the secret's name, the exhausted member with its reset time, the rejected member with
+  // its state and reason.
   await expect(row(page, 'Pool members', 'rec-member-1')).toContainText('REC_CREDENTIAL_ONE');
   await expect(row(page, 'Pool members', 'rec-member-2')).toContainText('Exhausted until 2099-01-01 01:00 UTC');
+  const rejected = row(page, 'Pool members', 'rec-member-3');
+  await expect(rejected).toContainText('Rejected: unauthorized');
+  await expect(rejected.getByRole('cell').last()).toContainText('unauthorized');
 
-  // Sessions: the expired one and the ended one are listed.
+  // Sessions: the expired one and the ended one are listed, each with its ended_reason.
   await expect(row(page, 'Sessions', 'rec-session-expired')).toContainText('Expired');
+  await expect(row(page, 'Sessions', 'rec-session-expired').getByRole('cell').last()).toHaveText('expired');
   await expect(row(page, 'Sessions', 'rec-session-ended')).toContainText('Ended');
   await expect(row(page, 'Sessions', 'rec-session-held')).toContainText('Held');
+  const ended = row(page, 'Sessions', 'rec-session-rejected');
+  await expect(ended).toContainText('Credential rejected');
+  await expect(ended.getByRole('cell').last()).toHaveText('credential_rejected');
 
   // Providers: the one whose secret does not resolve, with state, reason and contributions.
   const missing = row(page, 'Providers', 'rec-gpu-cloud');
@@ -115,6 +130,18 @@ test('the page shows how to use the gateway, its models, capacity, members, sess
   for (const value of Object.values(SECRET_VALUES)) expect(html).not.toContain(value);
   // Nothing was sent to the gateway or the pool but a GET.
   expect([...gateway.seen, ...pool.seen].filter((s) => s.method !== 'GET')).toEqual([]);
+});
+
+test('an older pool without the view Capacity has the capacity computed from its members', async ({ page }) => {
+  await page.goto(`${olderPool.url}${PAGE}`);
+  await settled(page);
+  const cap = row(page, 'Capacity', 'rec-hosted-large@7');
+  await expect(cap).toContainText('5 of 6 free');
+  await expect(cap).toContainText('52,000');
+  await expect(cap).toContainText('2099-01-01 00:00 UTC');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(older.seen.some((s) => s.path === '/views/Capacity')).toBe(true);
+  await expect(row(page, 'Pool members', 'rec-member-1')).toContainText('Available');
 });
 
 test('an unreachable pool shows its address as unreachable, and the rest of the page', async ({ page }) => {

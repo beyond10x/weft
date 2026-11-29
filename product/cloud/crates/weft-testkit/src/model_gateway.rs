@@ -59,6 +59,15 @@
 //! provider call that failed or timed out ends the session too, with no tokens, so the member's
 //! `live` does not stay raised. `cap` therefore bounds a member's sessions at one time, not its
 //! invocations. `RecordLimit` is left for a limit the provider reports; the gateway sends none.
+//!
+//! A provider that answers `401` or `403` refused the member's credential (cloudspec a910c53,
+//! `story:credential-member-state`): the gateway sends `RecordCredentialRejected {member_id,
+//! reason, at}` (reason `expired` or `revoked` when the provider's error message says so, else
+//! `unauthorized`; `at` the gateway's clock), which moves the member `Rejected` and ends its
+//! session with nothing spent, so the gateway sends no `EndSession` for it. The invocation then
+//! opens a new session, which the pool binds to another `Active` member or holds; held, it
+//! answers `limit_exceeded` (with no `held_until` when no member of the model is `Active`). A
+//! line `credential_rejected` with the session, member, model and reason goes to standard error.
 //! Standard error gets one line per invocation with its route or its session and member, the model
 //! and the token counts, never the input, the output or a credential.
 
@@ -254,68 +263,104 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         return Err(refusal(404, "model_unknown"));
     }
 
-    let session_id = next_session_id();
-    let session = json!({"session_id": session_id, "model": model});
-    pool_json(config, "POST", "/commands/OpenSession", &session)?;
-    let bind = json!({"session_id": session_id, "model": model, "used_at": now()});
-    let bound = pool_json(config, "POST", "/commands/BindSession", &bind)?;
-    if bound["outcome"] != "bound" {
-        let held_until = bound["row"]["held_until"].clone();
-        eprintln!("refused session={session_id} model={model} refusal=limit_exceeded");
-        return Err(Response::json(
-            429,
-            &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": held_until}),
-        ));
-    }
-    let member_id = bound["row"]["member_id"]
-        .as_str()
-        .ok_or_else(|| error(502, "pool_failed"))?
-        .to_string();
-    let secret = rows
-        .iter()
-        .find(|row| row["member_id"] == member_id.as_str())
-        .and_then(|row| row["secret"].as_str())
-        .ok_or_else(|| error(502, "pool_failed"))?
-        .to_string();
-    let variable = variable_of(&secret);
-    let Some(credential) = std::env::var_os(&variable)
-        .and_then(|value| value.into_string().ok())
-        .filter(|value| !value.is_empty())
-    else {
-        eprintln!(
-            "credential_missing session={session_id} member={member_id} secret={secret} variable={variable}"
-        );
-        return Err(Response::json(
-            500,
-            &json!({"error": "credential_missing", "secret": secret, "variable": variable}),
-        ));
-    };
-    pool_json(
-        config,
-        "POST",
-        "/commands/CountSession",
-        &json!({ "member_id": member_id }),
-    )?;
+    // Each member the provider refuses is rejected and leaves the model's Active members, so the
+    // loop ends within one round per member: bound to a member that answers, or held.
+    for _ in 0..=rows.len() {
+        let session_id = next_session_id();
+        let session = json!({"session_id": session_id, "model": model});
+        pool_json(config, "POST", "/commands/OpenSession", &session)?;
+        let bind = json!({"session_id": session_id, "model": model, "used_at": now()});
+        let bound = pool_json(config, "POST", "/commands/BindSession", &bind)?;
+        if bound["outcome"] != "bound" {
+            let held_until = bound["row"]["held_until"].clone();
+            eprintln!("refused session={session_id} model={model} refusal=limit_exceeded");
+            return Err(Response::json(
+                429,
+                &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": held_until}),
+            ));
+        }
+        let member_id = bound["row"]["member_id"]
+            .as_str()
+            .ok_or_else(|| error(502, "pool_failed"))?
+            .to_string();
+        let secret = rows
+            .iter()
+            .find(|row| row["member_id"] == member_id.as_str())
+            .and_then(|row| row["secret"].as_str())
+            .ok_or_else(|| error(502, "pool_failed"))?
+            .to_string();
+        let variable = variable_of(&secret);
+        let Some(credential) = std::env::var_os(&variable)
+            .and_then(|value| value.into_string().ok())
+            .filter(|value| !value.is_empty())
+        else {
+            eprintln!(
+                "credential_missing session={session_id} member={member_id} secret={secret} variable={variable}"
+            );
+            return Err(Response::json(
+                500,
+                &json!({"error": "credential_missing", "secret": secret, "variable": variable}),
+            ));
+        };
+        pool_json(
+            config,
+            "POST",
+            "/commands/CountSession",
+            &json!({ "member_id": member_id }),
+        )?;
 
-    let called = call_provider(config, &credential, &provider_body);
-    let tokens = called
-        .as_ref()
-        .map_or(0, |(_, input_tokens, output_tokens)| {
-            input_tokens + output_tokens
+        let called = match call_provider(config, &credential, &provider_body) {
+            Err(Failed::Rejected(reason)) => {
+                record_rejected(config, &member_id, reason)?;
+                eprintln!(
+                    "credential_rejected session={session_id} member={member_id} model={model} reason={reason}"
+                );
+                continue;
+            }
+            Err(Failed::Answer(response)) => Err(response),
+            Ok(answer) => Ok(answer),
+        };
+        let tokens = called
+            .as_ref()
+            .map_or(0, |(_, input_tokens, output_tokens)| {
+                input_tokens + output_tokens
+            });
+        let ended = end_session(config, &session_id, &member_id, tokens);
+        let (output, input_tokens, output_tokens) = called?;
+        ended?;
+        eprintln!(
+            "invoke session={session_id} member={member_id} model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
+        );
+        return Ok(Invoked {
+            output,
+            input_tokens,
+            output_tokens,
+            session_id: Some(session_id),
+            member_id: Some(member_id),
         });
-    let ended = end_session(config, &session_id, &member_id, tokens);
-    let (output, input_tokens, output_tokens) = called?;
-    ended?;
-    eprintln!(
-        "invoke session={session_id} member={member_id} model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
-    );
-    Ok(Invoked {
-        output,
-        input_tokens,
-        output_tokens,
-        session_id: Some(session_id),
-        member_id: Some(member_id),
-    })
+    }
+    eprintln!("provider_failed model={model} error=every_member_rejected");
+    Err(error(502, "provider_failed"))
+}
+
+/// Records at the pool that the provider refused `member_id`'s credential
+/// (`RecordCredentialRejected`, at the gateway's clock): the member is `Rejected` and the session
+/// bound to it ends with nothing spent. A member another call rejected first (`member_not_active`)
+/// is rejected already.
+fn record_rejected(config: &Config, member_id: &str, reason: &str) -> Result<(), Response> {
+    let input = json!({"member_id": member_id, "reason": reason, "at": now()});
+    let path = "/commands/RecordCredentialRejected";
+    let answer = pool_call(config, "POST", path, &input)?;
+    let not_active = || {
+        serde_json::from_slice::<Value>(&answer.body)
+            .is_ok_and(|body| body["error"] == "member_not_active")
+    };
+    if answer.status == 200 || (answer.status == 409 && not_active()) {
+        Ok(())
+    } else {
+        eprintln!("pool_failed path={path} status={}", answer.status);
+        Err(error(502, "pool_failed"))
+    }
 }
 
 /// The environment variable that holds the credential of a member whose secret is `secret`: the
@@ -420,11 +465,39 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// A provider call that gave no answer.
+#[derive(Debug)]
+enum Failed {
+    /// The provider refused the member's credential (`401` or `403`), with the
+    /// `weft.credentials.RejectionReason` the pool records.
+    Rejected(&'static str),
+    /// Any other failure, with the gateway's answer.
+    Answer(Response),
+}
+
+/// The rejection reason of a provider's `401` or `403` answer: `expired` or `revoked` when the
+/// message of its error (the Messages API's `{"error": {"message"}}`) says so, else
+/// `unauthorized`. The message is read, never logged.
+fn rejection_reason(body: &[u8]) -> &'static str {
+    let message = serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| body["error"]["message"].as_str().map(str::to_lowercase))
+        .unwrap_or_default();
+    if message.contains("expired") {
+        "expired"
+    } else if message.contains("revoked") {
+        "revoked"
+    } else {
+        "unauthorized"
+    }
+}
+
 fn call_provider(
     config: &Config,
     credential: &str,
     body: &Value,
-) -> Result<(String, i64, i64), Response> {
+) -> Result<(String, i64, i64), Failed> {
+    let failed = |status, code| Failed::Answer(error(status, code));
     let authorization = format!("Bearer {credential}");
     let answer = http_json::request(
         &config.provider,
@@ -439,15 +512,20 @@ fn call_provider(
         config.timeout,
     )
     .map_err(|failure| match failure.kind() {
-        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => refusal(504, "timeout"),
-        _ => error(502, "provider_failed"),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+            Failed::Answer(refusal(504, "timeout"))
+        }
+        _ => failed(502, "provider_failed"),
     })?;
+    if matches!(answer.status, 401 | 403) {
+        return Err(Failed::Rejected(rejection_reason(&answer.body)));
+    }
     if answer.status != 200 {
         eprintln!("provider_failed status={}", answer.status);
-        return Err(error(502, "provider_failed"));
+        return Err(failed(502, "provider_failed"));
     }
     let answer: Value =
-        serde_json::from_slice(&answer.body).map_err(|_| error(502, "provider_failed"))?;
+        serde_json::from_slice(&answer.body).map_err(|_| failed(502, "provider_failed"))?;
     let output: String = answer["content"]
         .as_array()
         .map(|blocks| {
@@ -463,7 +541,7 @@ fn call_provider(
         answer["usage"]["output_tokens"].as_i64(),
     ) {
         (Some(input_tokens), Some(output_tokens)) => Ok((output, input_tokens, output_tokens)),
-        _ => Err(error(502, "provider_failed")),
+        _ => Err(failed(502, "provider_failed")),
     }
 }
 

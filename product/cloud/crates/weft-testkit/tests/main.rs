@@ -25,6 +25,7 @@ mod release_live;
 mod release_steps;
 mod secret_store;
 mod single_rules;
+mod step_refusal;
 mod workload_inputs;
 
 mod trivial {

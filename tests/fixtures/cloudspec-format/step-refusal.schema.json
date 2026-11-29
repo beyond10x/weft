@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "cloudspec-step-refusal/1",
+  "description": "One line a runtime writes once at start for each level step of blocks/components.yaml it does not run (docs/layers/runtime-ports.md, Level steps).",
+  "type": "object",
+  "required": ["format", "component", "view", "command", "actor", "every", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "cloudspec-step-refusal/1"
+    },
+    "component": {
+      "description": "The component whose steps list the step.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "view": {
+      "description": "The qualified name of the step's view.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.[A-Z][A-Za-z0-9]*$"
+    },
+    "command": {
+      "description": "The qualified name of the step's command.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.[A-Z][A-Za-z0-9]*$"
+    },
+    "actor": {
+      "description": "The qualified name of the actor the step runs its command as.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*\\.[A-Z][A-Za-z0-9]*$"
+    },
+    "every": {
+      "description": "The step's polling period, an ISO 8601 duration as the step declares it.",
+      "type": "string",
+      "minLength": 3,
+      "pattern": "^P([0-9]+D)?(T([0-9]+H)?([0-9]+M)?([0-9]+(\\.[0-9]+)?S)?)?$"
+    },
+    "reason": {
+      "description": "Why the runtime does not run the step, as a snake_case name.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    }
+  }
+}

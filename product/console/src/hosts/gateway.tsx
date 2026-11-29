@@ -7,8 +7,9 @@
 // is not configured or does not answer shows so, with its address, and the other parts still show.
 // In fixture mode every answer comes from ui/fixtures/operator/hosts/ModelGateway.yaml.
 //
-// A table is a list of columns (label and cell): a field the pool adds later (a member's state and
-// rejected_reason, a session's ended_reason) is one more entry.
+// A table is a list of columns (label and cell). Since cloudspec a910c53 a member shows its state
+// and rejected_reason, a session its ended_reason, and the capacity comes from the pool's view
+// Capacity (computed from Members for an older pool that answers it 404).
 
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -19,8 +20,8 @@ import { Badge, EmptyState, ScrollRegion, Skeleton } from '../ui/kit.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import * as fmt from '../renderer/format.ts';
 import type { Json } from '../renderer/types.ts';
-import { SERVICES_CONFIG_ID, capacity, curlRequest, epochIso, epochText, memberStatus, modelKey, parseServices, routeOf, rowsOf, sessionStatus } from './gateway-data.ts';
-import type { GatewayModel, Member, ServicesConfig, Session } from './gateway-data.ts';
+import { SERVICES_CONFIG_ID, capacity, capacityOfView, curlRequest, epochIso, epochText, memberStatus, modelKey, parseServices, routeOf, rowsOf, sessionStatus } from './gateway-data.ts';
+import type { CapacityRow, CapacityViewRow, GatewayModel, Member, ServicesConfig, Session } from './gateway-data.ts';
 
 type Part = 'gateway' | 'pool' | 'control';
 
@@ -225,11 +226,18 @@ const GatewayModels: HostComponent = () => {
   );
 };
 
-/** Capacity per model, computed from the pool's members. */
+/**
+ * Capacity per model from the pool's view Capacity; an older pool answers it 404, and then the
+ * capacity is computed from its members.
+ */
 const PoolCapacity: HostComponent = () => {
-  const { answer, members } = useMembers();
+  const view = useAnswer('pool', '/views/Capacity');
+  const { answer: membersAnswer, members } = useMembers();
+  const older = view.state === 'failed' && view.status === 404;
+  const answer = older ? membersAnswer : view;
+  const path = older ? '/views/Members' : '/views/Capacity';
   const now = nowSeconds();
-  const columns: Column<ReturnType<typeof capacity>[number]>[] = [
+  const columns: Column<CapacityRow>[] = [
     { label: 'Model', cell: (r) => mono(r.model) },
     { label: 'Free sessions', cell: (r) => `${fmt.number(r.free)} of ${fmt.number(r.cap)} free` },
     { label: 'Remaining tokens', cell: (r) => fmt.number(r.remaining), num: true },
@@ -237,10 +245,10 @@ const PoolCapacity: HostComponent = () => {
     { label: 'Members', cell: (r) => (r.exhausted ? `${r.members}, ${r.exhausted} exhausted` : String(r.members)) },
   ];
   return (
-    <Answered part="pool" path="/views/Members" answer={answer}>
-      {() => {
-        const rows = capacity(members ?? [], now);
-        return rows.length ? <RowsTable label="Capacity" columns={columns} rows={rows} rowKey={(r) => r.model} /> : <EmptyState message="The pool has no member: no remote model has capacity." />;
+    <Answered part="pool" path={path} answer={answer}>
+      {(body) => {
+        const rows = older ? capacity(members ?? [], now) : capacityOfView((rowsOf(body) ?? []) as CapacityViewRow[], members, now);
+        return rows.length ? <RowsTable label="Capacity" columns={columns} rows={rows} rowKey={(r) => r.model} /> : <EmptyState message="The pool has no active member: no remote model has capacity." />;
       }}
     </Answered>
   );
@@ -258,6 +266,7 @@ const PoolMembers: HostComponent = () => {
     { label: 'Live / cap', cell: (m) => `${num(m.live)} / ${num(m.cap)}`, num: true },
     { label: 'Remaining', cell: (m) => num(m.remaining), num: true },
     { label: 'Resets at', cell: (m) => <When at={m.resets_at} /> },
+    { label: 'Rejected', cell: (m) => (m.rejected_reason ? <>{mono(m.rejected_reason)} <When at={m.rejected_at} /></> : <span className="muted">—</span>) },
   ];
   return (
     <Answered part="pool" path="/views/Members" answer={answer}>
@@ -277,6 +286,7 @@ const PoolSessions: HostComponent = () => {
     { label: 'Held until', cell: (s) => <When at={s.held_until} /> },
     { label: 'Used at', cell: (s) => <When at={s.used_at} /> },
     { label: 'Tokens spent', cell: (s) => num(s.tokens_spent), num: true },
+    { label: 'Ended reason', cell: (s) => mono(s.ended_reason) },
   ];
   return (
     <Answered part="pool" path="/views/Sessions" answer={answer}>

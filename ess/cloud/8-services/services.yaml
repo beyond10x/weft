@@ -55,6 +55,12 @@ types:
     kind: enum
     variants: [publish, consume, read, write, admin]
 
+  # story:providers-register: the contracts of layer 1 a provider's offering may serve, by the
+  # contract's block name; a need on that contract binds to an offering of it.
+  - name: weft.services.HostedContract
+    kind: enum
+    variants: [model_endpoint]
+
 entities:
 
   # § 13 lines 514-526 Offering: a kind of managed service with a simplified API of its own. A
@@ -88,6 +94,33 @@ entities:
         - name: retire
           from: [Published]
           to: Retired
+
+  # story:providers-register: an offering a provider hosts (weft.providers, layer 6), of one
+  # contract, with the models behind it. No engine of this cloud runs it, so it is not an
+  # Offering of the catalog above and no service instance is provisioned from it: a need on its
+  # contract binds to it directly (docs/layers/services.md § Models).
+  # OPEN: a retired provider's offerings stay Published; withdrawing them is a command of this
+  # layer that reads the provider, not part of RetireProvider (layer rule).
+  - name: weft.services.ProviderOffering
+    naming:
+      summary: An offering of one contract that a provider hosts, with the models behind it.
+    identity:
+      name: provider_offering_id
+      type: weft.shared.ProviderOfferingId
+    fields:
+      - name: provider_id
+        type: weft.shared.ProviderId
+      - name: contract
+        type: weft.services.HostedContract
+      - name: models
+        type: List<String>
+        summary: The model names the provider serves behind this offering.
+    relations:
+      - {name: provider_id, kind: references, target: weft.providers.Provider, cardinality: one, via: provider_id}
+    lifecycle:
+      initial: Published
+      states: [Published]
+      terminal: [Published]
 
   # § 13 lines 533-535 ServiceInstance: one provisioned offering in an account or a formation.
   # cloudspec (layer rule): in a scope; the formation that uses it is the composition's (layer 9),
@@ -355,6 +388,10 @@ events:
   - name: weft.services.OfferingRetired
     fields:
       - {name: offering_id, type: weft.shared.OfferingId}
+  # story:providers-register
+  - name: weft.services.ProviderOfferingPublished
+    fields:
+      - {name: provider_offering_id, type: weft.shared.ProviderOfferingId}
   # weft@6798e7d:ess/7-services/catalog.yaml:730
   - name: weft.services.ServiceInstanceProvisioning
     fields:
@@ -524,6 +561,39 @@ commands:
       - name: wrong-state
         wrong_state: true
         error: weft.services.StateConflict
+
+  # story:providers-register: the operator publishes what a provider hosts. Refused unless the
+  # provider is Ready and contributes offerings.
+  - name: weft.services.PublishProviderOffering
+    naming:
+      display: Publish an offering a provider hosts
+    input:
+      - {name: provider_offering_id, type: weft.shared.ProviderOfferingId}
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: contract, type: weft.services.HostedContract}
+      - {name: models, type: List<String>}
+    outcomes:
+      - name: no-such-provider
+        when_related: {via: input.provider_id, exists: false}
+        error: weft.providers.NoSuchProvider
+      - name: provider-not-ready
+        when_related: {via: input.provider_id, predicate: state != Ready}
+        error: weft.providers.ProviderNotReady
+      - name: provider-not-offerings
+        when_related:
+          via: input.provider_id
+          predicate: {not: {exists: {in: contributes, as: c, that: c == offerings}}}
+        error: weft.providers.NotContributed
+      - name: published
+        creates: weft.services.ProviderOffering
+        instance: provider_offering_id
+        sets:
+          provider_id: input.provider_id
+          contract: input.contract
+          models: input.models
+        emits: [weft.services.ProviderOfferingPublished]
+        payload:
+          weft.services.ProviderOfferingPublished: {provider_offering_id: input.provider_offering_id}
 
   # § 13 lines 510-512 and 533-535: take a ready service from weft by name, in an account.
   # cloudspec (layer rule): weft's optional formation and the minted system formation are cut;
@@ -1186,6 +1256,20 @@ views:
       - {name: name, type: String}
       - {name: kind, type: weft.services.OfferingKind}
       - {name: summary, type: String}
+
+  # story:providers-register: the offerings providers host of one contract, the rows a binding
+  # picks from for a need on that contract.
+  - name: weft.services.ProviderOfferings
+    source: weft.services.ProviderOffering
+    consistency: read_your_writes
+    params:
+      - {name: contract, type: weft.services.HostedContract}
+    filter: contract == param.contract
+    fields:
+      - {name: provider_offering_id, type: weft.shared.ProviderOfferingId}
+      - {name: provider_id, type: weft.shared.ProviderId}
+      - {name: contract, type: weft.services.HostedContract}
+      - {name: models, type: List<String>}
 
   # § 13 lines 514-532 Offering and Engine (operator): which engine runs each offering.
   # weft@6798e7d:ess/7-services/catalog.yaml:2298

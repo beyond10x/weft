@@ -7,8 +7,8 @@
 //! `{"id", "type": "message", "role": "assistant", "model", "content": [{"type": "text", "text":
 //! "echo:<text of the last message>"}], "stop_reason": "end_turn", "usage": {"input_tokens":
 //! <bytes of the text of every message>, "output_tokens": <bytes of the output>}}`. A message's
-//! `content` is a string or a list of blocks, whose `text` blocks count. Without a credential the
-//! answer is `401`, without either header or with a body that does not read `400`, in the API's
+//! `content` is a string or a list of blocks, whose `text` blocks count. Without a credential, or
+//! with one a test made the stub refuse ([`Stub::rejecting`]), the answer is `401`, without either header or with a body that does not read `400`, in the API's
 //! error shape `{"type": "error", "error": {"type", "message"}}`. Standard error gets one line per
 //! call that says whether a credential arrived and the token counts, never the credential, the
 //! input or the output.
@@ -29,6 +29,7 @@ pub struct Stub {
     delay: Duration,
     seen: Mutex<Vec<String>>,
     calls: AtomicU64,
+    rejected: Vec<String>,
 }
 
 fn api_error(status: u16, kind: &str, message: &str) -> Response {
@@ -52,6 +53,19 @@ fn text_of(content: &Value) -> String {
 }
 
 impl Stub {
+    /// A stub that answers `401` (`authentication_error`) to a call with one of `credentials`,
+    /// as a provider answers a credential it refuses, and as [`Stub::new`] with no delay to any
+    /// other.
+    pub fn rejecting(credentials: &[&str]) -> Self {
+        Self {
+            rejected: credentials
+                .iter()
+                .map(|value| (*value).to_string())
+                .collect(),
+            ..Self::default()
+        }
+    }
+
     /// A stub that waits `delay` before each answer.
     pub fn new(delay: Duration) -> Self {
         Self {
@@ -93,6 +107,10 @@ impl Stub {
         }
         if let Ok(mut seen) = self.seen.lock() {
             seen.push(credential.to_string());
+        }
+        if self.rejected.iter().any(|rejected| rejected == credential) {
+            eprintln!("invoke credential=rejected");
+            return api_error(401, "authentication_error", "invalid credential");
         }
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let Some(messages) = body["messages"].as_array() else {
