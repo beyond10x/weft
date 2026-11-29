@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:10:00Z",
+  "actor": "human:operator",
+  "artifact": "story:runpod-model-presets",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, typed in the session on 2026-11-29: Runpod presets of approved models naming a minimum GPU and settings; pick runpod, the model with its cost, OK"
+  }
+}
