@@ -65,6 +65,11 @@
 //! (the instance reads `Running` and is no longer on it). A `5xx` answer without
 //! `committed: true` counts as no answer.
 //!
+//! An instance of an `Active` assignment that reads `Exited` or `Failed`, an end the agent
+//! records, is reported in each pass with `weft.nodes.InstanceObserved`, observed `Stopped`: its
+//! assignment ends and its placement is released, so the node's capacity comes back
+//! (`follow::stopped`, `story:failed-instance-releases-placement`).
+//!
 //! An instance whose workload has package kind `Process` (`weft.workloads.NodeInstanceRuns`,
 //! read in a pass that takes an instance) is verified the same way and then runs through the
 //! `workloads` port as a `Service` replica does, never through the exec port (without a
@@ -102,6 +107,7 @@ use crate::report::Report;
 mod checks;
 mod reload;
 mod resume;
+mod stopped;
 mod supervise;
 
 use supervise::Supervised;
@@ -153,6 +159,20 @@ pub struct Follower<'a> {
     records: &'a (dyn NodeRecords + Sync),
     /// The processes of process workloads that ran and that this run still holds.
     supervised: Mutex<Vec<Supervised>>,
+    /// The session this run opened (`hello`), which `weft.nodes.InstanceObserved` names.
+    session_id: Option<String>,
+    /// The assignments whose ended instance this run reported observed `Stopped`, answered.
+    observed: Mutex<HashSet<String>>,
+}
+
+/// What one read of the work list gives ([`Follower::work`]).
+struct Work {
+    /// The `Scheduled` and `Starting` instances of the `Active` assignments.
+    instances: Vec<Value>,
+    /// The `Active` assignments, as rows of the work list.
+    assignments: Vec<Value>,
+    /// The `Exited` and `Failed` instances of the `Active` assignments (`follow::stopped`).
+    ended: Vec<Value>,
 }
 
 /// The instances of this run that [`Follower::pass`] reads and writes.
@@ -228,6 +248,8 @@ impl<'a> Follower<'a> {
             retry_after: RETRY_AFTER,
             records: &UNKEPT,
             supervised: Mutex::new(Vec::new()),
+            session_id: None,
+            observed: Mutex::new(HashSet::new()),
         }
     }
 
@@ -246,6 +268,16 @@ impl<'a> Follower<'a> {
     pub fn pacing(mut self, pass: Duration, retry_after: u64) -> Self {
         self.pass = pass;
         self.retry_after = retry_after;
+        self
+    }
+
+    /// The same follower on the session `session_id` its run opened: each instance of its
+    /// `Active` assignments that reads `Exited` or `Failed` is reported observed `Stopped`, which
+    /// ends the assignment and releases its placement (`follow::stopped`). Without a session,
+    /// nothing is reported.
+    #[must_use]
+    pub fn session(mut self, session_id: &str) -> Self {
+        self.session_id = Some(session_id.to_owned());
         self
     }
 
@@ -278,9 +310,10 @@ impl<'a> Follower<'a> {
     }
 
     /// One pass over the work list: the `RecordInstanceExited` not answered are sent again, then
-    /// the work list is read, the `RecordInstanceRunning` not answered are sent again, the
-    /// refused starts that are due are made again, and every instance it takes is started; each
-    /// start on a thread of `scope`.
+    /// the work list is read, its ended instances are reported observed `Stopped`
+    /// (`follow::stopped`), the `RecordInstanceRunning` not answered are sent again, the refused
+    /// starts that are due are made again, and every instance it takes is started; each start on
+    /// a thread of `scope`.
     fn pass<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
@@ -288,13 +321,18 @@ impl<'a> Follower<'a> {
         taken: &mut Taken,
     ) -> Result<(), String> {
         self.record_unexited();
-        let (instances, assignments) = match self.work() {
+        let Work {
+            instances,
+            assignments,
+            ended,
+        } = match self.work() {
             Ok(work) => work,
             Err(error) => {
                 eprintln!("weft-agent: pass {pass}: the work list: {error}");
                 return Ok(());
             }
         };
+        self.observe_stopped(&ended)?;
         self.record_unrecorded(&instances);
         self.retry_due(scope, pass, &instances);
         // How the workload of each instance on the node runs, read once in a pass that takes an
@@ -540,9 +578,10 @@ impl<'a> Follower<'a> {
     }
 
     /// The `Scheduled` and `Starting` instances of the `Active` assignments of this node's work
-    /// list, as rows of `weft.workloads.Instances`, each with the `assignment_id` of its
-    /// assignment, and those assignments, as rows of the work list.
-    fn work(&self) -> Result<(Vec<Value>, Vec<Value>), String> {
+    /// list and its ended ones (`Exited`, `Failed`), as rows of `weft.workloads.Instances`, each
+    /// with the `assignment_id` of its assignment, and those assignments, as rows of the work
+    /// list.
+    fn work(&self) -> Result<Work, String> {
         let assigned = rows(
             self.client
                 .view(WORK_LIST, &[("node_id", self.node_id)])
@@ -559,7 +598,11 @@ impl<'a> Follower<'a> {
             .map(|row| (row["instance_id"].clone(), row["assignment_id"].clone()))
             .collect();
         if active.is_empty() {
-            return Ok((Vec::new(), assignments));
+            return Ok(Work {
+                instances: Vec::new(),
+                assignments,
+                ended: Vec::new(),
+            });
         }
         let instances = rows(
             self.client
@@ -567,16 +610,23 @@ impl<'a> Follower<'a> {
                 .map_err(|error| format!("{INSTANCES}: {error}"))?,
             INSTANCES,
         )?;
-        let instances = instances
+        let (ended, instances): (Vec<Value>, Vec<Value>) = instances
             .into_iter()
-            .filter(|row| row["state"] == "Scheduled" || row["state"] == "Starting")
+            .filter(|row| {
+                let state = row["state"].as_str().unwrap_or_default();
+                matches!(state, "Scheduled" | "Starting") || stopped::ENDED.contains(&state)
+            })
             .filter_map(|mut row| {
                 let assignment_id = active.get(&row["instance_id"])?.clone();
                 row["assignment_id"] = assignment_id;
                 Some(row)
             })
-            .collect();
-        Ok((instances, assignments))
+            .partition(|row| stopped::ENDED.contains(&row["state"].as_str().unwrap_or_default()));
+        Ok(Work {
+            instances,
+            assignments,
+            ended,
+        })
     }
 
     /// How the workload of each instance on this node runs, by instance: the rows of

@@ -1,7 +1,7 @@
 //! `weft.node.StopAssignmentProcesses` (`ess/5-runtime/node.yaml`), invoked by the hand-run
 //! binding `node-stop-processes-on-release` on `weft.nodes.AssignmentReleased`
-//! (`story:release-assignment-closes-sessions`) and by the generated `node-stop-processes-on-end`
-//! on `weft.nodes.AssignmentEnded`. Its outcomes, in their order:
+//! (`story:release-assignment-closes-sessions`) and by the hand-run `node-stop-processes-on-end`
+//! on `weft.nodes.AssignmentEnded` (`story:failed-instance-releases-placement`). Its outcomes, in their order:
 //!
 //! - `none-running`: no `weft.node.LocalProcess` of the assignment outside `Stopped`; refused with
 //!   `weft.node.ProcessNotRunning`, nothing changes;

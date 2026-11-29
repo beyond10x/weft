@@ -7,6 +7,7 @@ mod cloudspec_apply_args;
 mod cloudspec_goldens;
 mod cloudspec_snippet;
 mod cloudspec_submit;
+mod failed_instance_release;
 mod formation_edit;
 mod host_paths;
 mod https;

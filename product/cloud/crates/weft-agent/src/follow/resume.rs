@@ -25,9 +25,10 @@
 //! Each instance not run is sent `weft.workloads.RecordInstanceFailed` as the NodeAgent, exit code
 //! none, with what the place answered in its reason, and written to the report file
 //! ([`crate::report::Report::ended`]). The instance leaves `Running` (`failed`, or `failed-restart`
-//! when its restart policy restarts it); its assignment stays `Active` (the end of an assignment
-//! follows `InstanceObserved` of a stop, which the control host does not implement yet). A read
-//! or a command that is not answered is said on standard error and the run goes on.
+//! when its restart policy restarts it). Its assignment ends in the first pass after
+//! (`super::stopped`: the instance is reported observed `Stopped`, and the control host ends the
+//! assignment and releases its placement, `story:failed-instance-releases-placement`). A read or
+//! a command that is not answered is said on standard error and the run goes on.
 
 use serde_json::{json, Value};
 use weft_platform::node::{WorkloadError, WorkloadKey, WorkloadState, Workloads};
