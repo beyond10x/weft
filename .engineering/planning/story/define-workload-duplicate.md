@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:define-workload-duplicate
 kind: story
-status: draft
+status: active
 title: A duplicate DefineWorkload is refused; a changed submission replaces the previous workloads
 relations:
 - decomposes: epic:model-gateway
@@ -14,7 +14,10 @@ scope:
   path: product/cloud/crates/weft-impl/
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests/
-revision: 4
+revision: 6
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-29T06:30:37Z", actor: "human:operator", revision: 5}
+- {from: "proposed", to: "active", at: "2026-11-29T06:30:37Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Found
 

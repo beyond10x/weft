@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:binding-environment
 kind: story
-status: active
+status: implemented
 title: 'cloudspec pin 0b54f0c: a binding gives a program its environment; the env file template goes'
 relations:
 - decomposes: epic:model-gateway
@@ -26,10 +26,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T05:49:14Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-29T05:49:14Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T06:39:58Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
