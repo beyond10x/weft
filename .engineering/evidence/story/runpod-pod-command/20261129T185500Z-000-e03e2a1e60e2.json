@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T18:55:00Z",
+  "actor": "human:operator",
+  "artifact": "story:runpod-pod-command",
+  "kind": "story",
+  "revision": 11,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner, typed in the session on 2026-11-29: do runpod, pick the qwen model the other gateway ran, enough KV headroom, under 2 EUR per hour"
+  }
+}
