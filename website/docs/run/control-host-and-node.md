@@ -181,6 +181,52 @@ Without `--host-processes`, the agent runs exec-only. With the flag, it also run
 it cannot find the daemon's user, or when the daemon does not serve host processes. It then says
 why in one line on standard error.
 
+## One script for all of it
+
+[`tools/local-weft.sh`](https://github.com/beyond10x/weft/blob/main/tools/local-weft.sh) does
+the steps above on one machine and keeps the processes running after the shell that started them
+ends:
+
+```shell-session
+$ tools/local-weft.sh up
+$ tools/local-weft.sh status
+$ tools/local-weft.sh down
+```
+
+`up`:
+
+1. Builds the test build of `weft` and `weft-agent`, the generated crates first, and copies both
+   binaries to the state directory. The units then do not depend on the checkout.
+2. Starts the substrate daemon 0.29.0 as the user unit `weft-local-substrate`, with
+   `Delegate=yes`, as the scripts of [Start a substrate daemon](#start-a-substrate-daemon) do.
+3. Starts the control host as the user unit `weft-local-control` on `127.0.0.1`, placement
+   `Hosts`.
+4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
+   operator, from `CreateCloud` to `ProvisionPoolNode`, and writes the node and its join token to
+   `node.env`.
+5. Defines the resource class `gpu` with `weft.inventory.DefineResourceClass`: category
+   `Compute`, unit `Count`, not divisible, sharing `Exclusive`, scope `NodeLocal`, lifetime
+   `Instance`. A node agent's `ReportDevice` for a GPU answers `unknown-class` until the class
+   exists. `up` sends it every time, before the agent starts, and also when the units already
+   run. The answer `exists` counts as done.
+6. Starts the node agent as the user unit `weft-local-agent`, as your user, with
+   `--host-processes` on the daemon's cgroup root. It waits for the agent's first opened session.
+
+A second `up` while the three units run says so and exits 0. `up` fails when another process
+listens on the port. `down` stops the units and keeps the state directory, so the next `up` runs
+the same cloud and node again. `status` prints each unit's state, the control host's address and
+the nodes of `GET /weft/views/Nodes`. It exits 0 when the three units run and the control host
+answers, and 3 otherwise. A bad argument exits 2, a failed step 1.
+
+| Variable | Default | Means |
+|---|---|---|
+| `WEFT_LOCAL_DIR` | `$HOME/.local/state/weft-local` | The state directory: the binaries, `weft.db`, `weft.log`, `node.env`, `agent.jsonl` and the daemon's files under `substrate/`. |
+| `WEFT_LOCAL_PORT` | `7480` | The control host's port on `127.0.0.1`. |
+
+The daemon's socket is `$XDG_RUNTIME_DIR/weft-local/sock`. The units are transient: they do not
+start again after a reboot, and `up` starts them again. The unit names are fixed, so one user runs
+one local weft.
+
 ## Limits of host processes
 
 The agent refuses a host process before anything runs when substrate cannot keep the workload's
