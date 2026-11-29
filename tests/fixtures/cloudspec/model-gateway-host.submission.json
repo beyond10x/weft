@@ -21,6 +21,12 @@
         "from": "gateway",
         "to": "pool",
         "to_port": "sessions"
+      },
+      {
+        "carries": "model_endpoint/1",
+        "from": "gateway",
+        "to": "local-models",
+        "to_port": "models"
       }
     ],
     "parts": {
@@ -52,6 +58,44 @@
             "name": "models",
             "protocol": "http",
             "tcp": 8400
+          }
+        ],
+        "provides": [
+          {
+            "contract": "model_endpoint/1",
+            "port": "models"
+          }
+        ],
+        "run_as": {
+          "user": "deployer"
+        },
+        "shape": "daemon"
+      },
+      "local-models": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8402"
+        ],
+        "devices": [
+          {
+            "count": 1,
+            "kind": "gpu",
+            "optional": true
+          }
+        ],
+        "in": "workstation",
+        "isolation": "none",
+        "kind": "process",
+        "package": {
+          "kind": "process"
+        },
+        "ports": [
+          {
+            "bind": "loopback",
+            "name": "models",
+            "protocol": "http",
+            "tcp": 8402
           }
         ],
         "provides": [
@@ -113,7 +157,7 @@
         }
       }
     },
-    "summary": "The model gateway of model-gateway.yaml on one host, as a runtime that runs host processes can take it today. The group llm provides model_endpoint through the gateway's port models, so a local agent session reaches one model endpoint and nothing of its inside. Gateway and pool are host processes of shape daemon in one scope placed on the host, run as the deploying user, each serving a TCP port on loopback; a link names the port it reaches. The pool still runs the specification of the domain credentials in blocks/; it provides the hosted contract credential_pool on its port sessions. The gateway reads the provider's credentials from an environment file on the host, the one way a value reaches a process there, and reaches the hosted provider through an egress to its address, the way a host process reaches outside the host; the target model names the provider as an external part and its upstream as a need. No program is named; a deployment binding outside this repository gives each process its command, so a generator refuses each process for its missing command until one does."
+    "summary": "The model gateway of model-gateway.yaml on one host, as a runtime that runs host processes can take it today, with a local model runtime beside the hosted provider. The group llm provides model_endpoint through the gateway's port models, so a local agent session reaches one model endpoint and nothing of its inside. Gateway, local model runtime and pool are host processes of shape daemon in one scope placed on the host, run as the deploying user, each serving a TCP port on loopback; a link names the port it reaches. The pool still runs the specification of the domain credentials in blocks/; it provides the hosted contract credential_pool on its port sessions. The gateway reaches the local model runtime by a link to its port; which model names go there and which to the hosted provider is the gateway program's configuration, given with its program by the binding, not by this architecture (the target model types it as two upstream needs and routes). It reads the provider's credentials from an environment file on the host, the one way a value reaches a process there, and reaches the hosted provider through an egress to its address, the way a host process reaches outside the host; the target model names the provider as an external part and its upstream as a need. The local model runtime provides model_endpoint on its own port and asks for one GPU of the host, optional, so it runs on the processor of a host that has none. No program is named; a deployment binding outside this repository gives each process its command, so a generator refuses each process for its missing command until one does."
   },
   "binding": {
     "architecture": "model-gateway-host",
@@ -124,6 +168,13 @@
           "/usr/bin/true",
           "--listen",
           "127.0.0.1:8400"
+        ]
+      },
+      "local-models": {
+        "command": [
+          "/usr/bin/true",
+          "--listen",
+          "127.0.0.1:8402"
         ]
       },
       "pool": {
@@ -143,7 +194,7 @@
     "steps": [
       {
         "counts": {
-          "mapped": 17,
+          "mapped": 23,
           "mapped_with_loss": 0,
           "refused": 0
         },
@@ -203,6 +254,37 @@
             "to": "cloud.workloads.Workload.environment_files"
           },
           {
+            "note": "a program run on its scope's host (local-models, workload kind process, shape daemon)",
+            "object": "parts.local-models",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload package_kind Process, shape Daemon, isolation None"
+          },
+          {
+            "note": "a TCP port a host process serves, with its bind (loopback or all) and protocol (models, tcp 8402, bind loopback, protocol http)",
+            "object": "parts.local-models.ports[0]",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.ports: a ServedPort weft observes on the node"
+          },
+          {
+            "note": "the argv of a host process (3 words)",
+            "object": "parts.local-models.command",
+            "source": "binding",
+            "status": "mapped",
+            "to": "cloud.workloads.Process.command"
+          },
+          {
+            "note": "the host user a host process runs as: the deployer (local-models as deployer)",
+            "object": "parts.local-models.run_as",
+            "status": "mapped",
+            "to": "cloud.workloads.Workload.run_as"
+          },
+          {
+            "note": "a device a host process asks of its node, passed through: the node reports its devices as inventory and serves them on the port devices (local-models, 1 gpu, optional)",
+            "object": "parts.local-models.devices[0]",
+            "status": "mapped",
+            "to": "cloud.inventory.Device"
+          },
+          {
             "note": "a program run on its scope's host (pool, workload kind process, shape daemon)",
             "object": "parts.pool",
             "status": "mapped",
@@ -250,10 +332,16 @@
             "object": "links[1]",
             "status": "mapped",
             "to": "cloud.architecture.Link on the port that carries it"
+          },
+          {
+            "note": "a link carried by a port its serving end serves (to_port, else the TCP port of its protocol, else the only TCP port) (gateway->local-models:model_endpoint/1, carried by models, tcp 8402)",
+            "object": "links[2]",
+            "status": "mapped",
+            "to": "cloud.architecture.Link on the port that carries it"
           }
         ],
         "source": {
-          "digest": "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85",
+          "digest": "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74",
           "format": "cloudspec-architecture/2"
         },
         "status": "mapped",
@@ -262,8 +350,8 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:2c75899d38ec41a184252e14ed011deb96b1c876fac251105e3bdea718dcdc85",
-    "binding": "sha256:758e77c83937620ee3979f3fd97957edbb687bb17a69576cbbcf5790e10673ef"
+    "architecture": "sha256:8e0c19166e7f7acb7191dd863a22103dae725db34a23fadca482ec6cc455ec74",
+    "binding": "sha256:4581faee4f72962a5310c88a59f21d57d9aa4c0a499d4939001a519d566916ed"
   },
   "format": "cloudspec-weft-submission/1"
 }

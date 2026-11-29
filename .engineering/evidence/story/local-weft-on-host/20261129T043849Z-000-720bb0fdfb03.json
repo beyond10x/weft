@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T04:38:49Z",
+  "actor": "human:operator",
+  "artifact": "story:local-weft-on-host",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#55, merged 8eb72ca; main Gate run 46225267910 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46225267910"
+  }
+}

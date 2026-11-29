@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:local-weft-on-host
 kind: story
-status: active
+status: implemented
 title: One local weft (control host, node agent, substrate) runs on the host as user units
 relations:
 - decomposes: epic:model-gateway
@@ -14,10 +14,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/control-host-and-node.md
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T03:50:21Z", actor: "human:operator", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-29T03:50:21Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T04:39:17Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

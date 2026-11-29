@@ -1,9 +1,9 @@
-//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 2dd4ca8, the pin,
+//! cloudspec's `process`, `workload-config` and `workstation` goldens (cloudspec 25a0a68, the pin,
 //! `story:cloudspec-goldens-env-process`, moved by `story:cloudspec-goldens-host-paths`,
 //! `story:cloudspec-goldens-single-rules`, `story:cloudspec-goldens-stop-rule`,
 //! `story:cloudspec-goldens-ports` and `story:cloudspec-goldens-kind-only`, which makes every
-//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 2dd4ca8,
-//! `story:cloudspec-pin-2dd4ca8`) through
+//! part one `kind` and no `block`), and the `model-gateway-host` golden (cloudspec 25a0a68,
+//! `story:cloudspec-pin-2dd4ca8`, `story:local-model-runtime`) through
 //! the control host: each committed golden is submitted, planned, made `Ready` and applied with
 //! the apply route. No network, no cloudspec binary: the goldens are the committed copies of
 //! `tests/fixtures/cloudspec/`.
@@ -662,17 +662,20 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(releases[0].state, ReleaseState::Planned, "{releases:?}");
 }
 
-/// The `model-gateway-host` golden (cloudspec 2dd4ca8, binding `model-gateway-host-a`) is
-/// submitted, planned, made `Ready` and applied. Its two process parts become two `Daemon`
+/// The `model-gateway-host` golden (cloudspec 25a0a68, binding `model-gateway-host-a`) is
+/// submitted, planned, made `Ready` and applied. Its three process parts become three `Daemon`
 /// workloads of package kind `Process`, isolation `None`, run as the deploying user on host
 /// `workstation`, each with one `Main` process running the command the binding names and the
 /// environment files of its part: `gateway` runs `/usr/bin/true --listen 127.0.0.1:8400` and
-/// reads `${home}/.config/model-gateway/credentials.env` (named by the architecture), `pool` runs
+/// reads `${home}/.config/model-gateway/credentials.env` (named by the architecture),
+/// `local-models` runs `/usr/bin/true --listen 127.0.0.1:8402` and reads none, `pool` runs
 /// `/usr/bin/true --listen 127.0.0.1:8401` and reads `/etc/example/pool.env` (named by the
 /// binding). Each serves its TCP port on loopback; the gateway's egress
-/// `models.provider.example:443` is its egress claim.
+/// `models.provider.example:443` is its egress claim, and the only one: the optional GPU of
+/// `local-models` is no claim (cloudspec maps it to the node's own device inventory).
 #[test]
-fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_its_binding() {
+fn the_model_gateway_host_golden_applies_gateway_local_models_and_pool_with_the_commands_of_its_binding(
+) {
     let host = ControlHost::start();
     let world = ProcessWorld::new(&host.client());
     let (mut host, _pool_id) = seed_placement(host);
@@ -698,7 +701,12 @@ fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_i
         .iter()
         .filter_map(|part| part["part"].as_str())
         .collect();
-    assert_eq!(parts, ["gateway", "pool"], "{}", answer.body);
+    assert_eq!(
+        parts,
+        ["gateway", "local-models", "pool"],
+        "{}",
+        answer.body
+    );
 
     host.stop();
     let ports = Ports::open(&host.state_path()).expect("the state file opens");
@@ -708,7 +716,7 @@ fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_i
         .collect();
     assert_eq!(
         workloads.keys().collect::<Vec<_>>(),
-        ["gateway", "pool"],
+        ["gateway", "local-models", "pool"],
         "{workloads:?}"
     );
     let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
@@ -716,17 +724,26 @@ fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_i
         path: path.to_owned(),
         optional: None,
     };
-    for (name, command, environment_file, tcp) in [
+    for (name, command, environment_files, port, tcp) in [
         (
             "gateway",
             words(&["/usr/bin/true", "--listen", "127.0.0.1:8400"]),
-            "${home}/.config/model-gateway/credentials.env",
+            Some(vec![file("${home}/.config/model-gateway/credentials.env")]),
+            "models",
             8400,
+        ),
+        (
+            "local-models",
+            words(&["/usr/bin/true", "--listen", "127.0.0.1:8402"]),
+            None,
+            "models",
+            8402,
         ),
         (
             "pool",
             words(&["/usr/bin/true", "--listen", "127.0.0.1:8401"]),
-            "/etc/example/pool.env",
+            Some(vec![file("/etc/example/pool.env")]),
+            "sessions",
             8401,
         ),
     ] {
@@ -754,16 +771,7 @@ fn the_model_gateway_host_golden_applies_gateway_and_pool_with_the_commands_of_i
         );
         assert_eq!(workload.processes[0].role, ProcessRole::Main, "{name}");
         assert_eq!(workload.processes[0].command, command, "{name}");
-        assert_eq!(
-            workload.environment_files,
-            Some(vec![file(environment_file)]),
-            "{name}"
-        );
-        let port = if name == "gateway" {
-            "models"
-        } else {
-            "sessions"
-        };
+        assert_eq!(workload.environment_files, environment_files, "{name}");
         assert_eq!(
             served(workload),
             vec![(port.to_owned(), Some(tcp), None, None)],
