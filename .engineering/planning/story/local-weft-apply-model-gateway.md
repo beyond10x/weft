@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:local-weft-apply-model-gateway
 kind: story
-status: active
+status: implemented
 title: tools/local-weft.sh applies an architecture with weft's binding on the local weft
 relations:
 - decomposes: epic:model-gateway
@@ -16,10 +16,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T04:16:38Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-29T04:16:39Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T05:34:43Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
