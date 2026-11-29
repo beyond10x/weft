@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-key-to-gateway
 kind: story
-status: active
+status: implemented
 title: The local weft grants the Runpod key to the gateway when the providers file names pods
 relations:
 - decomposes: epic:model-gateway
@@ -21,10 +21,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T18:54:02Z", actor: "human:operator", revision: 8}
 - {from: "proposed", to: "active", at: "2026-11-29T18:54:03Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T19:45:14Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

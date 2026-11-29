@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T19:05:00Z",
+  "actor": "human:operator",
+  "artifact": "story:claude-member-secrets",
+  "kind": "story",
+  "revision": 13,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's design typed in the session on 2026-11-29 (secrets per account selected in the claude config, or managed hidden secrets made by the claude side); the operator's confirmation of option A (weft-control owns DeliverMemberSecret)"
+  }
+}
