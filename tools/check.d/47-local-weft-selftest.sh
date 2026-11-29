@@ -35,7 +35,9 @@
 # existing environment file of gateway refuses the apply. The first apply restarts the control host
 # alone with --secret-scope of tenant.env (control.scope differs) and stops no other unit, the second
 # changes no unit; a part of the applied release whose instance failed applies the same file again
-# (story state-upgrade-and-restart). No network, a few seconds.
+# (story state-upgrade-and-restart). probe sends the gateway's POST /probe for each listed model or
+# the one given, prints status, route, member and duration, and exits 1 on a probe that is not 2xx
+# or a gateway that does not answer. No network, a few seconds.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -375,6 +377,34 @@ run "apply with gateway's environment file in place" 1 apply "$architecture" "$b
 HOME=$home_saved
 export HOME
 rm -rf "$state" "$fx/unit-state"
+
+# probe (story gateway-probe-and-counters): POST /probe of the gateway on 127.0.0.1:8400 for each
+# model of its GET /models, or for the one model given; one line per model with its status, route,
+# member and duration; exit 0 when every probe answered 2xx, 1 otherwise or when the gateway does
+# not answer; a model that is not <name>@<version> or a second model exit 2.
+run "probe with two models" 2 probe m@1 n@1 && has "probe with two models" "usage:" "$err"
+run "probe of a model without a version" 2 probe qwen2.5 && has "probe of a model without a version" "<name>@<version>" "$err"
+answer /models '{"models": [{"name": "stub-model", "version": "1", "upstream": "hosted"}, {"name": "qwen2.5", "version": "1.5b", "upstream": "local"}]}'
+answer /probe '{"model": "stub-model@1", "route": "hosted", "status": 200, "ttfb_ms": 11, "member": "a", "attempts": 1, "duration_ms": 12}'
+: > "$fx/calls"
+run "probe of every model" 0 probe && {
+  has "probe of every model" "probe stub-model@1: status 200, route hosted, member a, 12 ms" "$out"
+  has "probe of every model" "probe qwen2.5@1.5b: status 200, route hosted, member a, 12 ms" "$out"
+}
+probes=$(grep '/probe' "$fx/calls")
+has "probe of every model" '{"model": "stub-model", "version": "1"}' "$probes"
+has "probe of every model" '{"model": "qwen2.5", "version": "1.5b"}' "$probes"
+has "probe of every model" "http://127.0.0.1:8400/models" "$(cat "$fx/calls")"
+: > "$fx/calls"
+run "probe of one model" 0 probe qwen2.5@1.5b && has "probe of one model" "probe qwen2.5@1.5b: status 200" "$out"
+[ "$(grep -c '/probe' "$fx/calls")" = 1 ] || { echo "FAIL: probe of one model sent $(grep -c '/probe' "$fx/calls") probes, want 1"; fail=1; }
+lacks "probe of one model" "/models" "$(cat "$fx/calls")"
+answer /probe '{"model": "gone@1", "status": 404, "refusal": "model_unknown", "attempts": 0, "ttfb_ms": 1, "duration_ms": 1}' 404
+run "probe of a model nothing serves" 1 probe gone@1 &&
+  has "probe of a model nothing serves" "probe gone@1: status 404, no route, 1 ms, model_unknown" "$out"
+rm -f "$fx/answers/_models"
+run "probe with the gateway down" 1 probe && has "probe with the gateway down" "does not answer" "$err"
+rm -f "$fx/answers/_probe" "$fx/answers/_probe.status"
 
 # The binding and the members file of model-gateway-host.
 cases=$((cases + 1))

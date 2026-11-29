@@ -43,6 +43,20 @@
         "tolerance": 0
       }
     },
+    "gateway-probe": {
+      "layout_shift": {
+        "value": 0.253,
+        "tolerance": 0.01
+      },
+      "screen_only.actions": {
+        "value": 6,
+        "tolerance": 0
+      },
+      "screen_only.looks": {
+        "value": 12,
+        "tolerance": 0
+      }
+    },
     "open-service": {
       "layout_shift": {
         "value": 0.471,

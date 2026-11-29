@@ -473,6 +473,10 @@ select:focus, input:focus, textarea:focus { outline: none; border-color: var(--c
   margin: 0; padding: 0.6rem 0.8rem; border-radius: var(--radius-md); background: var(--color-raised);
   border: 1px solid var(--color-line); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
 }
+/* Send test request: the button, and the probe's answer below it (a status region, empty until a probe). */
+.gw-probe { display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem; min-width: 0; }
+.gw-probe-answer { margin: 0; font-size: 0.82rem; overflow-wrap: anywhere; }
+.gw-probe-bad { font-weight: 600; }
 
 .divider { border: 0; border-top: 1px solid var(--color-line); margin: 0.5rem 0; }
 .node-row { display: flex; gap: 0.5rem; flex-wrap: wrap; }

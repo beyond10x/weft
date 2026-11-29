@@ -76,13 +76,36 @@
 //! opens a new session, which the pool binds to another `Active` member or holds; held, it
 //! answers `limit_exceeded` (with no `held_until` when no member of the model is `Active`). A
 //! line `credential_rejected` with the session, member, model and reason goes to standard error.
+//! A provider that answers `429` rate limited the member: the gateway ends the session with nothing
+//! spent and answers `429` `limit_exceeded` with the session and no `held_until`; it tries no other
+//! member and sends no `RecordLimit`. A line `provider_limited` with the session, member and model
+//! goes to standard error.
 //! Standard error gets one line per invocation with its route or its session and member, the model
 //! and the token counts, never the input, the output or a credential.
+//!
+//! The probe and the counters (`story:gateway-probe-and-counters`):
+//!
+//! - `POST /probe` with `{"model": .., "version": ..}`: one invocation of the model with the fixed
+//!   short input [`PROBE_INPUT`], through its route as `POST /invoke` takes it, answered with that
+//!   invocation's status and `{"model", "route", "status", "ttfb_ms", "member", "attempts",
+//!   "duration_ms"}`, the token counts when it answered `200`, and its `refusal` or `error`
+//!   otherwise. `route` (`local` or `hosted`) is absent when the invocation took no route (an
+//!   unknown model, a pool that failed before the route was known), `member` when no session was
+//!   bound to a member at the end (local, held). A body without `model` and `version` answers
+//!   `400` `bad_request`.
+//! - `GET /stats`: the counters of [`Stats`], kept in memory, under the names of
+//!   [`stats_fields`]. `POST /invoke`, `POST /invoke_streaming` and `POST /probe` are counted;
+//!   `GET /models` and `GET /stats` are not. A request is in flight from its arrival to its answer.
+//!   The gateway answers each request on a thread of its own and queues none, so `queued` is 0.
+//!   The time to first byte is the gateway's view: from a request's arrival to the first byte of
+//!   the last answer of the provider or the local runtime, which answer whole (a request and its
+//!   response), or to the gateway's own answer when it called neither.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -146,14 +169,16 @@ fn error(status: u16, code: &str) -> Response {
     Response::json(status, &json!({"error": code}))
 }
 
-/// Answers one request (the paths of the module documentation).
-pub fn route(config: &Config, request: &Request) -> Response {
+/// Answers one request (the paths of the module documentation), counting the invocations and
+/// probes in `stats`.
+pub fn route(config: &Config, stats: &Stats, request: &Request) -> Response {
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/models") => match list_models(config) {
             Ok(models) => Response::json(200, &json!({ "models": models })),
             Err(response) => response,
         },
-        ("POST", "/invoke") => match invoke(config, &request.body) {
+        ("GET", "/stats") => Response::json(200, &stats.snapshot(now())),
+        ("POST", "/invoke") => counted(stats, |trace| match invoke(config, &request.body, trace) {
             Ok(done) => Response::json(
                 200,
                 &json!({
@@ -163,24 +188,136 @@ pub fn route(config: &Config, request: &Request) -> Response {
                 }),
             ),
             Err(response) => response,
-        },
-        ("POST", "/invoke_streaming") => match invoke(config, &request.body) {
-            Ok(done) => {
-                let chunk = json!({ "chunk": done.output });
-                let end = json!({
-                    "input_tokens": done.input_tokens, "output_tokens": done.output_tokens,
-                    "session_id": done.session_id, "member_id": done.member_id,
-                });
-                Response {
-                    status: 200,
-                    content_type: "application/x-ndjson",
-                    body: format!("{chunk}\n{end}\n").into_bytes(),
+        }),
+        ("POST", "/invoke_streaming") => {
+            counted(stats, |trace| match invoke(config, &request.body, trace) {
+                Ok(done) => {
+                    let chunk = json!({ "chunk": done.output });
+                    let end = json!({
+                        "input_tokens": done.input_tokens, "output_tokens": done.output_tokens,
+                        "session_id": done.session_id, "member_id": done.member_id,
+                    });
+                    Response {
+                        status: 200,
+                        content_type: "application/x-ndjson",
+                        body: format!("{chunk}\n{end}\n").into_bytes(),
+                    }
                 }
-            }
-            Err(response) => response,
-        },
+                Err(response) => response,
+            })
+        }
+        ("POST", "/probe") => counted(stats, |trace| probe(config, &request.body, trace)),
         _ => error(404, "not_found"),
     }
+}
+
+/// What the counters keep of one request besides its answer, filled in as it is answered.
+#[derive(Debug)]
+struct Trace {
+    started: Instant,
+    route: Option<Route>,
+    model: Option<String>,
+    member: Option<String>,
+    attempts: u32,
+    /// From `started` to the first byte of the last upstream answer.
+    first_byte: Option<Duration>,
+}
+
+impl Trace {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            route: None,
+            model: None,
+            member: None,
+            attempts: 0,
+            first_byte: None,
+        }
+    }
+
+    /// An upstream call starts: one more attempt.
+    fn attempt(&mut self) {
+        self.attempts += 1;
+    }
+
+    /// The upstream answered, or failed to: its first byte is here.
+    fn answered(&mut self) {
+        self.first_byte = Some(self.started.elapsed());
+    }
+
+    /// The time to first byte and the duration so far, in milliseconds.
+    fn times(&self) -> (u64, u64) {
+        let duration = self.started.elapsed();
+        (
+            millis(self.first_byte.unwrap_or(duration)),
+            millis(duration),
+        )
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Answers a counted request with `answer`: in flight while it runs, then recorded in `stats`
+/// with its route, member, model, status, attempts and times.
+fn counted(stats: &Stats, answer: impl FnOnce(&mut Trace) -> Response) -> Response {
+    let _in_flight = stats.enter();
+    let at = now();
+    let mut trace = Trace::new();
+    let response = answer(&mut trace);
+    let (ttfb_ms, duration_ms) = trace.times();
+    stats.record(Done {
+        at,
+        route: trace.route,
+        member: trace.member,
+        model: trace.model,
+        status: response.status,
+        attempts: trace.attempts,
+        ttfb_ms,
+        duration_ms,
+    });
+    response
+}
+
+/// `POST /probe` (the module documentation): one invocation with [`PROBE_INPUT`], answered with
+/// its status, route, times, member and attempts.
+fn probe(config: &Config, body: &[u8], trace: &mut Trace) -> Response {
+    let input: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+    let (Some(name), Some(version)) = (input["model"].as_str(), input["version"].as_str()) else {
+        return error(400, "bad_request");
+    };
+    let model = format!("{name}@{version}");
+    let invocation = json!({
+        "model": name, "version": version, "input": PROBE_INPUT, "max_tokens": PROBE_MAX_TOKENS,
+    });
+    let result = invoke(config, invocation.to_string().as_bytes(), trace);
+    let (ttfb_ms, duration_ms) = trace.times();
+    let mut answer = json!({"model": model, "attempts": trace.attempts, "ttfb_ms": ttfb_ms, "duration_ms": duration_ms});
+    if let Some(route) = trace.route {
+        answer["route"] = json!(route.as_str());
+    }
+    if let Some(member) = &trace.member {
+        answer["member"] = json!(member);
+    }
+    let status = match result {
+        Ok(done) => {
+            answer["input_tokens"] = json!(done.input_tokens);
+            answer["output_tokens"] = json!(done.output_tokens);
+            200
+        }
+        Err(response) => {
+            let refused: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+            for field in ["refusal", "error"] {
+                if let Some(code) = refused[field].as_str() {
+                    answer[field] = json!(code);
+                }
+            }
+            response.status
+        }
+    };
+    answer["status"] = json!(status);
+    Response::json(status, &answer)
 }
 
 fn pool_call(config: &Config, method: &str, path: &str, body: &Value) -> Result<Answer, Response> {
@@ -244,16 +381,18 @@ fn next_session_id() -> String {
     )
 }
 
-/// One invocation (the steps of the module documentation).
+/// One invocation (the steps of the module documentation), its route, model, member and upstream
+/// calls written into `trace` as it goes.
 ///
 /// # Errors
 ///
 /// The answer of a refusal or failure.
-pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
+fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Response> {
     let input: Value = serde_json::from_slice(body).map_err(|_| error(400, "bad_request"))?;
     let (Some(name), Some(version)) = (input["model"].as_str(), input["version"].as_str()) else {
         return Err(error(400, "bad_request"));
     };
+    trace.model = Some(format!("{name}@{version}"));
     let messages = match (&input["messages"], input["input"].as_str()) {
         (Value::Array(messages), _) => Value::Array(messages.clone()),
         (Value::Null, Some(text)) => json!([{"role": "user", "content": text}]),
@@ -269,7 +408,11 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
     let max_tokens = input["max_tokens"].as_i64().unwrap_or(DEFAULT_MAX_TOKENS);
     let model = format!("{name}@{version}");
     if let (Some(local), Some(runtime_model)) = (&config.local, config.local_models.get(&model)) {
-        return invoke_local(config, local, &model, runtime_model, &messages, max_tokens);
+        trace.route = Some(Route::Local);
+        trace.attempt();
+        let invoked = invoke_local(config, local, &model, runtime_model, &messages, max_tokens);
+        trace.answered();
+        return invoked;
     }
     let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let rows = members(config)?;
@@ -282,6 +425,7 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
     else {
         return Err(refusal(404, "model_unknown"));
     };
+    trace.route = Some(Route::Hosted);
 
     // Each member the provider refuses is rejected and leaves the model's Active members, so the
     // loop ends within one round per member: bound to a member that answers, or held.
@@ -292,6 +436,7 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
         let bind = json!({"session_id": session_id, "model": model, "used_at": now()});
         let bound = pool_json(config, "POST", "/commands/BindSession", &bind)?;
         if bound["outcome"] != "bound" {
+            trace.member = None;
             let held_until = bound["row"]["held_until"].clone();
             eprintln!("refused session={session_id} model={model} refusal=limit_exceeded");
             return Err(Response::json(
@@ -303,6 +448,7 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
             .as_str()
             .ok_or_else(|| error(502, "pool_failed"))?
             .to_string();
+        trace.member = Some(member_id.clone());
         let row = rows
             .iter()
             .find(|row| row["member_id"] == member_id.as_str())
@@ -332,13 +478,23 @@ pub fn invoke(config: &Config, body: &[u8]) -> Result<Invoked, Response> {
             &json!({ "member_id": member_id }),
         )?;
 
-        let called = match call_provider(config, endpoint, &credential, &provider_body) {
+        trace.attempt();
+        let provider_answer = call_provider(config, endpoint, &credential, &provider_body);
+        trace.answered();
+        let called = match provider_answer {
             Err(Failed::Rejected(reason)) => {
                 record_rejected(config, &member_id, reason)?;
                 eprintln!(
                     "credential_rejected session={session_id} member={member_id} model={model} reason={reason}"
                 );
                 continue;
+            }
+            Err(Failed::Limited) => {
+                eprintln!("provider_limited session={session_id} member={member_id} model={model}");
+                Err(Response::json(
+                    429,
+                    &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": null}),
+                ))
             }
             Err(Failed::Answer(response)) => Err(response),
             Ok(answer) => Ok(answer),
@@ -544,6 +700,8 @@ enum Failed {
     /// The provider refused the member's credential (`401` or `403`), with the
     /// `weft.credentials.RejectionReason` the pool records.
     Rejected(&'static str),
+    /// The provider rate limited the member's credential (`429`).
+    Limited,
     /// Any other failure, with the gateway's answer.
     Answer(Response),
 }
@@ -593,6 +751,9 @@ fn call_provider(
     })?;
     if matches!(answer.status, 401 | 403) {
         return Err(Failed::Rejected(rejection_reason(&answer.body)));
+    }
+    if answer.status == 429 {
+        return Err(Failed::Limited);
     }
     if answer.status != 200 {
         eprintln!("provider_failed status={}", answer.status);
@@ -699,7 +860,8 @@ pub fn run(args: &[String]) -> io::Result<()> {
         timeout: Duration::from_millis(timeout_ms),
     };
     let listen = listen.ok_or_else(|| usage("--listen <address> is required"))?;
-    let address = http_json::serve(&listen, move |request| route(&config, request))?;
+    let stats = Stats::new();
+    let address = http_json::serve(&listen, move |request| route(&config, &stats, request))?;
     println!("listening {address}");
     loop {
         std::thread::park();
@@ -733,6 +895,284 @@ pub fn parse_local_models(value: &str) -> io::Result<BTreeMap<String, String>> {
         routes.insert(model.to_string(), runtime_model.to_string());
     }
     Ok(routes)
+}
+
+/// The fixed short input of `POST /probe`: the one text a probe sends through the route.
+pub const PROBE_INPUT: &str = "Answer with one word: ok";
+
+/// The `max_tokens` of a probe.
+const PROBE_MAX_TOKENS: i64 = 16;
+
+/// The field names of `GET /stats`, in this one place: cloudspec sends the `model_endpoint` KPI
+/// names later, and they replace these here and in the console's `STATS_FIELDS`
+/// (`product/console/src/hosts/gateway-data.ts`).
+pub mod stats_fields {
+    /// The minutes the counts cover.
+    pub const WINDOW_MINUTES: &str = "window_minutes";
+    /// One entry per minute of the window, oldest first: `{"minute", <route>: {<class>: n}}`.
+    pub const REQUESTS: &str = "requests";
+    /// The counts over the window, per route and status class.
+    pub const BY_STATUS_CLASS: &str = "by_status_class";
+    /// The requests the gateway has taken and not answered yet.
+    pub const IN_FLIGHT: &str = "in_flight";
+    /// The requests waiting for the gateway: it has no queue, so always 0.
+    pub const QUEUED: &str = "queued";
+    /// The time to first byte, median over the window, in milliseconds.
+    pub const TTFB_MS_P50: &str = "ttfb_ms_p50";
+    /// The time to first byte, 95th percentile over the window, in milliseconds.
+    pub const TTFB_MS_P95: &str = "ttfb_ms_p95";
+    /// The last requests, newest first.
+    pub const RECENT: &str = "recent";
+    /// Every field of the answer.
+    pub const ALL: [&str; 8] = [
+        WINDOW_MINUTES,
+        REQUESTS,
+        BY_STATUS_CLASS,
+        IN_FLIGHT,
+        QUEUED,
+        TTFB_MS_P50,
+        TTFB_MS_P95,
+        RECENT,
+    ];
+    /// The routes of the counts: `none` for a request that took no route (an unknown model, a
+    /// body that does not read, a pool that failed before the route was known).
+    pub const ROUTES: [&str; 3] = ["local", "hosted", "none"];
+    /// The status classes: `429` is its own class and not in `4xx`.
+    pub const CLASSES: [&str; 4] = ["2xx", "4xx", "429", "5xx"];
+}
+
+/// The route a request took: the local runtime or the provider through the pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The local model runtime (`--local`).
+    Local,
+    /// The provider, through the pool.
+    Hosted,
+}
+
+impl Route {
+    /// The route's name in the answers of `/probe` and `/stats`: `local` or `hosted`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Hosted => "hosted",
+        }
+    }
+}
+
+/// A request the gateway answered, as its counters keep it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Done {
+    /// When it arrived, in seconds since the epoch.
+    pub at: i64,
+    /// The route it took; none when it took no route (an unknown model, a body that does not read).
+    pub route: Option<Route>,
+    /// The member its session was bound to last (hosted); none locally or when it was held.
+    pub member: Option<String>,
+    /// The model, `<name>@<version>`, when the body named one.
+    pub model: Option<String>,
+    /// The status the gateway answered.
+    pub status: u16,
+    /// The calls to the provider or the local runtime: one per member tried.
+    pub attempts: u32,
+    /// From its arrival to the first byte of the last upstream answer, or to its own answer when
+    /// it called no upstream, in milliseconds.
+    pub ttfb_ms: u64,
+    /// From its arrival to its answer, in milliseconds.
+    pub duration_ms: u64,
+}
+
+/// The minutes the counts cover.
+const WINDOW_MINUTES: i64 = 15;
+/// The requests `recent` lists.
+const RECENT: usize = 50;
+/// The most samples of the time to first byte kept for the percentiles (the newest).
+const MAX_SAMPLES: usize = 10_000;
+
+/// The counters of `GET /stats`, in memory: per minute, route and status class the count of
+/// requests over the last [`WINDOW_MINUTES`]; the requests in flight; the times to first byte of
+/// the window's requests (at most [`MAX_SAMPLES`], the newest); the last [`RECENT`] requests.
+#[derive(Debug, Default)]
+pub struct Stats {
+    in_flight: AtomicU64,
+    inner: Mutex<Counts>,
+}
+
+#[derive(Debug, Default)]
+struct Counts {
+    /// Per minute (its first second since the epoch), per route (`stats_fields::ROUTES`), per
+    /// class (`stats_fields::CLASSES`).
+    minutes: BTreeMap<i64, [[u64; 4]; 3]>,
+    /// `(at, ttfb_ms)`, oldest first.
+    samples: VecDeque<(i64, u64)>,
+    /// Newest last.
+    recent: VecDeque<Done>,
+}
+
+/// A request in flight: counted from [`Stats::enter`] until this is dropped.
+#[derive(Debug)]
+pub struct InFlight<'a>(&'a AtomicU64);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The first second of the minute of `at`.
+fn minute_of(at: i64) -> i64 {
+    at - at.rem_euclid(60)
+}
+
+/// The index of `status` in `stats_fields::CLASSES`: `429` its own, other `4xx`, `5xx` and above;
+/// the gateway answers no `1xx` or `3xx`, which count as `2xx`.
+fn class_of(status: u16) -> usize {
+    match status {
+        429 => 2,
+        400..=499 => 1,
+        500.. => 3,
+        _ => 0,
+    }
+}
+
+fn route_index(route: Option<Route>) -> usize {
+    match route {
+        Some(Route::Local) => 0,
+        Some(Route::Hosted) => 1,
+        None => 2,
+    }
+}
+
+/// The nearest-rank `percent` percentile of `sorted`; none when it is empty.
+fn percentile(sorted: &[u64], percent: usize) -> Option<u64> {
+    let rank = (percent * sorted.len()).div_ceil(100).max(1);
+    sorted.get(rank - 1).copied()
+}
+
+fn classes_json(counts: &[u64; 4]) -> Value {
+    let mut out = serde_json::Map::new();
+    for (class, count) in stats_fields::CLASSES.iter().zip(counts) {
+        out.insert((*class).to_string(), json!(count));
+    }
+    Value::Object(out)
+}
+
+fn routes_json(counts: &[[u64; 4]; 3], mut out: serde_json::Map<String, Value>) -> Value {
+    for (route, counts) in stats_fields::ROUTES.iter().zip(counts) {
+        out.insert((*route).to_string(), classes_json(counts));
+    }
+    Value::Object(out)
+}
+
+impl Stats {
+    /// Counters with no request.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A request arrived: it is in flight until the guard is dropped.
+    pub fn enter(&self) -> InFlight<'_> {
+        self.in_flight.fetch_add(1, Ordering::SeqCst);
+        InFlight(&self.in_flight)
+    }
+
+    /// Counts the answered request `done`, and drops the minutes and samples older than the
+    /// window of its time.
+    pub fn record(&self, done: Done) {
+        let Ok(mut counts) = self.inner.lock() else {
+            return;
+        };
+        let minute = minute_of(done.at);
+        let oldest = minute - (WINDOW_MINUTES - 1) * 60;
+        counts.minutes.entry(minute).or_default()[route_index(done.route)]
+            [class_of(done.status)] += 1;
+        counts.minutes.retain(|at, _| *at >= oldest);
+        counts.samples.push_back((done.at, done.ttfb_ms));
+        while counts.samples.len() > MAX_SAMPLES
+            || counts
+                .samples
+                .front()
+                .is_some_and(|(at, _)| minute_of(*at) < oldest)
+        {
+            counts.samples.pop_front();
+        }
+        counts.recent.push_back(done);
+        while counts.recent.len() > RECENT {
+            counts.recent.pop_front();
+        }
+    }
+
+    /// The answer of `GET /stats` at `now` (seconds since the epoch): the fields of
+    /// [`stats_fields::ALL`].
+    pub fn snapshot(&self, now: i64) -> Value {
+        let current = minute_of(now);
+        let oldest = current - (WINDOW_MINUTES - 1) * 60;
+        let (requests, totals, mut ttfb, recent) = match self.inner.lock() {
+            Ok(counts) => {
+                let mut totals = [[0_u64; 4]; 3];
+                let requests: Vec<Value> = (0..WINDOW_MINUTES)
+                    .map(|i| {
+                        let minute = oldest + i * 60;
+                        let counts = counts.minutes.get(&minute).copied().unwrap_or_default();
+                        for (total, count) in totals.iter_mut().zip(&counts) {
+                            for (t, c) in total.iter_mut().zip(count) {
+                                *t += c;
+                            }
+                        }
+                        let mut entry = serde_json::Map::new();
+                        entry.insert("minute".to_string(), json!(minute));
+                        routes_json(&counts, entry)
+                    })
+                    .collect();
+                let ttfb: Vec<u64> = counts
+                    .samples
+                    .iter()
+                    .filter(|(at, _)| (oldest..current + 60).contains(at))
+                    .map(|(_, ms)| *ms)
+                    .collect();
+                let recent: Vec<Value> = counts
+                    .recent
+                    .iter()
+                    .rev()
+                    .map(|done| {
+                        json!({
+                            "at": done.at, "route": done.route.map(Route::as_str),
+                            "member": done.member, "model": done.model, "status": done.status,
+                            "attempts": done.attempts, "duration_ms": done.duration_ms,
+                        })
+                    })
+                    .collect();
+                (requests, totals, ttfb, recent)
+            }
+            Err(_) => (Vec::new(), [[0; 4]; 3], Vec::new(), Vec::new()),
+        };
+        ttfb.sort_unstable();
+        let mut out = serde_json::Map::new();
+        out.insert(
+            stats_fields::WINDOW_MINUTES.to_string(),
+            json!(WINDOW_MINUTES),
+        );
+        out.insert(stats_fields::REQUESTS.to_string(), Value::Array(requests));
+        out.insert(
+            stats_fields::BY_STATUS_CLASS.to_string(),
+            routes_json(&totals, serde_json::Map::new()),
+        );
+        out.insert(
+            stats_fields::IN_FLIGHT.to_string(),
+            json!(self.in_flight.load(Ordering::SeqCst)),
+        );
+        out.insert(stats_fields::QUEUED.to_string(), json!(0));
+        out.insert(
+            stats_fields::TTFB_MS_P50.to_string(),
+            json!(percentile(&ttfb, 50)),
+        );
+        out.insert(
+            stats_fields::TTFB_MS_P95.to_string(),
+            json!(percentile(&ttfb, 95)),
+        );
+        out.insert(stats_fields::RECENT.to_string(), Value::Array(recent));
+        Value::Object(out)
+    }
 }
 
 fn usage(message: &str) -> io::Error {

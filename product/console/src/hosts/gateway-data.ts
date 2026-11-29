@@ -3,7 +3,9 @@
 // (product/cloud/crates/weft-testkit/src/credential_pool.rs; timestamps in seconds since the epoch)
 // and the control host's `GET /weft/providers`. No React here: test/gateway.test.ts tests it.
 // Capacity comes from the pool's view Capacity (cloudspec a910c53); a pool that does not serve it
-// (an older one answers 404) has it computed from Members, over the Active members only.
+// (an older one answers 404) has it computed from Members, over the Active members only. The
+// gateway's counters (`GET /stats`) and its probe (`POST /probe`) since story
+// gateway-probe-and-counters.
 
 import type { Json, Tone } from '../renderer/types.ts';
 
@@ -228,3 +230,145 @@ export function curlRequest(address: string, model: GatewayModel): string {
   const body = `{"model": ${JSON.stringify(model.name)}, "version": ${JSON.stringify(model.version)}, "input": "Say hello in one short sentence."}`;
   return [`curl -sS ${address.replace(/\/+$/, '')}/invoke \\`, `  -H 'Content-Type: application/json' \\`, `  -d ${shellQuote(body)}`].join('\n');
 }
+
+// ── The gateway's probe and counters (story gateway-probe-and-counters) ─────────────────────────
+
+/**
+ * The field names of the gateway's `GET /stats` (model_gateway.rs, `stats_fields`), in this one
+ * place: cloudspec sends the model_endpoint KPI names later, and they replace these.
+ */
+export const STATS_FIELDS = {
+  windowMinutes: 'window_minutes',
+  requests: 'requests',
+  byStatusClass: 'by_status_class',
+  inFlight: 'in_flight',
+  queued: 'queued',
+  p50: 'ttfb_ms_p50',
+  p95: 'ttfb_ms_p95',
+  recent: 'recent',
+} as const;
+
+/** The routes of the counters: `none` for a request that took no route. */
+export const STAT_ROUTES = ['hosted', 'local', 'none'] as const;
+/** The status classes of the counters: 429 is its own class and not in 4xx. */
+export const STATUS_CLASSES = ['2xx', '4xx', '429', '5xx'] as const;
+
+export type StatRoute = (typeof STAT_ROUTES)[number];
+export type StatusClass = (typeof STATUS_CLASSES)[number];
+export type ClassCounts = Record<StatusClass, number>;
+
+/** One request of the gateway's last ones. */
+export interface RecentRequest {
+  at: number;
+  route: string | null;
+  member: string | null;
+  model: string | null;
+  status: number;
+  attempts: number;
+  duration_ms: number;
+}
+
+/** The gateway's counters, read from `GET /stats`. */
+export interface GatewayStats {
+  windowMinutes: number;
+  minutes: { minute: number; counts: Record<StatRoute, ClassCounts> }[];
+  inFlight: number;
+  queued: number;
+  p50: number | null;
+  p95: number | null;
+  recent: RecentRequest[];
+}
+
+/** A row of the requests per minute: one minute and route with a request. */
+export interface MinuteRow extends ClassCounts {
+  minute: number;
+  route: StatRoute;
+  total: number;
+}
+
+const count = (v: Json): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const numberOrNull = (v: Json): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const textOrNull = (v: Json): string | null => (typeof v === 'string' && v ? v : null);
+
+function classCounts(v: Json): ClassCounts {
+  const out = {} as ClassCounts;
+  for (const c of STATUS_CLASSES) out[c] = count(v?.[c]);
+  return out;
+}
+
+/** The counters of an answer of `GET /stats`; undefined for a body that is none. */
+export function statsOf(body: Json): GatewayStats | undefined {
+  if (!body || typeof body !== 'object' || !Array.isArray(body[STATS_FIELDS.requests])) return undefined;
+  const minutes = (body[STATS_FIELDS.requests] as Json[]).filter((m) => m && typeof m.minute === 'number').map((m) => {
+    const counts = {} as Record<StatRoute, ClassCounts>;
+    for (const r of STAT_ROUTES) counts[r] = classCounts(m[r]);
+    return { minute: m.minute as number, counts };
+  });
+  const recent = (Array.isArray(body[STATS_FIELDS.recent]) ? body[STATS_FIELDS.recent] : []).filter((r: Json) => r && typeof r.status === 'number').map((r: Json): RecentRequest => ({
+    at: count(r.at),
+    route: textOrNull(r.route),
+    member: textOrNull(r.member),
+    model: textOrNull(r.model),
+    status: r.status,
+    attempts: count(r.attempts),
+    duration_ms: count(r.duration_ms),
+  }));
+  return {
+    windowMinutes: count(body[STATS_FIELDS.windowMinutes]),
+    minutes,
+    inFlight: count(body[STATS_FIELDS.inFlight]),
+    queued: count(body[STATS_FIELDS.queued]),
+    p50: numberOrNull(body[STATS_FIELDS.p50]),
+    p95: numberOrNull(body[STATS_FIELDS.p95]),
+    recent,
+  };
+}
+
+/** The minutes and routes with a request, newest minute first, hosted before local before none. */
+export function minuteRows(stats: GatewayStats): MinuteRow[] {
+  const rows: MinuteRow[] = [];
+  for (const m of [...stats.minutes].sort((a, b) => b.minute - a.minute)) {
+    for (const route of STAT_ROUTES) {
+      const c = m.counts[route];
+      const total = STATUS_CLASSES.reduce((sum, k) => sum + c[k], 0);
+      if (total) rows.push({ minute: m.minute, route, ...c, total });
+    }
+  }
+  return rows;
+}
+
+/** Seconds since the epoch as `HH:MM:SS UTC`; `—` for none. */
+export function clockText(sec: number | null | undefined): string {
+  if (sec === null || sec === undefined || !Number.isFinite(sec) || sec === 0) return '—';
+  const d = new Date(sec * 1000);
+  return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
+}
+
+/** The gateway's answer to `POST /probe` (model_gateway.rs). */
+export interface ProbeAnswer {
+  model?: string;
+  route?: string;
+  status: number;
+  ttfb_ms?: number;
+  member?: string;
+  attempts?: number;
+  duration_ms?: number;
+  refusal?: string;
+  error?: string;
+  [field: string]: Json;
+}
+
+const ROUTE_WORDS: Record<string, string> = { local: 'Local runtime', hosted: 'Provider through the pool' };
+const thousands = new Intl.NumberFormat('en-GB');
+
+/** A probe in one line: the status (and the refusal or error), the route, the member, the duration. */
+export function probeText(p: ProbeAnswer): string {
+  const code = p.refusal ?? p.error;
+  const parts = [code ? `${p.status} ${code}` : String(p.status), p.route ? ROUTE_WORDS[p.route] ?? p.route : 'no route'];
+  if (p.member) parts.push(`member ${p.member}`);
+  if (typeof p.duration_ms === 'number') parts.push(`${thousands.format(p.duration_ms)} ms`);
+  return parts.join(' · ');
+}
+
+/** The body of `POST /probe` for `model`. */
+export const probeBody = (model: GatewayModel): string => JSON.stringify({ model: model.name, version: model.version });

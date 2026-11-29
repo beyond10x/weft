@@ -39,7 +39,12 @@ struct Provider {
 
 impl Provider {
     fn start() -> Self {
-        let stub = Arc::new(Stub::new(Duration::ZERO));
+        Self::start_with(Stub::new(Duration::ZERO))
+    }
+
+    /// [`Provider::start`] with the stub provider `stub`.
+    fn start_with(stub: Stub) -> Self {
+        let stub = Arc::new(stub);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let (served, recorded) = (Arc::clone(&stub), Arc::clone(&calls));
         let address = http_json::serve("127.0.0.1:0", move |request| {
@@ -271,6 +276,169 @@ fn a_providers_member_is_called_at_that_providers_endpoint_with_its_token() {
         !log.contains("marker-"),
         "the gateway log holds a token: {log}"
     );
+}
+
+/// `story:gateway-probe-and-counters` on a provider's members: a member with a `provider_id` is
+/// the hosted route, through that provider's endpoint. `POST /probe` of its model answers route
+/// `hosted`, status 200 and the member; the provider's `429` for another member's token answers
+/// `429` `limit_exceeded` and ends the session with nothing spent; `GET /stats` counts both under
+/// the hosted route (one `2xx`, one `429`) and lists them with member, model and attempts. The
+/// `--provider` of members without a provider is not called.
+#[test]
+fn a_providers_member_is_probed_and_counted_as_the_hosted_route() {
+    let dir = TempDir::new();
+    let token_a = marker("a");
+    let token_b = marker("b");
+    let claude = Provider::start_with(Stub::limiting(&[&token_b]));
+    let plain = Provider::start();
+    let providers = dir.path().join("providers.json");
+    let file = json!([
+        {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {
+            "base_url": claude.url,
+            "members": [
+                {"secret": "test-token-a", "model": "claude-test-model", "cap": 4},
+                {"secret": "test-token-b", "model": "claude-busy-model", "cap": 4},
+            ],
+        }},
+    ]);
+    std::fs::write(&providers, file.to_string()).expect("the providers file writes");
+    let members = dir.path().join("members.json");
+    let listed = json!([
+        member(
+            "test-token-a",
+            "test-token-a",
+            "claude-test-model",
+            Some("claude")
+        ),
+        member(
+            "test-token-b",
+            "test-token-b",
+            "claude-busy-model",
+            Some("claude")
+        ),
+    ]);
+    std::fs::write(&members, listed.to_string()).expect("the members file writes");
+    let words = |words: &[&str]| {
+        words
+            .iter()
+            .map(|word| word.to_string())
+            .collect::<Vec<_>>()
+    };
+    let providers = providers.display().to_string();
+    let pool = Program::start(
+        POOL,
+        &words(&[
+            "--listen",
+            "127.0.0.1:0",
+            "--members",
+            &members.display().to_string(),
+            "--providers",
+            &providers,
+        ]),
+        &[],
+        dir.path().join("pool.log"),
+    );
+    let gateway = Program::start(
+        GATEWAY,
+        &words(&[
+            "--listen",
+            "127.0.0.1:0",
+            "--pool",
+            &pool.url(),
+            "--provider",
+            &plain.url,
+            "--providers",
+            &providers,
+        ]),
+        &[("TEST_TOKEN_A", &token_a), ("TEST_TOKEN_B", &token_b)],
+        dir.path().join("gateway.log"),
+    );
+    let gateway_url = gateway.url();
+
+    let (status, probed) = post(
+        &gateway_url,
+        "/probe",
+        &json!({"model": "claude-test-model", "version": "latest"}),
+    );
+    assert_eq!(status, 200, "probe: {probed}");
+    assert_eq!(
+        (
+            &probed["route"],
+            &probed["status"],
+            &probed["member"],
+            &probed["attempts"]
+        ),
+        (
+            &json!("hosted"),
+            &json!(200),
+            &json!("test-token-a"),
+            &json!(1)
+        ),
+        "{probed}"
+    );
+
+    let (status, limited) = post(
+        &gateway_url,
+        "/invoke",
+        &json!({"model": "claude-busy-model", "version": "latest", "input": "hello"}),
+    );
+    assert_eq!(status, 429, "invoke: {limited}");
+    assert_eq!(limited["refusal"], "limit_exceeded", "{limited}");
+    assert_eq!(limited["held_until"], Value::Null, "{limited}");
+    let (_, rows) = get(&pool.url(), "/views/Members");
+    let b = rows
+        .as_array()
+        .expect("Members is a list")
+        .iter()
+        .find(|row| row["member_id"] == "test-token-b")
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        (&b["live"], &b["remaining"]),
+        (&json!(0), &json!(100_000)),
+        "{b}"
+    );
+
+    let (status, stats) = get(&gateway_url, "/stats");
+    assert_eq!(status, 200, "stats: {stats}");
+    assert_eq!(
+        stats["by_status_class"]["hosted"],
+        json!({"2xx": 1, "4xx": 0, "429": 1, "5xx": 0}),
+        "{stats}"
+    );
+    let row = |r: &Value| {
+        (
+            r["route"].clone(),
+            r["member"].clone(),
+            r["model"].clone(),
+            r["status"].clone(),
+            r["attempts"].clone(),
+        )
+    };
+    let recent = stats["recent"].as_array().expect("recent is a list");
+    assert_eq!(recent.len(), 2, "{stats}");
+    assert_eq!(
+        row(&recent[0]),
+        (
+            json!("hosted"),
+            json!("test-token-b"),
+            json!("claude-busy-model@latest"),
+            json!(429),
+            json!(1)
+        )
+    );
+    assert_eq!(
+        row(&recent[1]),
+        (
+            json!("hosted"),
+            json!("test-token-a"),
+            json!("claude-test-model@latest"),
+            json!(200),
+            json!(1)
+        )
+    );
+    assert_eq!(claude.stub.credentials_seen(), vec![token_a, token_b]);
+    assert_eq!(plain.calls(), Vec::new(), "--provider is not called");
 }
 
 /// A pool or gateway whose providers file does not read does not start: the message names the

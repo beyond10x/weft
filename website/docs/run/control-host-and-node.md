@@ -498,6 +498,54 @@ no value is not in the file. The gateway still starts, and an invoke bound to th
 "MODEL_CREDENTIAL_B"}` without calling the provider. The stub provider checks only that a
 credential arrives.
 
+### Probe the gateway
+
+`tools/local-weft.sh probe` sends the gateway on `127.0.0.1:8400` one `POST /probe` for each
+model of its `GET /models`. `tools/local-weft.sh probe <name>@<version>` probes that model only.
+It prints one line per model:
+
+```shell-session
+$ tools/local-weft.sh probe
+probe qwen2.5@1.5b: status 200, route local, 1205 ms
+probe stub-model@1: status 200, route hosted, member a, 14 ms
+```
+
+It exits 0 when every probe answered 2xx. It exits 1 when one did not, or when the gateway does not
+answer. A model that is not `<name>@<version>` exits 2.
+
+The gateway answers `POST /probe` with `{"model", "version"}`. It sends one fixed short input
+through the model's route, as an invoke would, and answers with the same status as that invoke:
+
+| Field | Means |
+|---|---|
+| `model` | `<name>@<version>` |
+| `route` | `local` (the local runtime) or `hosted` (the provider through the pool). Absent when the model took no route, such as an unknown model (`404`, `refusal` `model_unknown`). |
+| `status` | The status of the invoke. |
+| `ttfb_ms` | The time to first byte as the gateway sees it, in milliseconds: from the request's arrival to the first byte of the upstream's answer. The provider and the local runtime answer whole, so this is the time to their whole answer. A request that called no upstream has its duration here. |
+| `member` | The member the session was bound to (hosted only). |
+| `attempts` | The calls to the provider or the local runtime: one per member tried. |
+| `duration_ms` | From the request's arrival to the gateway's answer, in milliseconds. |
+| `refusal` or `error` | The refusal or error of an invoke that did not answer 2xx. |
+
+`GET /stats` gives the gateway's counters. They are kept in memory and start again at 0 when the
+gateway restarts:
+
+| Field | Means |
+|---|---|
+| `window_minutes` | 15, the minutes the counts cover. |
+| `requests` | One entry per minute, oldest first: `minute` (its first second since the epoch), and for each route (`local`, `hosted`, `none` for a request that took no route) the count per status class (`2xx`, `4xx`, `429`, `5xx`; `429` is not in `4xx`). |
+| `by_status_class` | The counts over the 15 minutes, per route and status class. |
+| `in_flight` | The requests the gateway has taken and not answered yet. |
+| `queued` | Always 0. The gateway has no queue: it answers each request on a thread of its own. |
+| `ttfb_ms_p50`, `ttfb_ms_p95` | The time to first byte over the 15 minutes, nearest rank, in milliseconds; `null` before the first request. |
+| `recent` | The last 50 requests, newest first: `at` (seconds since the epoch), `route`, `member`, `model`, `status`, `attempts`, `duration_ms`. |
+
+The gateway counts `POST /invoke`, `POST /invoke_streaming` and `POST /probe`, but not `GET
+/models` or `GET /stats`. A provider that answers `429` makes the gateway answer `429` with the
+refusal `limit_exceeded`. The gateway ends the session with nothing spent and tries no other member.
+These field names are weft's own. cloudspec's KPIs of a `model_endpoint` replace them when its field
+list arrives.
+
 ### Enter a token on the local weft
 
 The operator enters each value; no script reads, writes or prints one. The secrets of the local

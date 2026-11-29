@@ -28,7 +28,7 @@ Actor: `weft.actors.ClusterOperator`, the operator who runs the cloud. Document:
 | Requests, placements, priority classes | Scheduling requests grouped by state with the scope that asked, gangs, placement decisions and priority classes | Define and retire a priority class |
 | Tenants, tenant detail, quotas | Tenants, their account tree, quotas with a usage bar, roles and principals | Create and close a tenant, bind an owner, grant, raise and lower quotas |
 | Platform | Runtimes, translators, trust domains and secret backends | Request a key rotation, retire a runtime or a translator |
-| Model gateway (a tab of Platform) | How to call the model gateway with curl, its models and their route, capacity per model, the credential pool's members and sessions, the providers ([The model gateway page](#the-model-gateway-page)) | |
+| Model gateway (a tab of Platform) | How to call the model gateway with curl, its models and their route, a test request per model, the gateway's requests by status, capacity per model, the credential pool's members and sessions, the providers ([The model gateway page](#the-model-gateway-page)) | |
 
 ## Account console
 
@@ -122,7 +122,7 @@ the formation `model-gateway-host`: its gateway and its credential pool. It read
 
 | Part | Variable | Read |
 |---|---|---|
-| Gateway | `WEFT_GATEWAY_URL` | `GET /models` |
+| Gateway | `WEFT_GATEWAY_URL` | `GET /models`, `GET /stats`, `POST /probe` |
 | Credential pool | `WEFT_POOL_URL` | `GET /views/Members`, `GET /views/Sessions` |
 | Control host | `WEFT_CONTROL_URL` | `GET /weft/providers`, as `weft.actors.ClusterOperator` |
 
@@ -138,13 +138,23 @@ $ WEFT_CONTROL_URL=http://127.0.0.1:7480 \
 ```
 
 The console's server forwards `/gateway/` and `/pool/` to those addresses, without the prefix. It
-forwards `GET` and `HEAD` only: the console never changes the pool or invokes a model. The page
-shows:
+forwards `GET` and `HEAD`, and one `POST`: to `/gateway/probe`, the gateway's probe. It answers
+`405` to any other method or path and sends nothing on. The console never changes the pool and
+invokes a model only through the probe. The page shows:
 
 - the gateway's address, and one curl request each for a local and a remote model, ready to
   copy;
 - the models of `GET /models` and the route of each: the local runtime, or the provider through
-  the pool. The gateway names it in the field `upstream` (`local` or `hosted`);
+  the pool. The gateway names it in the field `upstream` (`local` or `hosted`). Each model has
+  the action "Send test request": it posts `{"model", "version"}` to the gateway's `/probe`, which
+  sends one fixed short input through the model's route. The answer shows beside the button: the
+  status, the route, the member (hosted) and the duration, or the refusal;
+- the requests, from the gateway's `GET /stats`: the requests in flight and queued (always 0,
+  because the gateway has no queue), the time to first byte p50 and p95, the counts per minute,
+  route and status class (`2xx`, `4xx`, `429`, `5xx`) over the last 15 minutes, and the last
+  requests with their time, route, member, model, status, attempts and duration. The section
+  reads the counters again after each probe and on "Refresh". The fields are described in
+  [Probe the gateway](control-host-and-node.md#probe-the-gateway);
 - the capacity per model, computed from the members: free sessions (cap less live), remaining
   tokens and the next reset;
 - the members, each with its secret by name and never a value, and the provider that contributed
@@ -207,4 +217,6 @@ For the model gateway page, Playwright starts `preview` against a recorded gatew
 requests, the route of each model, an exhausted member with its reset time, an expired session,
 a provider with `secret-missing`, and that no value of a secret is in the page. A second
 `preview` points the pool at a port nothing listens on. The page shows the pool's address as
-unreachable and the other parts.
+unreachable and the other parts. A third test clicks "Send test request" for both models and
+checks the recorded answer's status, route and member, the Requests section, and that the
+console's server answers `405` to a `POST` to any other path of the gateway or the pool.
