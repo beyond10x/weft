@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-2dd4ca8
 kind: story
-status: active
+status: implemented
 title: weft vendors cloudspec's blocks at 2dd4ca8 and takes the model-gateway-host golden
 relations:
 - decomposes: epic:model-gateway
@@ -19,10 +19,11 @@ scope:
   path: tests/fixtures/cloudspec/
 - confidence: cited
   path: website/docs/
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T03:37:21Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-29T03:37:21Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T04:39:17Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

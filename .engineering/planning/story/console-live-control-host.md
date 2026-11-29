@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:console-live-control-host
 kind: story
-status: active
+status: implemented
 title: The console reads its views from a running control host
 relations:
 - decomposes: epic:model-gateway
@@ -12,10 +12,11 @@ scope:
   path: product/console/
 - confidence: cited
   path: website/docs/run/consoles.md
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T03:50:21Z", actor: "human:operator", revision: 4}
 - {from: "proposed", to: "active", at: "2026-11-29T03:50:21Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T04:39:17Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
