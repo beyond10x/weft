@@ -41,6 +41,12 @@ impl Pod {
     /// `/v1/chat/completions` a completion while it is up, and every path `502` while it is not,
     /// as Runpod's proxy answers for a pod that is not running.
     fn start(up: bool) -> Self {
+        Self::start_keyed(up, None)
+    }
+
+    /// The pod of [`Pod::start`] whose server, like vLLM started with an API key, answers `401` to
+    /// any request without `Authorization: Bearer <key>` when `key` is given.
+    fn start_keyed(up: bool, key: Option<&'static str>) -> Self {
         let up = Arc::new(AtomicBool::new(up));
         let chat = Arc::new(LocalStub::new());
         let chat_while_down = Arc::new(AtomicUsize::new(0));
@@ -55,6 +61,11 @@ impl Pod {
                     served_down.fetch_add(1, Ordering::SeqCst);
                 }
                 return http_json::Response::json(502, &json!({"error": "pod not running"}));
+            }
+            if let Some(key) = key {
+                if request.header("authorization") != Some(format!("Bearer {key}").as_str()) {
+                    return http_json::Response::json(401, &json!({"error": "Unauthorized"}));
+                }
             }
             match (request.method.as_str(), request.path.as_str()) {
                 ("GET", "/v1/models") => http_json::Response::json(
@@ -769,4 +780,172 @@ fn without_runpod_api_key_an_idle_stop_logs_pod_stop_failed_naming_it() {
     );
     assert!(pod.up.load(Ordering::SeqCst), "the pod keeps running");
     assert!(lines(&log, "pod_stopped").is_empty(), "{log}");
+}
+
+/// The pod's vLLM key of `story:runpod-pod-command`: the secret a pod entry names as
+/// `key_secret`, read by the gateway from its variable.
+const POD_KEY_SECRET: &str = "pod-a-vllm-key";
+const POD_KEY_VARIABLE: &str = "POD_A_VLLM_KEY";
+const POD_KEY_VALUE: &str = "pod-key-value-8e21";
+
+/// A runpod entry named `name` whose pod `id` serves `model` at `pod`, naming `key_secret` when
+/// it is given, with `scale_down` when it is not null.
+fn keyed_entry(
+    name: &str,
+    runpod: &Runpod,
+    id: &str,
+    model: &str,
+    pod: &Pod,
+    key_secret: Option<&str>,
+    scale_down: &Value,
+) -> Value {
+    let mut entry = entry(name, runpod, model, pod, scale_down);
+    entry["settings"]["pods"][0]["id"] = json!(id);
+    if let Some(key_secret) = key_secret {
+        entry["settings"]["pods"][0]["key_secret"] = json!(key_secret);
+    }
+    entry
+}
+
+/// `story:runpod-pod-command`, acceptance 2: a pod entry that names `key_secret` gets
+/// `Authorization: Bearer <key>` from the variable of that secret on its chat call; a pod entry
+/// without it gets no `Authorization` header. The log holds no value.
+#[test]
+fn a_pod_naming_key_secret_gets_the_bearer_key_and_one_without_gets_none() {
+    let keyed = Pod::start_keyed(true, Some(POD_KEY_VALUE));
+    let open = Pod::start(true);
+    let runpod = Runpod::start(&keyed, Resume::Never);
+    let host = Host::start_with(
+        &[
+            keyed_entry(
+                "runpod-keyed",
+                &runpod,
+                "pod-a",
+                "k@1",
+                &keyed,
+                Some(POD_KEY_SECRET),
+                &Value::Null,
+            ),
+            keyed_entry(
+                "runpod-open",
+                &runpod,
+                "pod-b",
+                "o@1",
+                &open,
+                None,
+                &Value::Null,
+            ),
+        ],
+        &[
+            (SECRET_VARIABLE, SECRET_VALUE),
+            (POD_KEY_VARIABLE, POD_KEY_VALUE),
+        ],
+    );
+    for model in ["k@1", "o@1"] {
+        let (status, answer) = host.invoke(model, "hello");
+        assert_eq!(status, 200, "{model}: {answer}");
+    }
+    let calls = keyed.chat.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0].authorization.as_deref(),
+        Some(format!("Bearer {POD_KEY_VALUE}").as_str())
+    );
+    let calls = open.chat.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].authorization, None, "no key goes to the open pod");
+    assert!(!host.log().contains(POD_KEY_VALUE), "{}", host.log());
+    assert_eq!(runpod.queries(), Vec::<String>::new(), "no call to Runpod");
+}
+
+/// A pod whose `key_secret` variable is empty is not called: the request answers `500`
+/// `credential_missing` naming the secret and the variable, never a value.
+#[test]
+fn a_pod_whose_key_variable_is_empty_answers_credential_missing_without_calling_it() {
+    let keyed = Pod::start_keyed(true, Some(POD_KEY_VALUE));
+    let runpod = Runpod::start(&keyed, Resume::Never);
+    let host = Host::start_with(
+        &[keyed_entry(
+            "runpod",
+            &runpod,
+            "pod-a",
+            "k@1",
+            &keyed,
+            Some(POD_KEY_SECRET),
+            &Value::Null,
+        )],
+        &[(SECRET_VARIABLE, SECRET_VALUE), (POD_KEY_VARIABLE, "")],
+    );
+    let (status, answer) = host.invoke("k@1", "hello");
+    assert_eq!(status, 500, "{answer}");
+    assert_eq!(
+        answer,
+        json!({"error": "credential_missing", "secret": POD_KEY_SECRET, "variable": POD_KEY_VARIABLE})
+    );
+    assert!(keyed.chat.calls().is_empty(), "the pod was called");
+}
+
+/// With `scale_down`, a stopped pod that names `key_secret` is resumed and its readiness check
+/// (`GET <endpoint>/models`, which a vLLM server with a key refuses without it) carries the key, so
+/// the request is answered rather than waiting into `pod_starting`.
+#[test]
+fn a_resumed_pod_naming_key_secret_gets_the_key_on_its_readiness_check() {
+    let keyed = Pod::start_keyed(false, Some(POD_KEY_VALUE));
+    let runpod = Runpod::start(&keyed, Resume::After(Duration::from_millis(200)));
+    let host = Host::start_with(
+        &[keyed_entry(
+            "runpod",
+            &runpod,
+            "pod-a",
+            "k@1",
+            &keyed,
+            Some(POD_KEY_SECRET),
+            &json!({"enabled": true, "idle_seconds": 60, "resume_seconds": 5}),
+        )],
+        &[
+            (SECRET_VARIABLE, SECRET_VALUE),
+            (POD_KEY_VARIABLE, POD_KEY_VALUE),
+        ],
+    );
+    runpod.wait_for("pod(input:", 1, Duration::from_secs(5));
+    wait_log(&host, "pod_status", Duration::from_secs(5));
+    let (status, answer) = host.invoke("k@1", "wake up");
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(runpod.count("podResume"), 1, "{:?}", runpod.queries());
+    assert_eq!(keyed.chat.calls().len(), 1);
+}
+
+/// `key_secret` is read at load: a secret name that is not a DNS label (a-z, 0-9, `-` inside) is
+/// refused with the field; a valid one is the pod's.
+#[test]
+fn a_pods_key_secret_is_read_at_load_and_a_name_that_is_no_dns_label_is_refused() {
+    let with = |pod: Value| {
+        json!([{"name": "runpod", "adapter": "runpod", "contributes": ["machines"],
+            "secret": "s", "settings": {"pods": [pod]}}])
+        .to_string()
+    };
+    let read = parse_config(&with(
+        json!({"id": "pod-a", "model": "m@1", "key_secret": POD_KEY_SECRET}),
+    ))
+    .expect("key_secret reads");
+    let settings = runpod::Settings::read(0, &read[0].settings).expect("the settings read");
+    assert_eq!(settings.pods[0].key_secret.as_deref(), Some(POD_KEY_SECRET));
+    let read = parse_config(&with(json!({"id": "pod-a", "model": "m@1"}))).expect("reads");
+    let settings = runpod::Settings::read(0, &read[0].settings).expect("the settings read");
+    assert_eq!(settings.pods[0].key_secret, None);
+    for key_secret in [
+        json!(""),
+        json!("Pod-Key"),
+        json!("-key"),
+        json!("key-"),
+        json!("pod key"),
+        json!(7),
+    ] {
+        let text = with(json!({"id": "pod-a", "model": "m@1", "key_secret": key_secret}));
+        let refused = parse_config(&text).expect_err(&text);
+        assert_eq!(
+            refused.field, "settings.pods[0].key_secret",
+            "{key_secret}: {refused}"
+        );
+    }
 }

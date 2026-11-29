@@ -143,12 +143,13 @@ registers the providers listed in the file that `--providers` names:
 (`models`: one member of the pool per model, named `<secret>.<model>`), and its cap. `settings`
 is optional for Runpod: `base_url`, `image` (the image a Runpod pod serves a model with, default
 `vllm/vllm-openai:v0.29.0`) and `cloud_type`, which takes only `SECURE`: the adapter starts Runpod
-pods on its secure cloud only, and no command of the control host starts one yet. A GPU type for
+pods on its secure cloud only, and only the operator's command `weft runpod start` (below) starts
+one. A GPU type for
 which Runpod states no count or memory is listed with `null` for it. The control host reads the
 file again every second, and a provider removed from it is `Retired`.
 
-A Runpod entry may also name `pods` and `scale_down`. The model gateway reads them; weft never
-creates a pod:
+A Runpod entry may also name `pods` and `scale_down`. The model gateway reads them; the gateway
+never creates a pod:
 
 ```yaml
 - name: runpod
@@ -157,14 +158,20 @@ creates a pod:
   secret: runpod-api-key
   settings:
     pods:
-      - {id: abc123xyz, model: Qwen/Qwen2.5-7B-Instruct@1}
+      - {id: abc123xyz, model: Qwen/Qwen2.5-7B-Instruct@1, key_secret: pod-qwen-vllm-key}
     scale_down: {enabled: true, idle_seconds: 900, resume_seconds: 300}
 ```
 
 - `pods`: each a Runpod pod id and the model it serves, `<name>@<version>`. The gateway routes the
   model to the pod's OpenAI-compatible API, `https://<id>-8000.proxy.runpod.net/v1` unless the pod
   names a `base_url`, and calls it with `<name>` as the model. The model is listed and counted as
-  a `hosted` route. `gpu_count` (default 1) is what a resume asks for.
+  a `hosted` route. `gpu_count` (default 1) is what a resume asks for. `key_secret` names the
+  secret that holds the pod's vLLM key (lower-case letters, digits and `-`): the gateway sends it
+  as `Authorization: Bearer <key>`, read from its environment variable of that secret
+  (`POD_QWEN_VLLM_KEY` for `pod-qwen-vllm-key`). While that variable is empty, a request for the
+  model answers `500` `credential_missing` and the pod is not called. A pod without `key_secret`
+  is called with no key. On the local weft, `tools/local-weft.sh apply` grants each pod's
+  `key_secret` to the gateway as that variable, as it grants the Runpod key.
 - `scale_down`: `enabled` (default `false`), `idle_seconds` (a positive whole number, required when
   enabled) and `resume_seconds` (default 300). With it enabled, the gateway stops a pod (`podStop`;
   never terminated, so its volume stays) after `idle_seconds` with no request. A request for a
@@ -208,6 +215,38 @@ $ curl -s -H 'X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": 
 
 No answer contains a secret's value. The design, with every state and reason, is
 [`docs/provider-registry.md`](https://github.com/beyond10x/weft/blob/main/docs/provider-registry.md).
+
+### Start a Runpod pod
+
+`weft runpod` lists, starts, stops and removes pods of the Runpod account. A start costs money from
+the moment Runpod places the pod.
+
+```sh
+weft runpod pods --key-file runpod.key
+weft runpod start --key-file runpod.key --vllm-key-file vllm.key \
+  --gpu "NVIDIA RTX A6000" --model Qwen/Qwen2.5-32B-Instruct-AWQ --name weft-qwen \
+  --max-model-len 16384 --gpu-memory-utilization 0.92 --volume-gb 80 --container-disk-gb 30
+weft runpod stop <pod id> --key-file runpod.key
+weft runpod terminate <pod id> --key-file runpod.key
+```
+
+- The Runpod key comes from the file `--key-file` names, or from standard input without it (one
+  line, not shown on a terminal). It is never an argument, and no output shows it.
+- `pods` prints a header and one tab-separated line per pod: id, name, GPU, GPU count, status, cost
+  per hour in US dollars, and `secure` or `community`.
+- `start` deploys on Runpod's secure cloud only: no argument chooses another cloud. The GPU is a
+  GPU type id of Runpod (the machine types the provider lists). The pod's vLLM server serves
+  `--model`, with `--max-model-len` and `--gpu-memory-utilization` when given, and takes the key in
+  the file `--vllm-key-file` (required) as its `VLLM_API_KEY`: it answers only requests that carry
+  `Authorization: Bearer <key>`. `--image` replaces the default image, and `--volume-gb` (50) and
+  `--container-disk-gb` (20) size the disks. It prints `pod <id>`, `gpu <name>`,
+  `cost_per_hr <dollars>` and `url https://<id>-8000.proxy.runpod.net`.
+- `stop` releases the GPU and keeps the volume; `terminate` removes the pod and its volume.
+- Arguments that do not read exit 2 before any request; a request Runpod refuses exits 1 with the
+  reason, such as `credential-refused`.
+
+Then name the pod in the providers file, with the secret that holds its vLLM key as `key_secret`
+(above), so the gateway routes its model to it with that key.
 
 ## Secrets
 

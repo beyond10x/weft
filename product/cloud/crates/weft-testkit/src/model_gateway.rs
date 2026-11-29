@@ -39,8 +39,13 @@
 //! A pod route (`story:runpod-idle-scale-down`): each pod of a runpod provider's `settings.pods`
 //! in `--providers` routes its model `<name>@<version>` to the pod's OpenAI-compatible endpoint
 //! (its `base_url`, else `https://<pod id>-8000.proxy.runpod.net/v1`): `POST
-//! <endpoint>/chat/completions` with `<name>` as the model, as a local invocation, with no
-//! credential and no pool session; a failure answers `pod_failed`. A local route wins over a pod
+//! <endpoint>/chat/completions` with `<name>` as the model, as a local invocation, with no pool
+//! session; a failure answers `pod_failed`. A pod whose entry names `key_secret`
+//! (`story:runpod-pod-command`: the API key its vLLM server takes) is called, and asked whether it
+//! answers, with `Authorization: Bearer <key>` from the gateway's variable of that secret
+//! ([`variable_of`]); while that variable is unset or empty a request answers `500`
+//! `credential_missing` with the secret and the variable, without calling the pod. A pod without
+//! it gets no `Authorization` header. A local route wins over a pod
 //! route, and a pod route over a pool member of the same model. `/models` lists the model as
 //! `hosted`, and `/stats` counts it under the route `hosted` with no member. With the provider's
 //! `scale_down` enabled, one thread checks every pod each [`POD_TICK`]: a pod no request called for
@@ -754,6 +759,7 @@ fn invoke_local(
         runtime_model,
         messages,
         max_tokens,
+        None,
     )
     .map_err(|failure| match failure {
         ChatFailure::Timeout => refusal(504, "timeout"),
@@ -793,14 +799,16 @@ fn invoke_pod_route(
     max_tokens: i64,
     trace: &mut Trace,
 ) -> Result<Invoked, Response> {
+    let bearer = pod.bearer()?;
+    let bearer = bearer.as_deref();
     let in_use = pod.acquire()?;
     trace.attempt();
-    let mut called = invoke_pod(config, pod, model, messages, max_tokens);
+    let mut called = invoke_pod(config, pod, model, messages, max_tokens, bearer);
     drop(in_use);
     if matches!(called, Err(ChatFailure::Down(_))) && pod.taken_down() {
         let in_use = pod.acquire()?;
         trace.attempt();
-        called = invoke_pod(config, pod, model, messages, max_tokens);
+        called = invoke_pod(config, pod, model, messages, max_tokens, bearer);
         drop(in_use);
     }
     trace.answered();
@@ -820,14 +828,15 @@ fn invoke_pod_route(
 }
 
 /// One call of the pod's OpenAI-compatible chat endpoint, `POST <endpoint>/chat/completions`
-/// with the model's `<name>`, as a local invocation calls the local runtime: no credential, no
-/// pool session.
+/// with the model's `<name>`, as a local invocation calls the local runtime, with the pod's
+/// `Authorization` header `bearer` when its entry names `key_secret`; no pool session.
 fn invoke_pod(
     config: &Config,
     pod: &PodRoute,
     model: &str,
     messages: &Value,
     max_tokens: i64,
+    bearer: Option<&str>,
 ) -> Result<Invoked, ChatFailure> {
     let id = &pod.pod.id;
     let (output, input_tokens, output_tokens) = chat_completion(
@@ -837,6 +846,7 @@ fn invoke_pod(
         pod.pod.name(),
         messages,
         max_tokens,
+        bearer,
     )?;
     eprintln!(
         "invoke pod={id} model={model} input_tokens={input_tokens} output_tokens={output_tokens}"
@@ -862,8 +872,9 @@ enum ChatFailure {
 }
 
 /// One call of an OpenAI-compatible chat endpoint at `base` and `path`: `{"model": runtime_model,
-/// "messages", "max_tokens", "stream": false}`, no `Authorization` header; the output is the first
-/// choice's message, the token counts `usage.prompt_tokens` and `usage.completion_tokens`.
+/// "messages", "max_tokens", "stream": false}`, with the `Authorization` header `bearer` when
+/// given and none otherwise; the output is the first choice's message, the token counts
+/// `usage.prompt_tokens` and `usage.completion_tokens`.
 fn chat_completion(
     config: &Config,
     base: &str,
@@ -871,6 +882,7 @@ fn chat_completion(
     runtime_model: &str,
     messages: &Value,
     max_tokens: i64,
+    bearer: Option<&str>,
 ) -> Result<(String, i64, i64), ChatFailure> {
     let messages: Vec<Value> = messages
         .as_array()
@@ -884,11 +896,15 @@ fn chat_completion(
     let body = json!({
         "model": runtime_model, "messages": messages, "max_tokens": max_tokens, "stream": false,
     });
+    let headers: Vec<(&str, &str)> = bearer
+        .map(|bearer| ("Authorization", bearer))
+        .into_iter()
+        .collect();
     let answer = http_json::request(
         base,
         "POST",
         path,
-        &[],
+        &headers,
         body.to_string().as_bytes(),
         config.timeout,
     )
@@ -963,6 +979,10 @@ pub struct PodRoute {
     runpod: runpod::Runpod,
     /// The gateway's variable of the provider's Runpod key ([`variable_of`] its secret).
     variable: Option<String>,
+    /// The pod's `key_secret` and the gateway's variable of it ([`variable_of`]): the API key of
+    /// the pod's vLLM server, sent as `Authorization: Bearer <key>`; none when the entry names
+    /// none.
+    key: Option<(String, String)>,
     /// The idle time and the resume wait; `None` when the pod is never stopped or resumed.
     scale_down: Option<(Duration, Duration)>,
     state: Mutex<PodState>,
@@ -975,6 +995,7 @@ impl fmt::Debug for PodRoute {
             .field("pod", &self.pod)
             .field("endpoint", &self.endpoint)
             .field("variable", &self.variable)
+            .field("key", &self.key)
             .field("scale_down", &self.scale_down)
             .finish_non_exhaustive()
     }
@@ -1003,6 +1024,10 @@ pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Ar
                 endpoint: pod.endpoint(),
                 runpod: runpod::Runpod::new(settings, Arc::new(PlainHttp::new(RUNPOD_LIMIT))),
                 variable: provider.secret.as_deref().map(variable_of),
+                key: pod
+                    .key_secret
+                    .as_deref()
+                    .map(|secret| (secret.to_owned(), variable_of(secret))),
                 scale_down,
                 state: Mutex::new(PodState {
                     phase: Phase::Running,
@@ -1137,9 +1162,43 @@ impl PodRoute {
         true
     }
 
-    /// Whether the pod answers `GET <endpoint>/models` with `200` within `limit`.
+    /// The `Authorization` header of a call of the pod: `Bearer <key>` from the variable of its
+    /// `key_secret`, `None` for a pod whose entry names none.
+    ///
+    /// # Errors
+    ///
+    /// `500` `credential_missing` naming the secret and its variable, never a value, when the
+    /// variable is unset or empty; one log line `credential_missing` with the pod and the model.
+    fn bearer(&self) -> Result<Option<String>, Response> {
+        let Some((secret, variable)) = &self.key else {
+            return Ok(None);
+        };
+        match std::env::var(variable) {
+            Ok(value) if !value.is_empty() => Ok(Some(format!("Bearer {value}"))),
+            _ => {
+                eprintln!(
+                    "credential_missing pod={} model={} secret={secret} variable={variable}",
+                    self.pod.id, self.pod.model
+                );
+                Err(Response::json(
+                    500,
+                    &json!({"error": "credential_missing", "secret": secret, "variable": variable}),
+                ))
+            }
+        }
+    }
+
+    /// Whether the pod answers `GET <endpoint>/models` with `200` within `limit`, asked with its
+    /// key ([`PodRoute::bearer`]) when its entry names one: a vLLM server with a key answers `401`
+    /// without it.
     fn answers(&self, limit: Duration) -> bool {
-        http_json::request(&self.endpoint, "GET", "/models", &[], &[], limit)
+        let bearer = self.bearer().ok().flatten();
+        let headers: Vec<(&str, &str)> = bearer
+            .as_deref()
+            .map(|bearer| ("Authorization", bearer))
+            .into_iter()
+            .collect();
+        http_json::request(&self.endpoint, "GET", "/models", &headers, &[], limit)
             .is_ok_and(|answer| answer.status == 200)
     }
 
