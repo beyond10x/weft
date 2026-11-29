@@ -23,17 +23,18 @@ cloudspec writes the file:
 cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out submission.json
 ```
 
-`--from` takes a `cloudspec-architecture/1` document or a bundle that cloudspec translates first.
+`--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
+In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/59129ebfcdbef65bbde498b749fb91c6ff5563b2/docs/layers.md#11-weft-submission),
-at the commit `CLOUDSPEC_REV` of `Taskfile.yml` that weft pins.
+[`docs/layers.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/84663ec12f642b29b14cf932752016593d793736/docs/layers.md#11-weft-submission),
+at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
 
 | Member | Holds |
 |---|---|
 | `format` | `cloudspec-weft-submission/1` |
-| `architecture` | the `cloudspec-architecture/1` document, as JSON |
+| `architecture` | the `cloudspec-architecture/2` document, as JSON |
 | `binding` | the binding document as JSON (`--binding`), or `null` |
 | `coverage` | the `cloudspec-coverage/1` report: one step per translation, the last one `generate weft` |
 | `digests` | `{architecture, binding}`: the digest of each of those two members |
@@ -73,7 +74,9 @@ with the body `{"refusal": "<name>"}` and writes nothing.
 
 ## What weft runs
 
-weft runs two workload kinds of a cloudspec architecture:
+weft tells a part by its `kind`. A workload part has the kind `service`, `process`, `agent`,
+`frontend`, `snippet` or `ess_system`. A scope part has the kind `scope`. Any other kind is
+neither. weft runs two workload kinds of a cloudspec architecture:
 
 - `snippet`: one bounded command (`{kind: snippet, command: [<argv>...], environment?}`) run to
   its end, as a Job;
@@ -84,8 +87,14 @@ coverage of the `generate weft` step with the status `refused` and the note "wef
 this yet". Its rule identifies the construct, such as `weft_service_unsupported`,
 `weft_run_as_not_deployer` or `weft_network_unsupported`.
 
+The coverage can also refuse one member of a process part and map the rest. A stop with
+`kill: main` is refused as the member `stop.kill` (`weft_stop_unsupported`). Its grace maps, and
+weft kills the whole group. A check other than a `ready` check of kind `exec` is refused as
+`weft_check_unsupported`. A field that needs a runtime port weft does not serve is refused with
+the rule `port_not_served`, which names the port, such as `images` or `secret-store`.
+
 The full table of rules is in cloudspec's
-[`docs/layers.md` § 11](https://github.com/beyond10x/cloudspec/blob/a76f8073c33508da6dd5096560fd99e738a2cadd/docs/layers.md#11-weft-submission),
+[`docs/layers.md` § 11](https://github.com/beyond10x/cloudspec/blob/84663ec12f642b29b14cf932752016593d793736/docs/layers.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -95,16 +104,17 @@ exits 1 and still writes the file.
 holds five submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. One exception holds today: the goldens are
-at cloudspec `a76f807`, which maps process workloads, while `CLOUDSPEC_REV` and the vendored
-blocks stay at `59129eb`. The test allows that pair only. Moving the pin ends the exception.
+at cloudspec `84663ec`, which writes `cloudspec-architecture/2` and maps process workloads, while
+`CLOUDSPEC_REV` and the vendored blocks stay at `59129eb`. The test allows that pair only. Moving
+the pin ends the exception.
 
 | File | Architecture | `generate weft` step | What weft does with it |
 |---|---|---|---|
-| `snippet.submission.json` | `hello`: one scope and one snippet part, no binding | 4 mapped, 0 refused | accepts it; runs the snippet `hello` to a `Succeeded` Job |
-| `process.submission.json` | `process`: three process parts on a host and a pool, no binding | 37 mapped, 2 mapped with loss, 0 refused | accepts it; applies three `Daemon` workloads with their ports, links, border and egress |
-| `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 9 refused (the service, the agent, a port, secrets) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
-| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 22 refused (services, agents, network paths, secrets, a volume) | accepts it |
-| `host-daemon.submission.json` | `host-daemon`: process workloads on named hosts, no binding | 31 mapped, 1 mapped with loss, 7 refused (a process of shape job, a process run as another user, links, the parity of facts) | accepts it |
+| `snippet.submission.json` | `hello`: one scope and one snippet part, no binding | 4 mapped, 0 mapped with loss, 0 refused | accepts it; runs the snippet `hello` to a `Succeeded` Job |
+| `process.submission.json` | `process`: three process parts on a host and a pool, no binding | 46 mapped, 2 mapped with loss, 0 refused | accepts it; applies three `Daemon` workloads with their ports, links, border and egress |
+| `workload-config.submission.json` | `workload-config`: a service and an agent, no binding | 5 mapped, 0 mapped with loss, 15 refused (the service, the agent, a port, secrets, and their image, package, environment and secret files as `port_not_served`) | accepts it; its coverage refuses both parts, so the apply defines no workload and the release stays `Planned` |
+| `workstation.submission.json` | `workstation`, translated from an agenticspec deployment, with a binding | 4 mapped, 0 mapped with loss, 34 refused (services, agents, network paths, secrets, a volume, and fields as `port_not_served`) | accepts it; its coverage refuses every workload part, so the apply defines no workload, puts `operator` on the border, and the release stays `Planned` |
+| `host-daemon.submission.json` | `host-daemon`: three process parts on a host and a pool, no binding | 32 mapped, 2 mapped with loss, 7 refused (an `http` ready check, a process of shape job, a process run as another user, the links to it) | accepts it; applies `pool-daemon` as a `Daemon` workload with its volumes, ports and links, without its `http` check |
 
 ## How a submission runs
 
@@ -189,17 +199,17 @@ Limits of what runs today:
   feature has no login and answers every request as one without a caller. It still answers a
   malformed file with its refusal, and an accepted one with `403`.
 - The apply starts only the first rollout step. The control host's release controller completes
-  a running step once its workload has as many ready instances as the step's replicas. It marks
-  the release live once every step succeeded. No step after the first is started yet, so a
-  release of more than one step does not go live. A submission with no part to run leaves its
-  release `Planned`.
+  a running step once its workload has as many ready instances as the step's replicas. It starts
+  the next step once every step before it succeeded, and marks the release live once every step
+  succeeded. A submission with no part to run leaves its release `Planned`.
 - weft moves no data over a data link: it records the link on the port that carries it.
 
 ## Not built yet
 
 :::caution[Planned]
 Every construct the coverage refuses (services, agents, secrets, volumes, a process of another
-shape than daemon, a process run as another user than the deployer, the parity of facts between
-scopes, and the others in cloudspec's table) does not run. The apply skips it, and it arrives
+shape than daemon, a process run as another user than the deployer, a stop that kills the main
+process alone, a check other than an `exec` ready check, a field on a runtime port weft does not
+serve, and the others in cloudspec's table) does not run. The apply skips it, and it arrives
 refused by name in the coverage.
 :::

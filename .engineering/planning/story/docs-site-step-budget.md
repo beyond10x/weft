@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:docs-site-step-budget
 kind: story
-status: active
+status: implemented
 title: The docs-site step of the local gate ends within 120 s and runs npm ci only when its inputs change
 relations:
 - serves: vision:weft
@@ -15,10 +15,11 @@ scope:
   path: website/playwright.config.ts
 - confidence: cited
   path: website/ux/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T23:42:57Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-28T23:42:57Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T00:56:43Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

@@ -20,12 +20,11 @@ fn parts(node: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
             "workstation",
-            json!({"block": "scope", "placement": {"host": node}}),
+            json!({"kind": "scope", "placement": {"host": node}}),
         ),
         (
             "daemon",
             json!({
-                "block": "workloads",
                 "kind": "process",
                 "in": "workstation",
                 "command": ["/usr/local/bin/daemon"],

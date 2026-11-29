@@ -1,7 +1,7 @@
 {
   "architecture": {
     "architecture": "host-daemon",
-    "format": "cloudspec-architecture/1",
+    "format": "cloudspec-architecture/2",
     "links": [
       {
         "carries": "job",
@@ -60,7 +60,6 @@
     },
     "parts": {
       "build-job": {
-        "block": "workloads",
         "command": [
           "make",
           "all"
@@ -84,7 +83,7 @@
         ]
       },
       "build-node": {
-        "block": "scope",
+        "kind": "scope",
         "placement": {
           "lease": {
             "max_hours": 8
@@ -93,7 +92,6 @@
         }
       },
       "node-daemon": {
-        "block": "workloads",
         "claims": {
           "cpu_millis": 32000,
           "memory_mib": 65536
@@ -129,13 +127,11 @@
         ]
       },
       "operator": {
-        "block": "actors",
         "external": true,
         "in": "workstation",
         "kind": "human"
       },
       "pool-daemon": {
-        "block": "workloads",
         "checks": {
           "ready": {
             "kind": "http",
@@ -204,13 +200,12 @@
         ]
       },
       "session": {
-        "block": "actors",
         "external": true,
         "in": "workstation",
-        "kind": "agent"
+        "kind": "remote_agent"
       },
       "workstation": {
-        "block": "scope",
+        "kind": "scope",
         "placement": {
           "host": "workstation"
         }
@@ -472,8 +467,8 @@
           }
         ],
         "source": {
-          "digest": "sha256:df3a9619a26c1258933cfa107b15aa88e137c5e59051d18817721f540cb99eac",
-          "format": "cloudspec-architecture/1"
+          "digest": "sha256:69ef8f88f5ea04f73e5a7a6882ed2b127475e5ea600cb4857ee9b9aef3f610cc",
+          "format": "cloudspec-architecture/2"
         },
         "status": "refused",
         "step": "generate weft"
@@ -481,7 +476,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:df3a9619a26c1258933cfa107b15aa88e137c5e59051d18817721f540cb99eac",
+    "architecture": "sha256:69ef8f88f5ea04f73e5a7a6882ed2b127475e5ea600cb4857ee9b9aef3f610cc",
     "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
   },
   "format": "cloudspec-weft-submission/1"

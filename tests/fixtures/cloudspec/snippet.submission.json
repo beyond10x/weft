@@ -2,11 +2,10 @@
   "architecture": {
     "architecture": "hello",
     "border": [],
-    "format": "cloudspec-architecture/1",
+    "format": "cloudspec-architecture/2",
     "links": [],
     "parts": {
       "hello": {
-        "block": "workloads",
         "command": [
           "sh",
           "-c",
@@ -19,7 +18,7 @@
         "kind": "snippet"
       },
       "jobs": {
-        "block": "scope"
+        "kind": "scope"
       }
     },
     "summary": "One snippet, one bounded command run to its end on the local placement."
@@ -60,8 +59,8 @@
           }
         ],
         "source": {
-          "digest": "sha256:3ce513003eec18301050ec62932fdfdc45a7b4193d5e3b43c82a5a1cfa5c948f",
-          "format": "cloudspec-architecture/1"
+          "digest": "sha256:1b66e6c26729fa5abbc146831441f5dc7faaddd796e8dee33f9af87280f69764",
+          "format": "cloudspec-architecture/2"
         },
         "status": "mapped",
         "step": "generate weft"
@@ -69,7 +68,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:3ce513003eec18301050ec62932fdfdc45a7b4193d5e3b43c82a5a1cfa5c948f",
+    "architecture": "sha256:1b66e6c26729fa5abbc146831441f5dc7faaddd796e8dee33f9af87280f69764",
     "binding": "sha256:74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b"
   },
   "format": "cloudspec-weft-submission/1"

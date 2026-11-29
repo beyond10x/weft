@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T00:50:57Z",
+  "actor": "human:operator",
+  "artifact": "story:console-ux-forge-parity",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#50 and weft#51, merged fb576b7 and d73913b; main Gate run 46207821128 at d73913b success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46207821128"
+  }
+}

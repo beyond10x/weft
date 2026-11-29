@@ -4,7 +4,7 @@
     "border": [
       "operator"
     ],
-    "format": "cloudspec-architecture/1",
+    "format": "cloudspec-architecture/2",
     "links": [
       {
         "carries": "prompt",
@@ -94,7 +94,6 @@
     ],
     "parts": {
       "builds": {
-        "block": "workloads",
         "checks": {
           "alive": {
             "kind": "http",
@@ -123,7 +122,6 @@
         }
       },
       "core": {
-        "block": "workloads",
         "checks": {
           "alive": {
             "kind": "http",
@@ -167,7 +165,6 @@
         }
       },
       "gateway": {
-        "block": "workloads",
         "checks": {
           "alive": {
             "kind": "http",
@@ -214,8 +211,8 @@
         }
       },
       "model": {
-        "block": "model",
         "external": true,
+        "kind": "model",
         "reach": {
           "address": "models.example:443"
         },
@@ -226,7 +223,6 @@
         }
       },
       "operator": {
-        "block": "workloads",
         "checks": {
           "startup": {
             "kind": "role",
@@ -291,7 +287,6 @@
         }
       },
       "owner": {
-        "block": "actors",
         "external": true,
         "kind": "human",
         "reach": {
@@ -304,7 +299,7 @@
         }
       },
       "split": {
-        "block": "scope",
+        "kind": "scope",
         "source": {
           "digest": "sha256:87813ba898809064a75f91416da70f6ed518bfa9631babf81e8553124c0772cf",
           "format": "agenticspec-deployment/1",
@@ -313,7 +308,6 @@
       },
       "tree": {
         "access": "read_write_once",
-        "block": "resources",
         "kind": "volume",
         "mount": "/workspace",
         "per": "worker",
@@ -326,7 +320,6 @@
         }
       },
       "worker": {
-        "block": "workloads",
         "checks": {
           "startup": {
             "kind": "role",
@@ -677,7 +670,7 @@
             "status": "mapped_with_loss"
           },
           {
-            "note": "an external dependency: never deployed, keeps its block",
+            "note": "an external dependency: never deployed, keeps the block of its source as its kind",
             "object": "architecture.document.parts.model",
             "placement": "kept",
             "status": "mapped",
@@ -1428,8 +1421,8 @@
           }
         ],
         "source": {
-          "digest": "sha256:436cf55bec6932566fc300e0941db8d14e9ecc4a8c8dc241f1d2a39c6484c551",
-          "format": "cloudspec-architecture/1"
+          "digest": "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef",
+          "format": "cloudspec-architecture/2"
         },
         "status": "refused",
         "step": "generate weft"
@@ -1437,7 +1430,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:436cf55bec6932566fc300e0941db8d14e9ecc4a8c8dc241f1d2a39c6484c551",
+    "architecture": "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef",
     "binding": "sha256:975ed79dba0dfc05d83f4681faf90a15aad653a2ef4dc0b329033af751485e5f"
   },
   "format": "cloudspec-weft-submission/1"

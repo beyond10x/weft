@@ -2,11 +2,13 @@
 //! (`story:slot-node-network`).
 //!
 //! Apply (acceptance 1): slot's architecture (`network/slot.architecture.yaml`, a copy of
-//! `docs/design/cloudspec/slot.architecture.yaml` of slot at `0876e9f3`) is applied: each link is
-//! admitted on the port that carries it and recorded with it, the border's part is put on the
-//! border, and an egress to `<host>:<port>` is declared as an `egress` claim of its part. A link
-//! to a port no part serves, a socket-activated port and an egress naming no link are each refused
-//! by name, and nothing is written.
+//! `docs/design/cloudspec/slot.architecture.yaml` of slot at `0876e9f3`, written in
+//! `cloudspec-architecture/2` form: each part one `kind` and no `block`, the actor
+//! `agent-session` of kind `remote_agent`; `story:cloudspec-goldens-kind-only`) is applied: each
+//! link is admitted on the port that carries it and recorded with it, the border's part is put on
+//! the border, and an egress to `<host>:<port>` is declared as an `egress` claim of its part. A
+//! link to a port no part serves, a socket-activated port and an egress naming no link are each
+//! refused by name, and nothing is written.
 //!
 //! Node (acceptance 3): a process part with a TCP, a unix and a FIFO port runs through the stub
 //! `workloads` port as the test's own process, which holds a listener on `127.0.0.1` at a free
