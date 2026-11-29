@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T08:30:00Z",
+  "actor": "human:operator",
+  "artifact": "story:ports-cloud-secret-store-local",
+  "kind": "story",
+  "revision": 12,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's asks of 2026-11-29 relayed by cloudspec (model gateway page, a Claude provider, the local secret store as D1=A), under the operator's standing order to decide implementation forks"
+  }
+}
