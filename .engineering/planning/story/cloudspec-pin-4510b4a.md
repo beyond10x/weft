@@ -2,13 +2,15 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-4510b4a
 kind: story
-status: draft
+status: archived
 title: CLOUDSPEC_REV moves to the cloudspec commit the goldens are locked at, and the pin exception goes
 relations:
 - decomposes: epic:cloudspec-submission
 - serves: vision:weft
 - depends_on: story:cloudspec-goldens-env-process
-revision: 2
+revision: 3
+transitions:
+- {from: "draft", to: "archived", at: "2026-11-29T02:21:14Z", actor: "human:operator", revision: 3}
 ---
 ## Epic
 

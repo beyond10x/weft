@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T02:21:14Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-00cddb2",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec main 00cddb2 (cloudspec#45) holds weft's asks on the infrastructure domain; vendoring cloudspec's blocks is the cloud-blocks epic"
+  }
+}
