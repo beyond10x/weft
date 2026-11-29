@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:provider-https-client
 kind: story
-status: active
+status: implemented
 title: The provider registry and the gateway reach providers over https
 relations:
 - decomposes: epic:model-gateway
@@ -26,10 +26,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/
 - confidence: cited
   path: website/docs/run/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:58:02Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-29T10:58:03Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T12:01:32Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

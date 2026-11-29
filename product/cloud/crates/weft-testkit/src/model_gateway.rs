@@ -29,7 +29,8 @@
 //! The contract's refusals answer `{"refusal": "<code>"}`: `model_unknown` (`404`, no member of
 //! the pool serves `<name>@<version>` and no local route names it), `input_too_large` (`413`, an
 //! `input` text, or the JSON of `messages`, over `--max-input-bytes`), `limit_exceeded` (`429`, the
-//! pool held the session; the answer adds `session_id` and `held_until`), `timeout` (`504`, the
+//! pool held the session or the provider answered `429` twice; the answer adds `session_id` and
+//! `held_until`, and after a provider's `429` the header `Retry-After`), `timeout` (`504`, the
 //! provider or the local runtime did not answer within `--timeout-ms`). Other failures answer
 //! `{"error": "<code>"}`: `bad_request` (`400`), `pool_failed` (`502`), `provider_failed` (`502`),
 //! `local_failed` (`502`), `credential_missing` (`500`, naming the secret and its variable, never a
@@ -59,7 +60,7 @@
 //! one invocation), which lowers the member's `live` by one and its `remaining` by those tokens; a
 //! provider call that failed or timed out ends the session too, with no tokens, so the member's
 //! `live` does not stay raised. `cap` therefore bounds a member's sessions at one time, not its
-//! invocations. `RecordLimit` is left for a limit the provider reports; the gateway sends none.
+//! invocations.
 //!
 //! The provider called (`story:provider-members-in-pool`): a member whose row names a
 //! `provider_id` is called at that provider's endpoint from `--providers <file>`, the control
@@ -76,10 +77,18 @@
 //! opens a new session, which the pool binds to another `Active` member or holds; held, it
 //! answers `limit_exceeded` (with no `held_until` when no member of the model is `Active`). A
 //! line `credential_rejected` with the session, member, model and reason goes to standard error.
-//! A provider that answers `429` rate limited the member: the gateway ends the session with nothing
-//! spent and answers `429` `limit_exceeded` with the session and no `held_until`; it tries no other
-//! member and sends no `RecordLimit`. A line `provider_limited` with the session, member and model
-//! goes to standard error.
+//! A provider that answers `429` rate limited the member: the gateway sends `RecordLimit
+//! {member_id, remaining: 0, resets_at}` (`resets_at` the gateway's clock plus the seconds of the
+//! provider's `Retry-After` header, 60 when it is absent or not a number), so the pool binds no
+//! session to the member before then, and ends the session with nothing spent. The invocation then
+//! opens a new session once more, which the pool binds to another member or holds. Held, or limited
+//! by the provider a second time, it answers `429` `limit_exceeded` with the session, `held_until`
+//! (the pool's: the hold's, or after a second `429` the earliest `next_reset` of the model's
+//! `Capacity` row) and the header `Retry-After` with the seconds of the provider's last `429`; it
+//! retries at most once after a `429`. A line `provider_limited` with the session, member, model and
+//! those seconds goes to standard error, and one with the status and the error's `type` (never its
+//! message, the body or the credential). `/stats` counts the request once, by the status the client
+//! got; each provider call is one of its `attempts`.
 //! Standard error gets one line per invocation with its route or its session and member, the model
 //! and the token counts, never the input, the output or a credential.
 //!
@@ -91,7 +100,8 @@
 //!   "duration_ms"}`, the token counts when it answered `200`, and its `refusal` or `error`
 //!   otherwise. `route` (`local` or `hosted`) is absent when the invocation took no route (an
 //!   unknown model, a pool that failed before the route was known), `member` when no session was
-//!   bound to a member at the end (local, held). A body without `model` and `version` answers
+//!   bound to a member (local, held before any provider call; after a provider's `429` it is the
+//!   member last called). A body without `model` and `version` answers
 //!   `400` `bad_request`.
 //! - `GET /stats`: the counters of [`Stats`], kept in memory, under the names of
 //!   [`stats_fields`]: the KPI ids of the contract `model_endpoint` (cloudspec 7cc0c24) without
@@ -149,6 +159,9 @@ const DEFAULT_MAX_TOKENS: i64 = 1024;
 /// The headers of the Messages API the provider is called with.
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_BETA: &str = "oauth-2025-04-20";
+/// The seconds a member stays limited after a provider's `429` without a `Retry-After` header in
+/// seconds.
+const DEFAULT_RETRY_AFTER_SECONDS: u64 = 60;
 
 /// A finished invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,6 +219,7 @@ pub fn route(config: &Config, stats: &Stats, request: &Request) -> Response {
                     Response {
                         status: 200,
                         content_type: "application/x-ndjson",
+                        headers: Vec::new(),
                         body: format!("{chunk}\n{end}\n").into_bytes(),
                     }
                 }
@@ -311,6 +325,7 @@ fn probe(config: &Config, body: &[u8], trace: &mut Trace) -> Response {
     if let Some(member) = &trace.member {
         answer["member"] = json!(member);
     }
+    let mut headers = Vec::new();
     let status = match result {
         Ok(done) => {
             answer["input_tokens"] = json!(done.input_tokens);
@@ -324,11 +339,14 @@ fn probe(config: &Config, body: &[u8], trace: &mut Trace) -> Response {
                     answer[field] = json!(code);
                 }
             }
+            headers = response.headers;
             response.status
         }
     };
     answer["status"] = json!(status);
-    Response::json(status, &answer)
+    let mut response = Response::json(status, &answer);
+    response.headers = headers;
+    response
 }
 
 fn pool_call(config: &Config, method: &str, path: &str, body: &Value) -> Result<Answer, Response> {
@@ -439,7 +457,10 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
     trace.route = Some(Route::Hosted);
 
     // Each member the provider refuses is rejected and leaves the model's Active members, so the
-    // loop ends within one round per member: bound to a member that answers, or held.
+    // loop ends within one round per member: bound to a member that answers, or held. A member
+    // the provider limits is not bound again before its reset, and the second limit ends the loop.
+    // `limited` is the `Retry-After` seconds of this invocation's provider `429`.
+    let mut limited: Option<u64> = None;
     for _ in 0..=rows.len() {
         let session_id = next_session_id();
         let session = json!({"session_id": session_id, "model": model});
@@ -447,13 +468,21 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
         let bind = json!({"session_id": session_id, "model": model, "used_at": now()});
         let bound = pool_json(config, "POST", "/commands/BindSession", &bind)?;
         if bound["outcome"] != "bound" {
-            trace.member = None;
+            if limited.is_none() {
+                // Held before any provider call: no member served the request. After a `429` the
+                // member the provider limited stays the request's member.
+                trace.member = None;
+            }
             let held_until = bound["row"]["held_until"].clone();
             eprintln!("refused session={session_id} model={model} refusal=limit_exceeded");
-            return Err(Response::json(
+            let refused = Response::json(
                 429,
                 &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": held_until}),
-            ));
+            );
+            return Err(match limited {
+                Some(seconds) => refused.with_header("Retry-After", &seconds.to_string()),
+                None => refused,
+            });
         }
         let member_id = bound["row"]["member_id"]
             .as_str()
@@ -500,12 +529,22 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
                 );
                 continue;
             }
-            Err(Failed::Limited) => {
-                eprintln!("provider_limited session={session_id} member={member_id} model={model}");
-                Err(Response::json(
+            Err(Failed::Limited(seconds)) => {
+                let resets_at = now().saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX));
+                record_limit(config, &member_id, resets_at)?;
+                end_session(config, &session_id, &member_id, 0)?;
+                eprintln!(
+                    "provider_limited session={session_id} member={member_id} model={model} retry_after={seconds}"
+                );
+                if limited.replace(seconds).is_none() {
+                    continue;
+                }
+                let held_until = next_reset(config, &model)?;
+                return Err(Response::json(
                     429,
-                    &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": null}),
-                ))
+                    &json!({"refusal": "limit_exceeded", "session_id": session_id, "held_until": held_until}),
+                )
+                .with_header("Retry-After", &seconds.to_string()));
             }
             Err(Failed::Answer(response)) => Err(response),
             Ok(answer) => Ok(answer),
@@ -531,6 +570,24 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
     }
     eprintln!("provider_failed model={model} error=every_member_rejected");
     Err(error(502, "provider_failed"))
+}
+
+/// Records at the pool that the provider limited `member_id` until `resets_at` (`RecordLimit`
+/// with `remaining` 0), so the pool binds no session to it before then.
+fn record_limit(config: &Config, member_id: &str, resets_at: i64) -> Result<(), Response> {
+    let input = json!({"member_id": member_id, "remaining": 0, "resets_at": resets_at});
+    pool_json(config, "POST", "/commands/RecordLimit", &input)?;
+    Ok(())
+}
+
+/// The pool's earliest reset of a limited member of `model` (`next_reset` of its `Capacity`
+/// row), `null` when it names none.
+fn next_reset(config: &Config, model: &str) -> Result<Value, Response> {
+    let rows = pool_json(config, "GET", "/views/Capacity", &Value::Null)?;
+    Ok(rows
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["model"] == model))
+        .map_or(Value::Null, |row| row["next_reset"].clone()))
 }
 
 /// Records at the pool that the provider refused `member_id`'s credential
@@ -711,8 +768,9 @@ enum Failed {
     /// The provider refused the member's credential (`401` or `403`), with the
     /// `weft.credentials.RejectionReason` the pool records.
     Rejected(&'static str),
-    /// The provider rate limited the member's credential (`429`).
-    Limited,
+    /// The provider rate limited the member's credential (`429`), for the seconds of its
+    /// `Retry-After` header ([`retry_after_seconds`]).
+    Limited(u64),
     /// Any other failure, with the gateway's answer.
     Answer(Response),
 }
@@ -732,6 +790,28 @@ fn rejection_reason(body: &[u8]) -> &'static str {
     } else {
         "unauthorized"
     }
+}
+
+/// The `type` of a provider's error answer (the Messages API's `{"error": {"type"}}`, such as
+/// `rate_limit_error`), `-` when the body has none. Only this word is logged: never the message,
+/// the body or the credential.
+fn error_type(body: &[u8]) -> String {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| body["error"]["type"].as_str().map(str::to_owned))
+        .filter(|kind| {
+            kind.len() <= 64 && kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+/// The seconds of a provider answer's `Retry-After` header; [`DEFAULT_RETRY_AFTER_SECONDS`] when
+/// it is absent or not a number of seconds (an HTTP date among them).
+fn retry_after_seconds(answer: &Answer) -> u64 {
+    answer
+        .header("retry-after")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_RETRY_AFTER_SECONDS)
 }
 
 fn call_provider(
@@ -764,10 +844,18 @@ fn call_provider(
         return Err(Failed::Rejected(rejection_reason(&answer.body)));
     }
     if answer.status == 429 {
-        return Err(Failed::Limited);
+        eprintln!(
+            "provider_limited status=429 error_type={}",
+            error_type(&answer.body)
+        );
+        return Err(Failed::Limited(retry_after_seconds(&answer)));
     }
     if answer.status != 200 {
-        eprintln!("provider_failed status={}", answer.status);
+        eprintln!(
+            "provider_failed status={} error_type={}",
+            answer.status,
+            error_type(&answer.body)
+        );
         return Err(failed(502, "provider_failed"));
     }
     let answer: Value =
