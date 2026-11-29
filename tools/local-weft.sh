@@ -890,6 +890,13 @@ pod_grants() {
       '.architecture.parts[$p].grants = ((.architecture.parts[$p].grants // []) + [{secret: $s, mode: "EnvVar", target: $t, pin: "Latest"}])' \
       "$submission" > "$submission.new" && mv -f "$submission.new" "$submission" ||
       fail "could not add the grant of $secret to $secret_reader to $submission"
+    # The control host refuses a submission whose digests.architecture is not the SHA-256 of the
+    # architecture's canonical JSON (keys sorted, no white space: jq -S -c), so the added grant
+    # writes the digest again.
+    arch_digest=sha256:$(jq -S -c -j '.architecture' "$submission" | sha256sum | cut -d' ' -f1)
+    jq -c --arg d "$arch_digest" '.digests.architecture = $d' "$submission" > "$submission.new" &&
+      mv -f "$submission.new" "$submission" ||
+      fail "could not write the architecture digest of $submission"
     submitted=$(cat "$submission")
   done <<EOF
 $pods
