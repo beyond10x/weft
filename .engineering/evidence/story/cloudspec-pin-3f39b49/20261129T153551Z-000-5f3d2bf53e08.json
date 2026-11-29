@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T15:35:51Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-3f39b49",
+  "kind": "story",
+  "revision": 9,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec#61 asks weft to take 3f39b49; the operator's standing order to decide implementation forks"
+  }
+}
