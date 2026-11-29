@@ -62,6 +62,7 @@ listening 127.0.0.1:8080 callers=test-header
 | `--listen <address>` | `127.0.0.1` | The address to listen on. The test build refuses an address that is not loopback (exit 2). |
 | `--port <n>` | `0`, an ephemeral port | The port. |
 | `--tick-ms <n>` | `200` | The controllers run once every `n` milliseconds. |
+| `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](#providers)). A file the control host refuses stops the start (exit 2). |
 
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
 `test-header` for the test build and `none` otherwise. A bad argument exits 2.
@@ -76,11 +77,46 @@ The routes, all on that one port:
 | `GET /docs` | The documentation of both surfaces. Each alone: `/docs/weft-api`, `/docs/weft-control`. |
 | `POST /node/hello` | The node channel: the node agent opens its session. |
 | `POST /cloudspec/submissions?formation_id=<id>`, `POST /cloudspec/plans/<plan_id>/apply` | A cloudspec submission and its apply ([Submit a cloudspec architecture](cloudspec-submission.md)). |
+| `GET /weft/providers` | The registered providers with their state and reason, for the cluster operator ([Providers](#providers)). |
 
 In the test build, a request carries its caller in the header
 `X-Weft-Caller: {"actor": "<qualified actor>", "caller": {...}}`. The caller attributes read are
 `tenant_id`, `account_id`, `principal_id` and `scope_id`. A header that names no declared actor
 counts as no caller.
+
+## Providers
+
+A provider is an outside service that contributes `machines` (GPU instance types), `offerings`
+(hosted `model_endpoint` endpoints) or both. Runpod is the only adapter so far. The control host
+registers the providers listed in the file that `--providers` names:
+
+```yaml
+- name: runpod
+  adapter: runpod
+  contributes: [machines, offerings]
+  secret: runpod-api-key
+  settings:
+    base_url: https://api.runpod.io/graphql
+```
+
+`secret` names the provider's key. It is never the key itself. `settings` is optional. The control
+host reads the file again every second, and a provider removed from it is `Retired`.
+
+No secret store is built yet, so no secret resolves. Every provider stays `Registered` with the
+reason `secret-missing`, and the control host never calls one. A provider becomes `Ready` only when
+its secret resolves and its check passes. It becomes `Failing` when the check fails.
+
+`GET /weft/providers` lists them for the caller `weft.actors.ClusterOperator`. Any other caller
+gets `403`:
+
+```shell-session
+$ curl -s -H 'X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}' \
+    http://127.0.0.1:8080/weft/providers
+{"rows":[{"adapter":"runpod","contributes":["machines","offerings"],"machines":[],"name":"runpod","offerings":[],"reason":"secret-missing","secret":"runpod-api-key","state":"Registered"}]}
+```
+
+No answer contains a secret's value. The design, with every state and reason, is
+[`docs/provider-registry.md`](https://github.com/beyond10x/weft/blob/main/docs/provider-registry.md).
 
 ## Prepare a node
 

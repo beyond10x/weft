@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
-//!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]
+//!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -29,6 +29,12 @@
 //! ([`weft_bin::site`]); `/docs/weft-api` and `/docs/weft-control` keep their markdown answers.
 //! A `<dir>` that is not a directory is refused (exit 2). Without it `/docs` is the markdown of
 //! both API documents ([`weft_bin::contract`]).
+//!
+//! With `--providers <file>` the providers of the YAML or JSON list in `<file>` are registered
+//! ([`weft_bin::providers`], `docs/provider-registry.md`); a file it refuses stops the start (exit
+//! 2). No secret store is configured ([`NoSecretStore`]), so every provider stays Registered with
+//! `secret-missing` and none is called. `GET /weft/providers` lists them for the cluster operator.
+//! The file is read again every second.
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -38,13 +44,22 @@ use std::io::Write;
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
+use weft_bin::providers::{self, Providers};
 use weft_bin::site::Site;
 use weft_bin::Reply;
+use weft_platform::providers::{HttpClient, NoSecretStore, PlainHttp, SecretSource};
 
 /// Whether this build trusts the caller header.
 const TRUST_CALLERS: bool = cfg!(feature = "test-callers");
+
+/// How long one call to a provider waits to connect, and for each read and write.
+const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often the providers file is read again.
+const PROVIDER_RELOAD: Duration = Duration::from_secs(1);
 
 struct Options {
     state: PathBuf,
@@ -54,6 +69,7 @@ struct Options {
     port: u16,
     tick: Duration,
     docs: Option<PathBuf>,
+    providers: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
@@ -64,6 +80,7 @@ fn options() -> Result<Options, String> {
     let mut port = 0;
     let mut tick_ms = 200;
     let mut docs = None;
+    let mut providers = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -80,6 +97,7 @@ fn options() -> Result<Options, String> {
             "--log" => log = Some(PathBuf::from(value("--log")?)),
             "--listen" => listen = value("--listen")?,
             "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
+            "--providers" => providers = Some(PathBuf::from(value("--providers")?)),
             "--port" => {
                 let text = value("--port")?;
                 port = text
@@ -112,6 +130,7 @@ fn options() -> Result<Options, String> {
         port,
         tick: Duration::from_millis(tick_ms),
         docs,
+        providers,
     })
 }
 
@@ -119,7 +138,7 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>]");
+            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]");
             return ExitCode::from(2);
         }
     };
@@ -129,6 +148,18 @@ fn main() -> ExitCode {
             eprintln!("weft: {error}");
             return ExitCode::from(2);
         }
+    };
+    let secrets: Arc<dyn SecretSource> = Arc::new(NoSecretStore);
+    let http: Arc<dyn HttpClient> = Arc::new(PlainHttp::new(PROVIDER_TIMEOUT));
+    let providers = match options.providers.as_deref() {
+        Some(file) => match Providers::open(file, secrets, http) {
+            Ok(providers) => providers,
+            Err(error) => {
+                eprintln!("weft: {error}");
+                return ExitCode::from(2);
+            }
+        },
+        None => Providers::new(Vec::new(), secrets, http),
     };
     let addresses = match weft_bin::listen_addresses(&options.listen, options.port, TRUST_CALLERS) {
         Ok(addresses) => addresses,
@@ -173,14 +204,30 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let host = &host;
+    let providers = &providers;
     std::thread::scope(|scope| {
         scope.spawn(move || loop {
             std::thread::sleep(options.tick);
             host.tick();
         });
+        scope.spawn(move || {
+            providers.refresh();
+            loop {
+                std::thread::sleep(PROVIDER_RELOAD);
+                if let Err(error) = providers.reload() {
+                    eprintln!("weft: {error}");
+                }
+            }
+        });
         weft_bin::serve(&listener, |request| -> Reply {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
+            } else if request.path == providers::PATH {
+                let answer = providers.answer(request, TRUST_CALLERS);
+                let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
+                let actor = caller.as_ref().map(|caller| caller.actor.name());
+                host.log().request(None, actor, answer.status);
+                answer.into()
             } else if request.path.starts_with(node_channel::PREFIX) {
                 node_channel::answer(host, request).into()
             } else if request.path.starts_with(cloudspec::PREFIX) {

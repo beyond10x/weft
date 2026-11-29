@@ -1450,6 +1450,7 @@ dependencies = [
  "weft-cloudspec",
  "weft-controllers",
  "weft-impl",
+ "weft-platform",
  "weft-server",
  "weft-system",
  "weft-types",
@@ -1523,6 +1524,7 @@ dependencies = [
  "b10x-substrate-sdk",
  "libc",
  "serde_json",
+ "serde_norway",
  "tokio",
 ]
 
