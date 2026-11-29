@@ -187,8 +187,11 @@ operation.
 - OPEN: a provider's secrets are secrets of one account's scope (`--secret-scope`); cloudspec's
   secrets have no cluster scope, and `AddSecretVersion` is granted to account actors only, not to
   the cluster operator.
-- OPEN: a credentials member is not added to the credential pool by the registry; the pool still
-  reads its members file (`AddMember` with a `provider_id` is cloudspec's draft).
+- OPEN: the registry adds no credentials member to the credential pool itself. `tools/local-weft.sh
+  apply` writes each member of a provider of `credentials` into the pool's members file with its
+  `provider_id` (the provider's name), and pool and gateway read this file with `--providers`
+  (`story:provider-members-in-pool`). The pool takes a provider of the file as Ready; the
+  registry's state does not reach it.
 - OPEN: whether Runpod's GraphQL API takes the key as a bearer header for these queries. Runpod
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.

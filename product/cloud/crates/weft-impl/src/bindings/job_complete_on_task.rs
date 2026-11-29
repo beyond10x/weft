@@ -19,7 +19,7 @@ use weft_types::shared::JobId;
 use weft_types::workloads::{CompleteJob, CompleteJobOutcome, TaskSucceeded};
 
 use super::{invoke, outcome_name, Entry, Invoked};
-use crate::storage::codec::{at, member, Codec};
+use crate::storage::codec::{field, Codec};
 use crate::System;
 
 /// The entry of the runner.
@@ -39,10 +39,6 @@ fn encode(event: &SystemEvent) -> Option<Value> {
         })),
         _ => None,
     }
-}
-
-fn field<T: Codec>(value: &Value, name: &str) -> Result<T, String> {
-    T::decode(member(value, name)?).map_err(|error| at(name, error))
 }
 
 fn decode(value: &Value) -> Result<SystemEvent, String> {

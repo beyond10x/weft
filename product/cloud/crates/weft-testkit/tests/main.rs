@@ -18,6 +18,7 @@ mod placement;
 mod placement_not_served;
 mod plan_apply;
 mod plan_from_source;
+mod provider_members;
 mod providers;
 mod providers_claude;
 mod ratchet;
@@ -26,7 +27,9 @@ mod release_live;
 mod release_steps;
 mod secret_store;
 mod single_rules;
+mod state_upgrade;
 mod step_refusal;
+mod substrate_restart;
 mod workload_inputs;
 
 mod trivial {

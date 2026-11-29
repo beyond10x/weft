@@ -253,7 +253,12 @@ The agent:
 3. Sends `weft.infrastructure.RecordNodeObservation` and `weft.inventory.ReportNodeCapacity`.
 4. Sends `POST /node/hello` and writes the answer to the report file. A refusal ends the agent
    with exit 1. A lost connection is dialed again after 3 s.
-5. Follows its work list (`weft.nodes.AssignmentsOfNode`) and starts the instances assigned to
+5. Records each instance of its node that an earlier run started and this run does not run as
+   failed (`weft.workloads.RecordInstanceFailed`), and writes a line for it to the report file.
+   A run holds only the processes it started: after the substrate daemon restarted, nothing runs
+   those instances. An instance whose processes the workloads port still reports running is left
+   as it is.
+6. Follows its work list (`weft.nodes.AssignmentsOfNode`) and starts the instances assigned to
    its node.
 
 A bad argument exits 2, any other failure 1.
@@ -296,7 +301,8 @@ $ tools/local-weft.sh down
    [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json),
    which `up` copies to `providers.json` there each time (`--providers`). Once the first `apply`
    made the account's scope, it also gets `--secret-scope` of that scope, where the providers read
-   their secrets.
+   their secrets. That `apply` restarts the control host alone with it; the other units and the
+   parts keep running.
 4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
    operator, from `CreateCloud` to `ProvisionPoolNode`, and writes the node and its join token to
    `node.env`. The node is named `workstation`, the host that cloudspec's architectures place a
@@ -317,7 +323,9 @@ $ tools/local-weft.sh down
 A second `up` while the four units run says so and exits 0. `up` fails when another process
 listens on the port. `down` stops the units and keeps the state directory, so the next `up` runs
 the same cloud and node again. The parts an apply started are host processes of the substrate
-daemon and end with it. `status` prints each unit's state, the control host's address, the
+daemon and end with it. When the next `up` starts the node agent, the agent records each instance
+of its node it no longer runs as failed (`weft.workloads.RecordInstanceFailed`), and the next
+`apply` of the same file starts the parts again. `status` prints each unit's state, the control host's address, the
 nodes of `GET /weft/views/Nodes` and, when the control host answers, each provider of
 `GET /weft/providers` with its state, its reason and its secret's name, and each member of a
 provider with its own; names only, never a value. It exits 0 when the four units run and the control host
@@ -359,6 +367,13 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
 7. Creates the trust domain `weft.local` of the cloud once (`weft.identity.CreateTrustDomain`,
    written to `tenant.env`). A start that gets secrets is issued its identity document under it.
 8. When a file beside the binding is `<stem>.members.json`, the members of the credential pool:
+   copies `deploy/local/providers.json` again to `providers.json` in the state directory, and adds
+   each member of a provider there that contributes `credentials` to the copied members file, with
+   the provider's name as its `provider_id`, its secret as its member id, and its model and cap. It
+   prints each one:
+   `provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool`.
+   The pool adds the members of that file when it starts (`AddMember`), so a pool that starts
+   again holds them again. Then it
    makes each member's secret in the account's scope without a value, unless the scope has a
    secret of that name (`weft.secrets.CreateSecret`), and grants it to the part `gateway` as an
    environment variable (`weft.secrets.GrantSecret`, mode `EnvVar`, the latest version), before
@@ -375,7 +390,9 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    version ids, never by a value). It then reads the parts from that release's steps: an apply of
    the same file would replace that release with an equal one and start every part again. When a
    value was entered since, it applies the same file again, so `gateway` starts again and gets
-   it. A changed submission is applied. weft then replaces the release the environment runs: it
+   it. When a part of that release does not run (its instance failed, exited or was evicted, or
+   is unschedulable, as after `down` and `up`), it applies the same file again, so the part starts
+   again. A changed submission is applied. weft then replaces the release the environment runs: it
    retires that release's workloads, stops their instances, and the apply prints each retired
    workload. A part whose `upgrade` names `reload` keeps its process, which the node signals
    instead.
@@ -384,8 +401,9 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
    instance or an unschedulable one. A part that does neither within 120 s is printed as
    `not started`.
 11. For `model-gateway-host`, sends `GET /models` to the gateway on `127.0.0.1:8400`, then one
-   `POST /invoke` with each model it lists, the local model and the stub provider's model, and
-   prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
+   `POST /invoke` with each model it lists, the local model, the stub provider's model and the
+   model of each provider's members (`claude-sonnet-5-5`, version `latest`: a call to the hosted
+   API with a member's token), and prints each answer with its token counts. The `GET` sends `Content-Length: 0`. The first call
    to a local model loads it, so each invoke may take up to 150 s.
 
 `apply` exits 0 when every part started and every invoke answered 200, and 1 otherwise.
@@ -400,9 +418,9 @@ weft's binding for `model-gateway-host` is
 
 | Part | Program | Arguments |
 |---|---|---|
-| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
+| `gateway` | `bin/model-gateway` | `--listen 127.0.0.1:8400 --pool http://127.0.0.1:8401 --provider http://127.0.0.1:8403 --providers providers.json --local http://127.0.0.1:8402 --local-models qwen2.5@1.5b=qwen2.5:1.5b --timeout-ms 120000` |
 | `local-models` | `ollama`, found on `PATH` | `serve`, with `OLLAMA_HOST`, `OLLAMA_MODELS` and `HOME` from the binding's environment map |
-| `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json` |
+| `pool` | `bin/credential-pool` | `--listen 127.0.0.1:8401 --members apply/model-gateway-host.members.json --providers providers.json` |
 
 cloudspec gives the component `credential-pool` a level step that binds each `Pending` session
 (`PendingSessions` to `BindSession`, every second). `credential-pool` does not run it. When it
@@ -417,6 +435,20 @@ The pool has no status endpoint, so standard error is the only place of the reco
 binds each session itself, as before. The control host runs the level step of the component
 `control`: on each tick it refuses every open scale-up of a node pool whose machine the provider
 could not make, with the provider's reason. A scale-down makes no machine and is not refused.
+
+Pool and gateway read the control host's providers file (`--providers`, the same format and
+parser). A provider's id is its `name`. `AddMember` with a `provider_id` is accepted for a provider
+of the file that contributes `credentials`. It is refused `404 no_such_provider` for a name the
+file does not have, and `409 not_contributed` for a provider that contributes no credentials. The
+pool takes each provider of the file as `Ready`; it does not check its secrets. A member's row in
+`GET /views/Members` carries its `provider_id`, or `null`. The gateway calls a member that names a
+provider at that provider's endpoint: for `claude` its `settings.base_url`, by default
+`https://api.anthropic.com`, with the Messages API call it makes to `--provider`
+(`POST /v1/messages`, `Authorization: Bearer` with the member's credential,
+`anthropic-beta: oauth-2025-04-20`). A member without a provider goes to `--provider`, the stub
+provider on 8403. A provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models`
+lists it with the version `latest`, and an invoke of that name with version `latest` reaches its
+members. A model that is `<name>@<version>` is listed as it is.
 
 A member of the pool is `Active`, `Rejected` or `Retired`. When the provider answers `401` or `403`
 for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
@@ -474,7 +506,7 @@ weft:
 | Secret | Read by | Reaches it |
 |---|---|---|
 | `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
-| `claude-token-a`, `claude-token-b` | the members of the provider `claude` | at once |
+| `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | at once; the gateway at the next `apply` |
 | `model-credential-a`, `model-credential-b` | the gateway of `model-gateway-host`, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B` | at the next `apply` |
 
 1. Run `up`, then `apply` once. The apply makes the account's scope, the trust domain, the
@@ -484,8 +516,12 @@ weft:
    $ tools/local-weft.sh up
    $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
    local-weft: CreateTrustDomain: created
+   local-weft: provider claude: member claude-token-a (model claude-sonnet-5-5, cap 4) added to the members of the pool
+   local-weft: provider claude: member claude-token-b (model claude-sonnet-5-5, cap 4) added to the members of the pool
    local-weft: secret model-credential-a: granted to gateway as MODEL_CREDENTIAL_A
    local-weft: secret model-credential-b: granted to gateway as MODEL_CREDENTIAL_B
+   local-weft: secret claude-token-a: granted to gateway as CLAUDE_TOKEN_A
+   local-weft: secret claude-token-b: granted to gateway as CLAUDE_TOKEN_B
    ```
 
    When it refuses because `~/.config/model-gateway/credentials.env` exists, move that file aside
@@ -508,8 +544,9 @@ weft:
    directory, `WEFT_LOCAL_DIR`, and `<scope_id>` is the scope of `tenant.env`; `secret` prints
    both filled in.
 3. The control host reads the providers' secrets in the scope `--secret-scope` names. A control
-   host started before the first `apply` made the scope has none, so restart it once:
-   `tools/local-weft.sh down`, then `tools/local-weft.sh up`. `down` also ends the parts.
+   host started before the first `apply` made the scope has none: that `apply` restarts the unit
+   `weft-local-control` alone with the scope, and says so. The substrate daemon, the agent and the
+   parts keep running.
 4. See the providers leave `secret-missing`:
 
    ```shell-session

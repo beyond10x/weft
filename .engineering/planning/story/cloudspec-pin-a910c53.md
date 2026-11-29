@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-a910c53
 kind: story
-status: active
+status: implemented
 title: 'weft vendors cloudspec''s blocks at a910c53: member states, Capacity, providers, step-refusal records'
 relations:
 - decomposes: epic:model-gateway
@@ -25,10 +25,11 @@ scope:
   path: tests/fixtures/cloudspec/
 - confidence: cited
   path: website/docs/
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T10:42:41Z", actor: "human:operator", revision: 10}
 - {from: "proposed", to: "active", at: "2026-11-29T10:42:41Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T12:01:32Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

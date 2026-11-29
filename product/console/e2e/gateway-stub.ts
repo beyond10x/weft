@@ -26,10 +26,10 @@ export const GATEWAY_MODELS = {
   ],
 };
 
-/** Members as the pool answers since cloudspec a910c53: with state, rejected_reason, rejected_at. */
+/** Members as the pool answers since cloudspec a910c53: with state, rejected_reason, rejected_at; provider_id since story provider-members-in-pool (rec-member-3 from a pool before it). */
 export const POOL_MEMBERS: Row[] = [
-  { member_id: 'rec-member-1', secret: 'REC_CREDENTIAL_ONE', model: 'rec-hosted-large@7', state: 'Active', live: 1, cap: 4, remaining: 52000, resets_at: RESET_FIRST, rejected_reason: null, rejected_at: null },
-  { member_id: 'rec-member-2', secret: 'REC_CREDENTIAL_TWO', model: 'rec-hosted-large@7', state: 'Active', live: 0, cap: 2, remaining: 0, resets_at: RESET_LATER, rejected_reason: null, rejected_at: null },
+  { member_id: 'rec-member-1', secret: 'REC_CREDENTIAL_ONE', model: 'rec-hosted-large@7', state: 'Active', live: 1, cap: 4, remaining: 52000, resets_at: RESET_FIRST, rejected_reason: null, rejected_at: null, provider_id: 'rec-provider' },
+  { member_id: 'rec-member-2', secret: 'REC_CREDENTIAL_TWO', model: 'rec-hosted-large@7', state: 'Active', live: 0, cap: 2, remaining: 0, resets_at: RESET_LATER, rejected_reason: null, rejected_at: null, provider_id: null },
   { member_id: 'rec-member-3', secret: 'REC_CREDENTIAL_THREE', model: 'rec-hosted-large@7', state: 'Rejected', live: 0, cap: 8, remaining: 90000, resets_at: RESET_FIRST, rejected_reason: 'unauthorized', rejected_at: 1795935000 },
 ];
 

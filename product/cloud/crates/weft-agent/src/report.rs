@@ -6,6 +6,10 @@
 //!   [`Report::device`]);
 //! - the answer to each `hello`: `{"hello": "opened", "session_id": "..."}` or
 //!   `{"hello": "refused", "status": <http status>}`;
+//! - an instance an earlier run started that this run does not run, once its session opened:
+//!   `{"instance_id": "...", "ended": "<why>", "outcome": "<outcome>"}`, what its place answered
+//!   for it and what `RecordInstanceFailed` answered (`story:state-upgrade-and-restart`,
+//!   [`Report::ended`]);
 //! - a start: `{"started": "<instance_id>", "pass": <n>}`, `n` the work-list pass that started
 //!   it ([`Report::started`]);
 //! - the end of a pass over the work list: `{"pass": <n>}`, `n` counting from 1
@@ -103,6 +107,17 @@ impl Report {
             "exit_code": exited.code,
             "stdout": String::from_utf8_lossy(&exited.stdout),
         }))
+    }
+
+    /// `instance_id`, which an earlier run of the agent started, is not run by this one: its
+    /// place answered `why` for it when the session opened, and `outcome` is what
+    /// `RecordInstanceFailed` answered ([`crate::follow::Follower::resume`]).
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn ended(&mut self, instance_id: &str, why: &str, outcome: &str) -> io::Result<()> {
+        self.line(&json!({"instance_id": instance_id, "ended": why, "outcome": outcome}))
     }
 
     /// The exec port refused a start of a process of `instance_id` with `code`, and the agent

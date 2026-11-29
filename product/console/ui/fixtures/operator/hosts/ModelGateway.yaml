@@ -14,7 +14,7 @@ pool:
   address: http://127.0.0.1:8401
   answers:
     /views/Members:
-      - {member_id: member-a, secret: MODEL_CREDENTIAL_A, model: assistant-large@2, state: Active, live: 2, cap: 4, remaining: 812400, resets_at: 4070908800, rejected_reason: null, rejected_at: null}
+      - {member_id: member-a, secret: MODEL_CREDENTIAL_A, model: assistant-large@2, state: Active, live: 2, cap: 4, remaining: 812400, resets_at: 4070908800, rejected_reason: null, rejected_at: null, provider_id: claude}
       - {member_id: member-b, secret: MODEL_CREDENTIAL_B, model: assistant-large@2, state: Active, live: 0, cap: 4, remaining: 0, resets_at: 4070912400, rejected_reason: null, rejected_at: null}
       - {member_id: member-c, secret: MODEL_CREDENTIAL_C, model: assistant-mini@2, state: Active, live: 1, cap: 1, remaining: 95000, resets_at: 4070908800, rejected_reason: null, rejected_at: null}
       - {member_id: member-d, secret: MODEL_CREDENTIAL_D, model: assistant-mini@2, state: Rejected, live: 0, cap: 2, remaining: 40000, resets_at: 4070908800, rejected_reason: unauthorized, rejected_at: 1795934000}

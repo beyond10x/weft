@@ -28,7 +28,7 @@ use weft_types::nodes::AssignmentReleased;
 use weft_types::shared::{AssignmentId, InstanceId, NodeId, PlacementDecisionId};
 
 use super::{attempt_ports, invoke, outcome_name, Entry, Invoked};
-use crate::storage::codec::{at, member, Codec};
+use crate::storage::codec::{field, Codec};
 use crate::System;
 
 /// The entry of the runner.
@@ -51,10 +51,6 @@ pub(super) fn encode_released(event: &SystemEvent) -> Option<Value> {
         })),
         _ => None,
     }
-}
-
-fn field<T: Codec>(value: &Value, name: &str) -> Result<T, String> {
-    T::decode(member(value, name)?).map_err(|error| at(name, error))
 }
 
 /// The `AssignmentReleased` written by [`encode_released`].

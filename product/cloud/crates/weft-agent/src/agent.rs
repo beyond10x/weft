@@ -19,6 +19,11 @@
 //!    closes); a lost connection, no answer at all, is dialed again after the redial delay,
 //!    3000 ms (`lose-transport-dialing`, `redial`).
 //!
+//! 5. Once the session opened, the instances of its node that an earlier run of the agent started
+//!    and this run does not run (its place restarted under them) are recorded failed
+//!    (`weft.workloads.RecordInstanceFailed`, [`Follower::resume`],
+//!    `story:state-upgrade-and-restart`), so they no longer read `Running`.
+//!
 //! Then it follows its work list until it is stopped ([`crate::follow`]): it starts the instances
 //! assigned to its node through its `Exec` port and records them running. Heartbeats and lease
 //! renewal come with later stories.
@@ -232,10 +237,12 @@ pub fn run_with(
     let report = Mutex::new(report);
     let records = ControlRecords::new(&client);
     let follower = Follower::new(&client, &options.node_id, exec, &report).records(&records);
-    match workloads {
-        Some(workloads) => follower.workloads(workloads).follow(),
-        None => follower.follow(),
-    }
+    let follower = match workloads {
+        Some(workloads) => follower.workloads(workloads),
+        None => follower,
+    };
+    follower.resume()?;
+    follower.follow()
 }
 
 fn write(report: &mut Report, line: &Value) -> Result<(), String> {
