@@ -216,6 +216,11 @@ struct Host {
 
 impl Host {
     fn start(entries: &[Value]) -> Self {
+        Self::start_with(entries, &[(SECRET_VARIABLE, SECRET_VALUE)])
+    }
+
+    /// The host of [`Host::start`] with `envs` as the gateway's environment for the Runpod key.
+    fn start_with(entries: &[Value], envs: &[(&str, &str)]) -> Self {
         let dir = TempDir::new();
         let providers = dir.path().join("providers.json");
         std::fs::write(&providers, Value::from(entries.to_vec()).to_string())
@@ -245,7 +250,7 @@ impl Host {
                 "--providers",
                 &providers.display().to_string(),
             ]),
-            &[(SECRET_VARIABLE, SECRET_VALUE)],
+            envs,
             dir.path().join("gateway.log"),
         );
         Self {
@@ -682,4 +687,86 @@ fn pods_and_scale_down_are_read_at_load_and_enabled_without_idle_seconds_is_refu
         let refused = parse_config(&text).expect_err(&text);
         assert_eq!(refused.field, field, "{settings}: {refused}");
     }
+}
+
+/// The Runpod key of the local weft's providers file (`story:runpod-key-to-gateway`): the secret
+/// `runpod-api-key`, read by the gateway from `RUNPOD_API_KEY`.
+const LOCAL_SECRET: &str = "runpod-api-key";
+const LOCAL_VARIABLE: &str = "RUNPOD_API_KEY";
+
+/// A runpod entry of the local weft: [`entry`] with the secret [`LOCAL_SECRET`] and `scale_down`
+/// enabled at an idle time of 1 s.
+fn local_entry(runpod: &Runpod, pod: &Pod) -> Value {
+    let mut local = entry(
+        "runpod",
+        runpod,
+        "m@1",
+        pod,
+        &json!({"enabled": true, "idle_seconds": 1}),
+    );
+    local["secret"] = json!(LOCAL_SECRET);
+    local
+}
+
+/// Waits up to `limit` until the gateway's log has a line that starts with `word`; the log.
+fn wait_log(host: &Host, word: &str, limit: Duration) -> String {
+    let deadline = Instant::now() + limit;
+    loop {
+        let log = host.log();
+        if !lines(&log, word).is_empty() {
+            return log;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no {word} within {limit:?}: {log}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// `story:runpod-key-to-gateway`, acceptance 2, with the key: `RUNPOD_API_KEY` set, the idle stop
+/// reaches the Runpod stub with it (the stub records only a request that carries the key), the pod
+/// is stopped and one line `pod_stopped` names it; the log holds no value.
+#[test]
+fn with_runpod_api_key_set_an_idle_stop_sends_the_key() {
+    let pod = Pod::start(true);
+    let runpod = Runpod::start(&pod, Resume::Never);
+    let host = Host::start_with(
+        &[local_entry(&runpod, &pod)],
+        &[(LOCAL_VARIABLE, SECRET_VALUE)],
+    );
+
+    runpod.wait_for("podStop", 1, Duration::from_secs(5));
+    let log = wait_log(&host, "pod_stopped", Duration::from_secs(5));
+    assert!(!pod.up.load(Ordering::SeqCst), "the pod is stopped");
+    assert!(
+        lines(&log, "pod_stopped")[0].contains("pod=pod-a model=m@1 reason=idle"),
+        "{log}"
+    );
+    assert!(lines(&log, "pod_stop_failed").is_empty(), "{log}");
+    assert!(!log.contains(SECRET_VALUE), "the log holds the key: {log}");
+}
+
+/// `story:runpod-key-to-gateway`, acceptance 2, without the key: `RUNPOD_API_KEY` empty (so a
+/// value in the test's own environment does not count), the idle stop sends nothing to Runpod and
+/// logs `pod_stop_failed` naming the variable, and the pod keeps running.
+#[test]
+fn without_runpod_api_key_an_idle_stop_logs_pod_stop_failed_naming_it() {
+    let pod = Pod::start(true);
+    let runpod = Runpod::start(&pod, Resume::Never);
+    let host = Host::start_with(&[local_entry(&runpod, &pod)], &[(LOCAL_VARIABLE, "")]);
+
+    let log = wait_log(&host, "pod_stop_failed", Duration::from_secs(5));
+    assert!(
+        lines(&log, "pod_stop_failed")[0]
+            .contains("pod=pod-a model=m@1 reason=idle credential_missing variable=RUNPOD_API_KEY"),
+        "{log}"
+    );
+    assert_eq!(
+        runpod.queries(),
+        Vec::<String>::new(),
+        "no call carried a key"
+    );
+    assert!(pod.up.load(Ordering::SeqCst), "the pod keeps running");
+    assert!(lines(&log, "pod_stopped").is_empty(), "{log}");
 }

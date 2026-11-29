@@ -101,7 +101,11 @@
 #              is added to the copied members file, once per model it serves, with its
 #              provider_id (the provider's name), member_id (its secret; with models,
 #              <secret>.<model> for each), secret, model and cap, and printed; the pool
-#              adds the file's members at its start (AddMember). Then each secret the submission
+#              adds the file's members at its start (AddMember). When the providers file names a
+#              pod in a runpod entry's settings.pods, the entry's secret is added to the
+#              submission as a grant to $secret_reader as the variable the gateway reads it from
+#              (runpod-api-key as RUNPOD_API_KEY), unless that part has a grant of it already;
+#              with no pod named the submission stays as generated. Then each secret the submission
 #              grants (cloudspec 7cc0c24: generate weft writes a variable of a host process from a
 #              secret as a grant on its part, such as model-credential-a as MODEL_CREDENTIAL_A of
 #              gateway in cloudspec's fixtures/weft/model-gateway-host-secrets.yaml), a DNS label,
@@ -521,8 +525,10 @@ start_control() {
 # (--providers) and reads again every second: names of secrets only, never a value. It is
 # $WEFT_LOCAL_PROVIDERS when set, else deploy/local/providers.local.json when it exists (not
 # committed: the operator's own members, so their account names stay out of the repository), else
-# the committed example deploy/local/providers.json.
+# the committed example deploy/local/providers.json. Copied once for each run of this script.
 providers_file() {
+  [ -z "${providers_copied:-}" ] || return 0
+  providers_copied=1
   if [ -n "${WEFT_LOCAL_PROVIDERS:-}" ]; then
     source_file=$WEFT_LOCAL_PROVIDERS
   elif [ -f "$root/deploy/local/providers.local.json" ]; then
@@ -838,6 +844,40 @@ provider_members() {
     while IFS= read -r line; do say "$line"; done
 }
 
+# Step 7 of apply, then (story runpod-key-to-gateway): when the submission has the process part
+# $secret_reader and the providers file (providers_file) names a pod in a runpod entry's
+# settings.pods, the entry's secret is added to that part's grants in the submission as the
+# variable the gateway reads it from, its name in capitals with - as _ (runpod-api-key as
+# RUNPOD_API_KEY): {secret, mode EnvVar, target, pin Latest}, the grant cloudspec writes for a
+# variable of a host process from a secret. A part that has a grant of that secret already keeps
+# it. With no pod named the submission stays as cloudspec wrote it. Names only: grant_steps makes
+# the secret, the apply grants it (an Active grant of the same secret, identity and variable from
+# an earlier build is kept), and its value stays in the secret store.
+pod_grants() {
+  [ "$(json ".architecture.parts[\"$secret_reader\"].kind // empty" "$submitted")" = process ] || return 0
+  providers_file
+  pods=$(jq -r '.[] | select(.adapter == "runpod" and (.secret | type) == "string" and ((.settings.pods // []) | length) > 0)
+    | "\(.secret) \(.name) \(.settings.pods | length)"' "$dir/providers.json" 2> /dev/null) ||
+    fail "$dir/providers.json is no JSON list"
+  while read -r secret provider count; do
+    [ -n "$secret" ] || continue
+    case $secret in
+      -* | *- | *[!a-z0-9-]*) fail "the runpod provider $provider names the secret '$secret', and it is not a DNS label (a-z, 0-9, - inside)" ;;
+    esac
+    target=$(printf '%s' "$secret" | tr 'a-z-' 'A-Z_')
+    say "provider $provider names $count pod(s): the gateway reads its secret $secret as $target"
+    [ "$(json "any((.architecture.parts[\"$secret_reader\"].grants // [])[]; .secret == \"$secret\")" "$submitted")" = false ] ||
+      continue
+    jq -c --arg p "$secret_reader" --arg s "$secret" --arg t "$target" \
+      '.architecture.parts[$p].grants = ((.architecture.parts[$p].grants // []) + [{secret: $s, mode: "EnvVar", target: $t, pin: "Latest"}])' \
+      "$submission" > "$submission.new" && mv -f "$submission.new" "$submission" ||
+      fail "could not add the grant of $secret to $secret_reader to $submission"
+    submitted=$(cat "$submission")
+  done <<EOF
+$pods
+EOF
+}
+
 # Step 7 of apply: the secrets the submission grants (cloudspec 7cc0c24: generate weft writes a
 # variable of a host process from a secret as a grant on its part, {secret, mode, target, pin}),
 # each made once without a value as a Platform secret of the platform's scope (tenant.env); the
@@ -1027,6 +1067,7 @@ apply() {
   tenant_steps
   trust_domain_step
   provider_members
+  pod_grants
   grant_steps
   digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
   versions=$(secret_versions) || exit 1
