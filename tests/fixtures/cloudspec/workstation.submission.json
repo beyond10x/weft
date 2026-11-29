@@ -1186,7 +1186,7 @@
         "counts": {
           "mapped": 4,
           "mapped_with_loss": 0,
-          "refused": 22
+          "refused": 34
         },
         "entries": [
           {
@@ -1341,6 +1341,90 @@
             "object": "border.operator",
             "status": "mapped",
             "to": "cloud.architecture.Formation border (AddToBorder)"
+          },
+          {
+            "note": "part tree field per needs the runtime port volumes (N5), which generate weft does not serve",
+            "object": "parts.tree.per",
+            "port": "volumes",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part builds field image needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.builds.image",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part gateway field image needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.gateway.image",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part operator field package needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.operator.package",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part worker field package needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.worker.package",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part core field image needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.core.image",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part builds field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.builds.secrets",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part gateway field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.gateway.secrets",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part operator field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.operator.secrets",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part worker field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.worker.secrets",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part core field secrets needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.core.secrets",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part gateway field needs needs the runtime port managed-services (C8), which generate weft does not serve",
+            "object": "parts.gateway.needs",
+            "port": "managed-services",
+            "rule": "port_not_served",
+            "status": "refused"
           }
         ],
         "source": {

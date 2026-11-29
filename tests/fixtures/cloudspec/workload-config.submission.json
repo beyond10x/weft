@@ -97,7 +97,7 @@
         "counts": {
           "mapped": 5,
           "mapped_with_loss": 0,
-          "refused": 9
+          "refused": 15
         },
         "entries": [
           {
@@ -181,6 +181,48 @@
             "note": "weft does not run this yet: a secret mounted as a file (secret model-api-key at /run/secrets/model-token)",
             "object": "parts.assistant.secret_files[0]",
             "rule": "weft_secret_unsupported",
+            "status": "refused"
+          },
+          {
+            "note": "part api field image needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.api.image",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part assistant field package needs the runtime port images (N6), which generate weft does not serve",
+            "object": "parts.assistant.package",
+            "port": "images",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part api field environment needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.api.environment",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part api field secret_files needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.api.secret_files",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part assistant field environment needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.assistant.environment",
+            "port": "secret-store",
+            "rule": "port_not_served",
+            "status": "refused"
+          },
+          {
+            "note": "part assistant field secret_files needs the runtime port secret-store (C6), which generate weft does not serve",
+            "object": "parts.assistant.secret_files",
+            "port": "secret-store",
+            "rule": "port_not_served",
             "status": "refused"
           }
         ],
