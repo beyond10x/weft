@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:test-step-load-margin
 kind: story
-status: active
+status: implemented
 title: The gate's test step ends under 60 s at an effective parallelism of 2
 relations:
 - decomposes: epic:kpi-ratchet
@@ -16,10 +16,11 @@ scope:
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
   path: tools/check.d/
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T02:06:41Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-30T02:06:41Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T05:14:31Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":2}}}
 ---
 ## Found
 

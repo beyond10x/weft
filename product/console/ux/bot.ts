@@ -14,7 +14,7 @@
 // `ux/probe.ts`).
 
 import type { Locator, Page } from '@playwright/test';
-import { NAVIGATION, NOT_READY, READY, REVEAL, taskPath } from './adapter.ts';
+import { CLICK_FAILED, NAVIGATION, NOT_READY, READY, REVEAL, taskPath } from './adapter.ts';
 import type { Control, Task, Theme, Viewport } from './adapter.ts';
 import { assertTheme, prepare, quiet, settle } from './page.ts';
 import { loadShift, loadingRecorder, textGlance, usable } from './probe.ts';
@@ -36,6 +36,22 @@ export interface Play {
 }
 
 const WAIT = { ready: READY, notReady: NOT_READY };
+
+/** Most time the user waits on the truth's route for the truth's text, or for a sign that the click failed, in ms. */
+export const RESULT_WITHIN = 10_000;
+
+/**
+ * In-page: where the truth's text is (`textGlance`: 1 or 2 in view, 3 on the page), else the text of
+ * what shows that a click failed (`CLICK_FAILED`), else 0, so a wait on it goes on.
+ */
+const resultGlance = (text: string): string =>
+  `(() => {
+    const textGlance = ${textGlance.toString()};
+    const at = textGlance(${JSON.stringify({ text, navigation: NAVIGATION })});
+    if (at) return at;
+    const failed = document.querySelector(${JSON.stringify(CLICK_FAILED)});
+    return failed ? ((failed instanceof HTMLElement ? failed.innerText : failed.textContent) || '').replace(/\\s+/g, ' ').trim().slice(0, 200) || 'no text' : 0;
+  })()`;
 
 const named = (c: Control): string => `${c.role} "${c.name instanceof RegExp ? c.name.source : c.name}"`;
 
@@ -127,17 +143,22 @@ export async function play(page: Page, origin: string, task: Task, viewport: Vie
     }
     while (!record.stuck && record.actions <= MAX_ACTIONS) {
       if (route().startsWith(task.truth.route)) {
-        // A result (a toast) may draw after the click that caused it.
+        // A result (a toast, a test request's answer) may draw after the click that caused it: the
+        // user waits for it, or for a sign that the click failed. A read before then would take a
+        // path that depends on how fast the result is drawn.
         const g = await page
-          .waitForFunction(textGlance, { text: task.truth.text, navigation: NAVIGATION }, { timeout: 1000, polling: 100 })
-          .then((h) => h.jsonValue())
-          .catch(() => page.evaluate(textGlance, { text: task.truth.text, navigation: NAVIGATION }));
-        if (g === 1 || g === 2) {
-          record.reached = true;
+          .waitForFunction(resultGlance(task.truth.text), undefined, { timeout: RESULT_WITHIN, polling: 100 })
+          .then((h) => h.jsonValue() as Promise<number | string>)
+          .catch((error: unknown) => {
+            if (error instanceof Error && error.name === 'TimeoutError') throw new Error(`"${task.truth.text}" is not on ${route()} after ${RESULT_WITHIN / 1000} s, and nothing shows that a click failed (${CLICK_FAILED})`);
+            throw error;
+          });
+        if (typeof g === 'string') {
+          record.stuck = `the click failed: "${g}" on ${route()}, not "${task.truth.text}"`;
           break;
         }
-        if (g === 0) {
-          record.stuck = `"${task.truth.text}" is not on ${route()}`;
+        if (g === 1 || g === 2) {
+          record.reached = true;
           break;
         }
       } else {
