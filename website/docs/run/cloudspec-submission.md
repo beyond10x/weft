@@ -158,7 +158,8 @@ scope.
    (`weft.workloads.StopInstance`, and `weft.nodes.Stop` for the node that holds it). A part whose
    `upgrade` names `reload` keeps its process: the node signals it for the new instance. Every
    strategy replaces the release so; `Rolling` and `BlueGreen` do not wait for the new instances
-   yet. For each `snippet` or `process` part the coverage does not refuse, in key order, it adds:
+   yet. For each `snippet`, `process` or `service` part the coverage does not refuse, in key
+   order, it adds:
    - a component named after the part, or reuses an existing one of that name;
    - one workload (`weft.workloads.DefineWorkload`) with the identity
      `<scope>/<formation>/<environment>/<part>`. A `Defined` workload of the scope that already
@@ -184,7 +185,10 @@ scope.
 5. **Run.** For a snippet part, the first step submits its Job. The scheduler places the Job's
    one instance on a node, the node agent runs the part's command with its environment, and when
    it exits 0 the task and the Job read `Succeeded`. For a process part, the scheduler places its
-   instance on a node of the part's placement, and the node agent runs it as a host process.
+   instance on a node of the part's placement, and the node agent runs it as a host process. For
+   a service part, the scheduler places its instance on a node of the part's placement, and the
+   node agent starts its image through the node's adapter of isolation `Container`, never as a
+   host process.
 
 Each part kind gets one fixed profile:
 
@@ -192,8 +196,9 @@ Each part kind gets one fixed profile:
 |---|---|
 | `snippet` | Shape `Job` (parallelism 1, no retries), restart mode `Never`, isolation `Container`, 1 cpu, priority class `standard`, package kind `Snippet` on the registered runtime named `snippet`. |
 | `process` | Shape `Daemon`, isolation `None`, 1 cpu, priority class `standard`, package kind `Process` on the registered runtime named `process`. It takes the part's `run_as`, `prestart`, `stop`, `restart`, `volumes`, `ports`, `limits`, `priority`, `environment_files`, `upgrade` and `checks`. |
+| `service` | Shape `Daemon`, restart mode `Always`, isolation `Container`, priority class `standard`, package kind `Image` on the registered runtime named `container`. Its artifact is the digest the part's `image` names (`<name>@sha256:<64 hex>`), which must be registered in the scope as an `Image` artifact. It takes the part's `ports` and claims cpu by its `claims.cpu_millis`, rounded up to whole cpus (1 when absent); `claims.memory_mib` reserves nothing yet, since no node reports its memory. It is never run as a host process. |
 
-Both have one `Main` process that runs the part's `command` words, then its `args`, with its
+All three have one `Main` process that runs the part's `command` words, then its `args`, with its
 `environment`. A workload's identity is `<scope>/<formation>/<environment>/<part>`. A process
 part with no `run_as` is refused by `DefineWorkload` (`RunAsMissing`): isolation `None` needs a
 named host user. Where a process part runs and what it may run as is on
@@ -218,6 +223,7 @@ The routes' own answers:
 | `422` | apply | an egress whose `link` names no link, or that names a part without a link: `EgressLinkMissing`; an entry that is neither a link nor `<host>:<port>`: `EgressUnreadable` |
 | `422` | apply | an `upgrade` by `reload` with `new_pid: true`: `ReloadNewPidUnsupported` |
 | `422` | apply | a grant whose secret the scope does not hold: `{"refusal": "GrantSecretMissing", "part", "secret"}` |
+| `422` | apply | a service part weft cannot run: `{"refusal": "ServiceFieldUnsupported", "part", "field"}`, the field `isolation` for any isolation but `container` (a service never runs as a host process), `replicas` for a count other than 1, `image` for an image that names no `sha256` digest |
 
 Each `422` of the apply comes before any command runs. A command that refuses inside the apply
 makes the transaction commit nothing, and the route answers that refusal. Examples are
@@ -237,9 +243,10 @@ Limits of what runs today:
 ## Not built yet
 
 :::caution[Planned]
-Every construct the coverage refuses (services, agents, secrets, volumes, a process of another
-shape than daemon, a process run as another user than the deployer, a stop that kills the main
-process alone, a check other than an `exec` ready check, a field on a runtime port weft does not
-serve, and the others in cloudspec's table) does not run. The apply skips it, and it arrives
-refused by name in the coverage.
+Every construct the coverage refuses (services, until cloudspec maps them for weft; agents,
+secrets, volumes, a process of another shape than daemon, a process run as another user than the
+deployer, a stop that kills the main process alone, a check other than an `exec` ready check, a
+field on a runtime port weft does not serve, and the others in cloudspec's table) does not run.
+The apply skips it, and it arrives refused by name in the coverage. A service part's `checks`,
+`egress`, `secrets` and `secret_files` are not applied yet.
 :::

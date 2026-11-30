@@ -651,6 +651,169 @@ fn a_process_part_without_restart_never_restarts_and_one_without_run_as_is_refus
     );
 }
 
+/// The digest of the image of [`service_part`].
+const IMAGE_DIGEST: &str =
+    "sha256:4f1d6a3b0c2e5f7a9b8c1d0e3f2a4b6c8d7e9f0a1b3c5d4e6f8a7b9c0d2e1f3a";
+
+/// A service part as cloudspec writes one (`workload-config.submission.json`'s `api`): its image
+/// by digest, isolation `container`, `args`, `environment` (a number and a Boolean among the
+/// values), one TCP port, `claims` of 1500 cpu millis and 256 MiB, and 1 replica.
+fn service_part() -> Value {
+    json!({
+        "kind": "service",
+        "in": "jobs",
+        "image": format!("registry.example/api@{IMAGE_DIGEST}"),
+        "isolation": "container",
+        "args": ["--log-format", "json"],
+        "environment": {"ALLOWED_HOSTS": "localhost", "DEBUG": false, "PORT": 8080},
+        "ports": [{"name": "http", "port": 8080, "bind": "all"}],
+        "claims": {"cpu_millis": 1500, "memory_mib": 256},
+        "replicas": 1,
+    })
+}
+
+/// A control host with the process world, the `Image` artifact of [`IMAGE_DIGEST`] and the
+/// runtime `container`: what an apply of a service part needs. The world and the runtime.
+fn service_world(client: &Client) -> (weft_testkit::cloudspec::ProcessWorld, String) {
+    use weft_testkit::cloudspec;
+    let world = cloudspec::ProcessWorld::new(client);
+    cloudspec::register_image_artifact(client, &world.caller, &world.scope_id, IMAGE_DIGEST);
+    let runtime_id = cloudspec::register_container_runtime(client);
+    (world, runtime_id)
+}
+
+/// `story:cloudspec-service-parts` acceptance 1: the applied plan of a submission with one mapped
+/// `service` part defines one workload of package kind `Image` at isolation `Container`, its
+/// artifact the image's digest, on the runtime `container`, long-running (`Daemon`, restart mode
+/// `Always`); its `Main` process runs the part's `args` with its `environment`; it serves the
+/// part's port and claims its cpu (1500 millis: 2 cpu). It is no host process: no `run_as`, no
+/// package kind `Process`, no isolation `None`.
+#[test]
+fn applying_a_service_part_defines_an_image_workload_at_container_isolation() {
+    let mut host = ControlHost::start();
+    let client = host.client();
+    let (world, runtime_id) = service_world(&client);
+    let answer = world.apply(
+        &client,
+        &weft_testkit::cloudspec::submission_with_part("api", &service_part()),
+    );
+    assert_eq!(answer.status, 202, "{}", answer.body);
+    assert_eq!(
+        answer.body["parts"][0]["part"],
+        json!("api"),
+        "{}",
+        answer.body
+    );
+
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let workloads = WorkloadStorage::list(&ports);
+    assert_eq!(workloads.len(), 1, "{workloads:?}");
+    let workload = &workloads[0].data;
+    assert_eq!(workload.component.0, "api");
+    assert_eq!(workload.package_kind, PackageKind::Image);
+    assert_eq!(workload.isolation, IsolationLevel::Container);
+    assert_eq!(workload.artifact_digest.0, IMAGE_DIGEST);
+    assert_eq!(workload.runtime_id.0 .0, runtime_id);
+    assert_eq!(workload.run_as, None);
+    assert_eq!(workload.shape, ShapeKind::Daemon);
+    assert_eq!(workload.restart_policy.mode, RestartMode::Always);
+    assert_eq!(workload.processes.len(), 1, "{:?}", workload.processes);
+    let process = &workload.processes[0];
+    assert_eq!(process.role, ProcessRole::Main);
+    assert_eq!(process.command, vec!["--log-format", "json"]);
+    assert_eq!(
+        process.environment,
+        BTreeMap::from([
+            ("ALLOWED_HOSTS".to_owned(), "localhost".to_owned()),
+            ("DEBUG".to_owned(), "false".to_owned()),
+            ("PORT".to_owned(), "8080".to_owned()),
+        ])
+    );
+    let served = workload.ports.as_deref().unwrap_or_default();
+    assert_eq!(served.len(), 1, "{served:?}");
+    assert_eq!(
+        (
+            served[0].name.as_deref(),
+            served[0].port,
+            served[0].bind.as_ref()
+        ),
+        (
+            Some("http"),
+            Some(8080),
+            Some(&weft_types::workloads::PortBind::All)
+        ),
+        "{served:?}"
+    );
+    assert_eq!(
+        workload
+            .claims
+            .iter()
+            .map(|claim| (claim.class.0.as_str(), claim.amount))
+            .collect::<Vec<_>>(),
+        vec![("cpu", 2)]
+    );
+}
+
+/// `story:cloudspec-service-parts` acceptance 2: a service part weft cannot run is answered `422`
+/// `{"refusal": "ServiceFieldUnsupported", "part", "field"}` before any command runs, and no row
+/// is written: isolation `none` (never a host process), `replicas: 2` (weft rolls out one), an
+/// image that names no digest (weft runs an image by its digest).
+#[test]
+fn a_service_part_weft_cannot_run_is_refused_by_name_and_writes_no_row() {
+    use weft_testkit::cloudspec;
+
+    let mut host = ControlHost::start();
+    let client = host.client();
+    let (world, _) = service_world(&client);
+    let with = |field: &str, value: Value| {
+        let mut part = service_part();
+        part[field] = value;
+        part
+    };
+    let cases = [
+        ("isolation", with("isolation", json!("none"))),
+        ("replicas", with("replicas", json!(2))),
+        ("image", with("image", json!("registry.example/api:latest"))),
+    ];
+    for (field, part) in cases {
+        let source_id = cloudspec::submit(
+            &client,
+            &world.caller,
+            &world.formation_id,
+            &cloudspec::submission_with_part("api", &part),
+        );
+        let plan_id = cloudspec::plan(
+            &client,
+            &world.caller,
+            &source_id,
+            &world.scope_id,
+            &world.environment_id,
+        );
+        cloudspec::ready(&client, &world.caller, &plan_id);
+        let seq = host.last_seq();
+        let answer = cloudspec::apply(&client, &world.caller, &plan_id);
+        assert_eq!(
+            (answer.status, answer.body.clone()),
+            (
+                422,
+                json!({"refusal": "ServiceFieldUnsupported", "part": "api", "field": field})
+            ),
+            "{field}"
+        );
+        let lines = host.log_after(seq);
+        assert!(
+            lines
+                .iter()
+                .all(|line| line["kind"] == "request" && line["operation"].is_null()),
+            "{field}: a command ran: {lines:?}"
+        );
+    }
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    nothing_written(&ports, "a service part weft cannot run");
+}
+
 /// The canonical form agrees with the golden's declared architecture digest, so the copy of
 /// [`with_refused_bye`] is read as a submission.
 #[test]
