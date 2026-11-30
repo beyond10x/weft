@@ -146,7 +146,7 @@ fn define_gpu_class(client: &Client) {
 /// Runs the node agent of `node` against `host` in a thread of its own; its report file.
 fn start_agent(host: &ControlHost, node: &steps::Provisioned, name: &str) -> PathBuf {
     let report = report_path(name);
-    let options = weft_agent::agent::Options::parse([
+    let mut options = weft_agent::agent::Options::parse([
         "--control".to_owned(),
         format!("http://{}", host.address()),
         "--node-id".to_owned(),
@@ -159,6 +159,7 @@ fn start_agent(host: &ControlHost, node: &steps::Provisioned, name: &str) -> Pat
         report.to_string_lossy().into_owned(),
     ])
     .expect("the arguments parse");
+    options.pass = crate::host_paths::PASS;
     std::thread::spawn(move || weft_agent::agent::run(&options, &Node, &Node));
     report
 }

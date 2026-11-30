@@ -6,7 +6,7 @@
 //! (`weft_impl::placement::node_name`). A host placement names a node by its name
 //! (`weft.infrastructure.Node.name`, `story:placement-host-by-name`).
 //!
-//! The control host's own controller loop runs (`--tick-ms` 200): the level step of
+//! The control host's own controller loop runs (`--tick-ms` of `weft_testkit::TICK_MS`): the level step of
 //! `weft-controllers` makes the instances, the binding `r1-submit-scheduling-request` asks for
 //! their placement and the Scheduler's step places them. Nodes join, observe and open their
 //! session by command; no node agent, no substrate daemon, no network beyond loopback.
@@ -373,8 +373,8 @@ fn a_pool_scope_and_a_host_scope_run_one_instance_per_node_and_one_per_pool_node
         "{rows:?}"
     );
 
-    // Ten more ticks of the controller loop (200 ms each) make nothing more.
-    std::thread::sleep(Duration::from_millis(2_000));
+    // Ten more ticks of the controller loop make nothing more.
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     let rows = w.instances(&applied);
     assert_eq!(rows.len(), 7, "{rows:?}");
     let distinct: BTreeSet<_> = rows.iter().collect();

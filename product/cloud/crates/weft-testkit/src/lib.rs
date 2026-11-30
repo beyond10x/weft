@@ -105,6 +105,12 @@ pub fn control_host_binary() -> PathBuf {
     path
 }
 
+/// The controller tick of every control host of the tests (`--tick-ms`; the binary's default is
+/// 200): a step that waits on the controller loop waits half a tick on average, and a test of
+/// several such steps pays it each time. An argument a test gives (`start_with`) comes after it
+/// and wins.
+pub const TICK_MS: u64 = 50;
+
 /// How long a start may take before the control host counts as failed.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
@@ -167,6 +173,8 @@ impl ControlHost {
             .arg(log_path(&dir))
             .arg("--port")
             .arg("0")
+            .arg("--tick-ms")
+            .arg(TICK_MS.to_string())
             .args(&expanded)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

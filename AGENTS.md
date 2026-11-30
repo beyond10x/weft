@@ -188,8 +188,8 @@ none is written before the specification of what it implements.
   without `slot`.
 - A change under `website/` or to `tools/docs-site.sh` makes the gate run the docs site
   (`tools/check.d/45-docs-site.sh`), whose ux run starts 6 Playwright workers and Chromium. Run
-  that gate as `slot --tokens 7 --timeout 30m sh -c 'tools/test-setup.d/10-generated.sh && task
-  check'`. The step cannot claim the slots itself: a `slot` call inside a running slot job starts
+  that gate as `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6;
+  tools/test-setup.d/10-generated.sh && task check'`. The step cannot claim the slots itself: a `slot` call inside a running slot job starts
   no job and claims no slot, it runs on the outer job's slots (`SLOT_JOB` unchanged, measured on
   slot 0.45.0). A job's slot count bounds no CPU on a build node (no cgroup limit per job); the
   workers are what made the run fast. Measured 2026-11-29 on a build node at load 47 of 32 CPUs:
@@ -201,6 +201,18 @@ none is written before the specification of what it implements.
 - A red step of the local gate is investigated before any rerun: read its failing lines and name
   the cause first (story screen-only-ratchet-flake: a docs-site ratchet failure that passed on a
   rerun of the same tree hid a harness wait that ended on time instead of on the page's state).
+- The root workspace's tests wait more than they compute (2026-11-30: about 33 s of CPU in about
+  125 s of summed test time on a quiet build node, 280 to 365 s summed on a loaded host). slot
+  sets their width (`NEXTEST_TEST_THREADS`), 1 on a loaded node, and at 1 they ran one after
+  another and the step stopped at 120 s. `tools/test-step.sh` keeps that width; only a caller that
+  holds the slots names another with `TEST_STEP_THREADS`: the gate command above sets 6 beside
+  `--tokens 7`, and `46-docs-site-tokens.sh` fails when the two differ. A bare `slot task test`
+  runs on the width slot gave. The step prints the summed test time beside the wall time and
+  their quotient: a quotient near 1 is a
+  run held to one thread, not a slow test. The control hosts of the tests tick every
+  `weft_testkit::TICK_MS` (50 ms, the binary's default is 200 ms) and an in-process node agent
+  passes every 20 ms (`weft_agent::agent::Options::pass`); a case that needs the binary's timing
+  names `--tick-ms` itself.
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks

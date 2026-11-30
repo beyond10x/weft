@@ -10,3 +10,9 @@ publish = false
 
 [workspace.lints.rust]
 warnings = "deny"
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.pulldown-cmark]
+opt-level = 2

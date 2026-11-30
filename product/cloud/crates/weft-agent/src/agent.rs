@@ -44,7 +44,7 @@ use time::OffsetDateTime;
 use weft_client::{Addresses, Answer, Client};
 use weft_platform::node::{Capacity, Deployer, Device, Exec, Isolation, NodeFacts, Workloads};
 
-use crate::follow::Follower;
+use crate::follow::{Follower, PASS, RETRY_AFTER};
 use crate::records::ControlRecords;
 use crate::report::Report;
 
@@ -78,6 +78,9 @@ pub struct Options {
     /// The node's fact file (`--facts`, `story:slot-node-single-rules`): given, its named facts
     /// are read when the agent says `hello` and sent in the frame ([`crate::facts`]).
     pub facts: Option<PathBuf>,
+    /// The time between two passes over the work list ([`PASS`] unless a caller of
+    /// [`run_with`] in the same process sets another; the binary takes no flag for it).
+    pub pass: Duration,
 }
 
 /// The usage line.
@@ -118,6 +121,7 @@ impl Options {
             report: report.ok_or_else(|| missing("--report"))?,
             host_processes,
             facts,
+            pass: PASS,
         })
     }
 }
@@ -241,7 +245,9 @@ pub fn run_with(
     };
     let report = Mutex::new(report);
     let records = ControlRecords::new(&client);
-    let follower = Follower::new(&client, &options.node_id, exec, &report).records(&records);
+    let follower = Follower::new(&client, &options.node_id, exec, &report)
+        .records(&records)
+        .pacing(options.pass, RETRY_AFTER);
     let follower = match workloads {
         Some(workloads) => follower.workloads(workloads),
         None => follower,

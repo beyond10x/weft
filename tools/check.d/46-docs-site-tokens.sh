@@ -21,7 +21,7 @@ for f in AGENTS.md Taskfile.yml tools/docs-site.sh tools/check.d/README.md docs/
     [ "$k" = "$tokens" ] || { echo "46-docs-site-tokens: $f names slot --tokens $k; the docs site's ux run uses $workers workers, so $tokens" >&2; fail=1; }
   done
 done
-grep -q "slot --tokens $tokens --timeout 30m sh -c" AGENTS.md || { echo "46-docs-site-tokens: AGENTS.md names no gate command slot --tokens $tokens --timeout 30m sh -c '...'" >&2; fail=1; }
+grep -q "slot --tokens $tokens --timeout 30m sh -c 'export TEST_STEP_THREADS=$workers;" AGENTS.md || { echo "46-docs-site-tokens: AGENTS.md names no gate command slot --tokens $tokens --timeout 30m sh -c 'export TEST_STEP_THREADS=$workers; ...' (the test step's width is the ux run's workers, within the slots the gate holds)" >&2; fail=1; }
 grep -q "slot --tokens $tokens --timeout 15m task docs-site" Taskfile.yml || { echo "46-docs-site-tokens: the docs-site task of Taskfile.yml names no slot --tokens $tokens --timeout 15m task docs-site" >&2; fail=1; }
 [ "$fail" = 0 ] && echo "46-docs-site-tokens: ok, $workers ux workers, documented --tokens $tokens"
 exit "$fail"

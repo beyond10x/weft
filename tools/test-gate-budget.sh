@@ -173,6 +173,54 @@ else
   cat "$work/slowest.log"; bad "the step (exit $rc) did not print rustc -V and the slowest tests to its output and its file"
 fi
 
+# The summed test time beside the wall time, so a load-bound run is told from a slow test: a
+# JUnit file of three tests (1.500 s, 2.250 s, 0.125 s) that the command writes.
+printf '%s\n' '<testsuites><testsuite name="s">' \
+  '<testcase name="one" classname="s" time="1.500"></testcase>' \
+  '<testcase name="two" classname="s" time="2.250"/>' \
+  '<testcase name="three" classname="s" time="0.125"/>' '</testsuite></testsuites>' > "$work/summed-src.xml"
+WEFT_SETUP_DIR=$work/empty.d WEFT_TEARDOWN_DIR=$work/empty.d \
+  WEFT_JUNIT=$work/summed-junit.xml WEFT_SLOWEST=$work/summed-slowest.txt \
+  tools/test-step.sh cp "$work/summed-src.xml" "$work/summed-junit.xml" > "$work/summed.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -Eq '^test-step: 3 tests, summed test time 3\.875s, wall time [0-9]+s, effective parallelism ([0-9]+\.[0-9]+|n/a)$' "$work/summed.log"; then
+  ok "the step prints the summed test time of its tests beside its wall time"
+else
+  cat "$work/summed.log"; bad "the step (exit $rc) did not print 3 tests, a summed test time of 3.875s and its wall time"
+fi
+
+# The test threads: the width the pool gave the job (NEXTEST_TEST_THREADS) is kept; only a caller
+# that names TEST_STEP_THREADS (the gate, beside its --tokens) sets another. Cases: pool / caller
+# -> threads seen by the tests ("unset": the variable is not set).
+for c in 1/unset/1 unset/unset/unset 12/unset/12 1/6/6 12/6/6 unset/6/6; do
+  given=${c%%/*}; rest=${c#*/}; named=${rest%%/*}; want=${rest#*/}
+  unset_vars="" set_vars=""
+  if [ "$given" = unset ]; then unset_vars="-u NEXTEST_TEST_THREADS"; else set_vars="NEXTEST_TEST_THREADS=$given"; fi
+  if [ "$named" = unset ]; then unset_vars="$unset_vars -u TEST_STEP_THREADS"; else set_vars="$set_vars TEST_STEP_THREADS=$named"; fi
+  set_threads="env $unset_vars $set_vars"
+  $set_threads WEFT_SETUP_DIR="$work/empty.d" WEFT_TEARDOWN_DIR="$work/empty.d" \
+    WEFT_JUNIT="$work/threads-junit.xml" WEFT_SLOWEST="$work/threads-slowest.txt" \
+    tools/test-step.sh sh -c "echo \"threads=\${NEXTEST_TEST_THREADS-unset}\"; cp '$work/summed-src.xml' '$work/threads-junit.xml'" \
+    > "$work/threads-$given-$named.log" 2>&1
+  rc=$?
+  if [ "$rc" = 0 ] && grep -qx "threads=$want" "$work/threads-$given-$named.log"; then
+    ok "the tests run on $want threads where the pool gave $given and the caller named $named"
+  else
+    cat "$work/threads-$given-$named.log"; bad "the step (exit $rc) did not run the tests on $want threads where the pool gave $given and the caller named $named"
+  fi
+done
+for v in 0 x ''; do
+  env TEST_STEP_THREADS="$v" WEFT_SETUP_DIR="$work/empty.d" WEFT_TEARDOWN_DIR="$work/empty.d" \
+    tools/test-step.sh touch "$work/threads-ran" > "$work/threads-bad.log" 2>&1
+  rc=$?
+  if [ "$rc" = 2 ] && [ ! -e "$work/threads-ran" ] && grep -q 'is not a positive number' "$work/threads-bad.log"; then
+    ok "the step refuses TEST_STEP_THREADS='$v' before the tests"
+  else
+    cat "$work/threads-bad.log"; bad "the step (exit $rc) did not refuse TEST_STEP_THREADS='$v' before the tests"
+  fi
+  rm -f "$work/threads-ran"
+done
+
 printf '[toolchain]\nchannel = "0.0.1"\n' > "$work/other-toolchain.toml"
 WEFT_TOOLCHAIN_FILE=$work/other-toolchain.toml WEFT_SETUP_DIR=$work/empty.d WEFT_TEARDOWN_DIR=$work/empty.d \
   tools/test-step.sh touch "$work/tests-ran" > "$work/rustc.log" 2>&1

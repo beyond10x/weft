@@ -307,7 +307,7 @@ fn an_environment_file_path_takes_the_deployers_directories_and_needs_a_deployer
                 .any(|row| row["node_id"] == json!(with))
         },
     );
-    std::thread::sleep(Duration::from_millis(1_000));
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     let rows = w.instances_of(&workload);
     assert_eq!(
         rows.len(),
@@ -379,8 +379,8 @@ fn a_build_node_instance_is_placed_only_where_the_parity_facts_equal_the_worksta
                 .any(|row| row["node_id"] == json!(equal))
         },
     );
-    // Five more ticks of the controller loop (200 ms each) place nothing on the other node.
-    std::thread::sleep(Duration::from_millis(1_000));
+    // Ten more ticks of the controller loop place nothing on the other node.
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     let rows = w.instances_of(&workload);
     assert_eq!(rows.len(), 2, "one instance per node of the pool: {rows:?}");
     let unplaced: Vec<&Value> = rows.iter().filter(|row| row["node_id"].is_null()).collect();
@@ -442,7 +442,7 @@ fn a_node_that_reports_no_parity_fact_does_not_match() {
         || format!("{:?}", w.instances_of(&workload)),
         || !w.instances_of(&workload).is_empty(),
     );
-    std::thread::sleep(Duration::from_millis(1_000));
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     let rows = w.instances_of(&workload);
     assert!(rows.iter().all(|row| row["node_id"].is_null()), "{rows:?}");
     let mut w = w;

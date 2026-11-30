@@ -113,7 +113,7 @@ pub(crate) fn agent(
     place: &'static StubWorkloads,
     report: &Path,
 ) {
-    let options = weft_agent::agent::Options::parse([
+    let mut options = weft_agent::agent::Options::parse([
         "--control".to_owned(),
         format!("http://{}", world.host.address()),
         "--node-id".to_owned(),
@@ -126,6 +126,9 @@ pub(crate) fn agent(
         report.to_string_lossy().into_owned(),
     ])
     .expect("the arguments parse");
+    // The pass of the follower tests (`host_paths::PASS`), not the 500 ms of the binary: each
+    // step of these tests waits on a pass, and a pass that waits 500 ms costs the step that much.
+    options.pass = crate::host_paths::PASS;
     let workloads: &'static (dyn Workloads + Sync) = place;
     std::thread::spawn(move || {
         weft_agent::agent::run_with(&options, node_facts, node_facts, Some(workloads))
@@ -214,7 +217,12 @@ impl FirstRun {
     pub(crate) fn start(cpu: u64) -> Self {
         let dir = TempDir::new();
         let node_facts = node(dir.path(), cpu);
-        let w = World::new();
+        // The control host's tick of the binary (200 ms), not the shorter one of the other tests
+        // (`weft_testkit::TICK_MS`): these cases apply the same source again after the instance
+        // ended, and that apply must retire the first workload before the controllers' level
+        // step makes it a new instance, which takes the node's capacity. At a 50 ms tick the
+        // level step came first in 7 of 12 runs (`story:test-step-load-margin`).
+        let w = World::new_with(&["--tick-ms", "200"]);
         let node = steps::provision_pool_node(&w.client, &w.hosts);
         let first_place: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
         let first_report = dir.path().join("first.jsonl");
