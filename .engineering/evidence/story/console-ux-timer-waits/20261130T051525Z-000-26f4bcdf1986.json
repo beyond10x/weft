@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T05:15:25Z",
+  "actor": "human:operator",
+  "artifact": "story:console-ux-timer-waits",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator, 2026-11-30: file the console ux harness timer-waits story and take it before the next model-gateway story; a flaky check is a defect first"
+  }
+}
