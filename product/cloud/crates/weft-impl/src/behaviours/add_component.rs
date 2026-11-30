@@ -66,6 +66,7 @@ impl AddComponentBehavior for Ports {
                     name: input.name.clone(),
                     internal_name: internal_name.clone(),
                     on_border: false,
+                    beside_component_id: None,
                 },
             },
         );

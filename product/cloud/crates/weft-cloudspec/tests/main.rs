@@ -4,6 +4,7 @@
 
 mod accept;
 mod goldens;
+mod needs;
 mod refuse;
 
 use std::path::PathBuf;

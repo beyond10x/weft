@@ -1,6 +1,6 @@
 //! Copies of the goldens changed in one place, in memory, are refused by name, at the first check
 //! that fails: the shape, the format, the architecture digest, the binding digest, the binding's
-//! architecture, the binding's roles.
+//! architecture, the binding's roles, the format of a need (`needs.rs`).
 
 use serde_json::{json, Value};
 use weft_cloudspec::{canonical, digest, Member, Refusal, Submission};
@@ -272,6 +272,11 @@ fn each_refusal_has_its_own_name() {
         Refusal::BindingRoleNamesNoPart {
             role: String::new(),
         },
+        Refusal::NeedFormat {
+            need: String::new(),
+            contract: String::new(),
+            format: None,
+        },
     ]
     .map(|r| r.name());
     assert_eq!(
@@ -281,7 +286,8 @@ fn each_refusal_has_its_own_name() {
             "UnknownFormat",
             "DigestMismatch",
             "BindingForOtherArchitecture",
-            "BindingRoleNamesNoPart"
+            "BindingRoleNamesNoPart",
+            "NeedFormat"
         ]
     );
     assert_eq!(Member::Architecture.as_str(), "architecture");

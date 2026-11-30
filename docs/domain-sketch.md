@@ -546,6 +546,22 @@ the specs."
       (identity provider connections, applications, user directory).
   - `operations`:
     - `scheduler`: timed delivery of messages.
+  - `development` (the owner, 2026-11-30: self-developed artifact
+    registries as managed services; cloudspec 8d47f02): the registries a
+    build fetches its dependencies from and publishes to, one registry per
+    service instance. A kind also names the contract it serves and, for a
+    package registry, its one package format (Optional attributes
+    `contract` and `format` of `OfferingKind`):
+    - `go-proxy`: `package_registry`, format `go_module`.
+    - `maven-repository`: `package_registry`, format `maven`.
+    - `npm-registry`: `package_registry`, format `npm`.
+    - `helm-repository`: `package_registry`, format `helm`.
+    - `crate-registry`: `package_registry`, format `crate`.
+    - `container-registry`: `container_registry`.
+    Each is built in-house; no engine exists for any of them yet. A need on
+    `package_registry` names its format (cloudspec rule `need_format`):
+    `cloudspec generate weft` writes no file for an architecture that
+    breaks it, and weft's reader refuses such a submission (`NeedFormat`).
 - `OfferingPlan`: a size tier of an offering (limits, durability,
   replicas, price).
 - `Engine`: the implementation behind an offering, versioned (for example
