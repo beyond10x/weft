@@ -54,10 +54,21 @@ impl Provider {
 /// A file that does not read, or that the control host's parser refuses (the message names the
 /// file, the entry and the field).
 pub fn read(path: &str) -> io::Result<Vec<Provider>> {
-    let text = std::fs::read_to_string(path)
+    let bytes = std::fs::read(path)
         .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
-    let configs = parse_config(&text)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{path}: {error}")))?;
+    parse(path, &bytes)
+}
+
+/// The providers of `bytes`, the content of the file at `path`, in its order.
+///
+/// # Errors
+///
+/// Bytes that are not UTF-8, or that the control host's parser refuses (the message names the
+/// file, the entry and the field).
+pub fn parse(path: &str, bytes: &[u8]) -> io::Result<Vec<Provider>> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid(format!("{path}: not UTF-8")))?;
+    let configs = parse_config(text).map_err(|error| invalid(format!("{path}: {error}")))?;
     Ok(configs
         .into_iter()
         .map(|config| {

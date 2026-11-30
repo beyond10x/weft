@@ -20,9 +20,9 @@
 //! cluster operator, with the API key of the secret `settings.pod_key_secret` names. It sends one
 //! deploy on Runpod's secure cloud through [`runpod::Runpod::start_preset`], on the first GPU type
 //! in stock at or under the preset's ceiling, and adds the pod to the entry's `settings.pods` in
-//! the providers file, which the control host reads again at once and the model gateway reads at
-//! its next start. Answers: `201` with the pod; `400` for a body that is not `{"preset": <id>}`;
-//! `403` for another caller; `404` for no runpod provider of that name or a preset it does not
+//! the providers file, which the control host reads again at once; the running model gateway
+//! routes the pod's model from its next request on (`story:gateway-reloads-pods`). Answers: `201`
+//! with the pod; `400` for a body that is not `{"preset": <id>}`; `403` for another caller; `404` for no runpod provider of that name or a preset it does not
 //! offer; `405` for another method; `409` for a secret that does not resolve, no
 //! `pod_key_secret`, or no GPU type in stock at or under the ceiling (with the prices read, and no
 //! deploy sent); `502` for a call to Runpod that failed.

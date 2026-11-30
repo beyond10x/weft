@@ -52,16 +52,29 @@
 //! `idle_seconds` is stopped (`podStop`, never terminated; its volume stays), and the next request
 //! for it resumes it (`podResume`, sent once for all requests that wait) and waits until
 //! `GET <endpoint>/models` answers `200`, at most `resume_seconds` from its arrival; past that it
-//! answers `503` `pod_starting`. The gateway does not take a pod to run: when it starts, that
-//! thread reads each pod's `desiredStatus` once (`pod(input: {podId})`, read-only, one line
-//! `pod_status`), and a pod that reads `EXITED` is resumed by its first request. A request whose
-//! call finds the pod down (no connection, or `502`, `503` or `404`, Runpod's proxy's answers for
-//! a pod that does not run) while the pod does not answer `GET <endpoint>/models` takes the same
-//! resume path (one line `pod_down`) and calls the pod once more, instead of answering
-//! `pod_failed`. Each stop and resume is one line on standard error, `pod_stopped` or
-//! `pod_resumed`, with the pod, the model, the reason and the idle seconds. The Runpod key is the gateway's variable of the provider's
-//! `secret` ([`variable_of`]). Without `scale_down`, or with `enabled: false`, the gateway never
-//! calls Runpod. It never creates or removes a pod.
+//! answers `503` `pod_starting`. The gateway does not take a pod to run: when it starts, and when
+//! the file adds a pod, that thread reads the pod's `desiredStatus` once (`pod(input: {podId})`,
+//! read-only, one line `pod_status`), and a pod that reads `EXITED` is resumed by its first
+//! request. A request whose call finds the pod down (no connection, or `502`, `503` or `404`,
+//! Runpod's proxy's answers for a pod that does not run) while the pod does not answer
+//! `GET <endpoint>/models` takes the same resume path (one line `pod_down`) and calls the pod once
+//! more, instead of answering `pod_failed`. Each stop and resume is one line on standard error,
+//! `pod_stopped` or `pod_resumed`, with the pod, the model, the reason and the idle seconds;
+//! `pod_resumed` also names `providers_digest`, the digest of the providers file the request was
+//! routed by. The Runpod key is the gateway's variable of the provider's `secret`
+//! ([`variable_of`]). Without `scale_down`, or with `enabled: false`, the gateway never calls
+//! Runpod. It never creates or removes a pod.
+//!
+//! The gateway follows `--providers` while it runs (`story:gateway-reloads-pods`, [`Followed`]):
+//! it reads the file again before each request and every [`POD_TICK`], and changed bytes take
+//! effect for the next request without a restart. The pod routes and the claude providers' CLIs
+//! are built again; a pod whose route did not change keeps its stop-and-resume state, a changed
+//! one starts over as at the gateway's start, and a pod the file no longer names is dropped (one
+//! line `pod_route_dropped`): the gateway never calls, stops or resumes it again. At start one line
+//! `providers_read digest=<sha256>` names the SHA-256 of the file's bytes, in lower-case hex; each
+//! change taken is one line `providers_reloaded digest=<sha256>`. A changed file that does not read
+//! (`providers_unreadable error=…`) or that the parser refuses (`providers_refused digest=<sha256>
+//! error=…`) keeps the routes of the last file taken; each is logged once for the same bytes.
 //!
 //! A local invocation: no credential and no pool session. The local runtime is called at its
 //! OpenAI-compatible chat endpoint, the one Ollama serves beside its native API (and other local
@@ -154,11 +167,12 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use weft_platform::providers::{claude, runpod, PlainHttp, Secret};
 
@@ -175,19 +189,143 @@ pub struct Config {
     pub pool: String,
     /// The provider's base URL, for a member without a provider.
     pub provider: String,
-    /// The Claude Code CLI the gateway runs for a member of each provider of `--providers` that it
-    /// calls, by provider id: the claude providers' `settings.cli` ([`provider_routes`]).
-    pub providers: BTreeMap<String, String>,
+    /// The routes of `--providers`, followed while the gateway runs ([`Followed`]).
+    pub routes: Arc<Followed>,
     /// The local model runtime's base URL.
     pub local: Option<String>,
     /// The local routes: `<name>@<version>` to the name the local runtime knows the model by.
     pub local_models: BTreeMap<String, String>,
-    /// The pod routes: `<name>@<version>` to the Runpod pod that serves it ([`pod_routes`]).
-    pub pods: BTreeMap<String, Arc<PodRoute>>,
     /// The largest input taken, in bytes.
     pub max_input_bytes: usize,
     /// How long the provider may take to answer.
     pub timeout: Duration,
+}
+
+/// The routes of one read of the providers file.
+#[derive(Debug, Default)]
+pub struct Routes {
+    /// The Claude Code CLI the gateway runs for a member of each provider of `--providers` that it
+    /// calls, by provider id: the claude providers' `settings.cli` ([`provider_routes`]).
+    pub providers: BTreeMap<String, String>,
+    /// The pod routes: `<name>@<version>` to the Runpod pod that serves it ([`pod_routes`]).
+    pub pods: BTreeMap<String, Arc<PodRoute>>,
+    /// The SHA-256 of the file's bytes, in lower-case hex ([`digest_of`]); `-` without a file.
+    pub digest: String,
+}
+
+/// The providers file the gateway follows (`story:gateway-reloads-pods`): the routes of the last
+/// bytes it took, and what the last read gave.
+#[derive(Debug)]
+pub struct Followed {
+    /// The file; none without `--providers`.
+    path: Option<String>,
+    /// The last read: its bytes, taken or refused, or why it did not read. A read that gives the
+    /// same is not looked at again.
+    last: Mutex<Option<Result<Vec<u8>, String>>>,
+    /// The routes of the last bytes taken.
+    routes: Mutex<Arc<Routes>>,
+}
+
+/// The SHA-256 of `bytes`, in lower-case hex.
+pub fn digest_of(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Followed {
+    /// No providers file: no claude provider, no pod route, nothing to follow.
+    pub fn none() -> Self {
+        Self {
+            path: None,
+            last: Mutex::new(None),
+            routes: Mutex::new(Arc::new(Routes {
+                digest: "-".to_owned(),
+                ..Routes::default()
+            })),
+        }
+    }
+
+    /// The providers file at `path`, read now (one log line `providers_read`).
+    ///
+    /// # Errors
+    ///
+    /// A file that does not read, or one the control host's parser refuses
+    /// ([`providers_file::parse`]).
+    pub fn open(path: &str) -> io::Result<Self> {
+        let bytes = std::fs::read(path)
+            .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
+        let read = providers_file::parse(path, &bytes)?;
+        let digest = digest_of(&bytes);
+        eprintln!("providers_read digest={digest}");
+        let routes = Routes {
+            providers: provider_routes(&read),
+            pods: pod_routes(&read, &BTreeMap::new()),
+            digest,
+        };
+        Ok(Self {
+            path: Some(path.to_owned()),
+            last: Mutex::new(Some(Ok(bytes))),
+            routes: Mutex::new(Arc::new(routes)),
+        })
+    }
+
+    /// The routes of the file as it is now: the file is read again first ([`Followed::follow`]).
+    pub fn current(&self) -> Arc<Routes> {
+        self.follow();
+        Arc::clone(&locked(&self.routes))
+    }
+
+    /// Reads the file again. Bytes unlike the last read that the parser takes replace the routes
+    /// (one line `providers_reloaded`, and one line `pod_route_dropped` per pod the new file no
+    /// longer names); a route that did not change is kept with its state ([`pod_routes`]). Bytes
+    /// it refuses, or a read that fails, keep the routes, with one log line.
+    fn follow(&self) {
+        let Some(path) = &self.path else {
+            return;
+        };
+        let read = std::fs::read(path).map_err(|error| format!("{path}: {error}"));
+        let mut last = locked(&self.last);
+        if last.as_ref() == Some(&read) {
+            return;
+        }
+        *last = Some(read.clone());
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("providers_unreadable error={error}");
+                return;
+            }
+        };
+        let digest = digest_of(&bytes);
+        let read = match providers_file::parse(path, &bytes) {
+            Ok(read) => read,
+            Err(error) => {
+                eprintln!("providers_refused digest={digest} error={error}");
+                return;
+            }
+        };
+        let mut routes = locked(&self.routes);
+        let pods = pod_routes(&read, &routes.pods);
+        for (model, route) in &routes.pods {
+            if !pods.values().any(|kept| kept.pod.id == route.pod.id) {
+                eprintln!("pod_route_dropped pod={} model={model}", route.pod.id);
+            }
+        }
+        *routes = Arc::new(Routes {
+            providers: provider_routes(&read),
+            pods,
+            digest: digest.clone(),
+        });
+        drop(routes);
+        drop(last);
+        eprintln!("providers_reloaded digest={digest}");
+    }
 }
 
 /// The defaults of `--max-input-bytes` and `--timeout-ms`, and of `max_tokens` of an invocation.
@@ -425,7 +563,7 @@ fn list_models(config: &Config) -> Result<Vec<Value>, Response> {
     for model in rows.iter().filter_map(|row| row["model"].as_str()) {
         models.insert(split(model), "hosted");
     }
-    for model in config.pods.keys() {
+    for model in config.routes.current().pods.keys() {
         models.insert(split(model), "hosted");
     }
     for model in config.local_models.keys() {
@@ -485,9 +623,19 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
         trace.answered();
         return invoked;
     }
-    if let Some(pod) = config.pods.get(&model) {
+    // The routes of the providers file as it is now: a pod it no longer names is not called.
+    let routes = config.routes.current();
+    if let Some(pod) = routes.pods.get(&model) {
         trace.route = Some(Route::Hosted);
-        return invoke_pod_route(config, pod, &model, &messages, max_tokens, trace);
+        return invoke_pod_route(
+            config,
+            pod,
+            &routes.digest,
+            &model,
+            &messages,
+            max_tokens,
+            trace,
+        );
     }
     let provider_body = json!({"model": name, "max_tokens": max_tokens, "messages": messages});
     let rows = members(config)?;
@@ -543,7 +691,7 @@ fn invoke(config: &Config, body: &[u8], trace: &mut Trace) -> Result<Invoked, Re
             .as_str()
             .ok_or_else(|| error(502, "pool_failed"))?
             .to_string();
-        let upstream = upstream_of(config, row, &session_id, &member_id)?;
+        let upstream = upstream_of(config, &routes, row, &session_id, &member_id)?;
         let variable = variable_of(&secret);
         let Some(credential) = std::env::var_os(&variable)
             .and_then(|value| value.into_string().ok())
@@ -707,6 +855,7 @@ enum Upstream<'a> {
 /// or the session counted.
 fn upstream_of<'a>(
     config: &'a Config,
+    routes: &'a Routes,
     row: &Value,
     session_id: &str,
     member_id: &str,
@@ -714,7 +863,7 @@ fn upstream_of<'a>(
     let Some(provider_id) = row["provider_id"].as_str() else {
         return Ok(Upstream::Http(&config.provider));
     };
-    config
+    routes
         .providers
         .get(provider_id)
         .map(|program| Upstream::Cli(program))
@@ -790,10 +939,11 @@ fn invoke_local(
 /// enabled, a call that finds the pod down ([`ChatFailure::Down`]) while the pod does not answer
 /// `GET <endpoint>/models` takes the resume path once ([`PodRoute::taken_down`], then
 /// [`PodRoute::acquire`] again) and calls the pod a second time. A failure answers `502`
-/// `pod_failed`.
+/// `pod_failed`. `digest` is the digest of the providers file the route is of.
 fn invoke_pod_route(
     config: &Config,
     pod: &PodRoute,
+    digest: &str,
     model: &str,
     messages: &Value,
     max_tokens: i64,
@@ -801,12 +951,12 @@ fn invoke_pod_route(
 ) -> Result<Invoked, Response> {
     let bearer = pod.bearer()?;
     let bearer = bearer.as_deref();
-    let in_use = pod.acquire()?;
+    let in_use = pod.acquire(digest)?;
     trace.attempt();
     let mut called = invoke_pod(config, pod, model, messages, max_tokens, bearer);
     drop(in_use);
     if matches!(called, Err(ChatFailure::Down(_))) && pod.taken_down() {
-        let in_use = pod.acquire()?;
+        let in_use = pod.acquire(digest)?;
         trace.attempt();
         called = invoke_pod(config, pod, model, messages, max_tokens, bearer);
         drop(in_use);
@@ -976,6 +1126,8 @@ struct PodState {
 pub struct PodRoute {
     pod: runpod::PodRoute,
     endpoint: String,
+    /// Where the provider's queries of Runpod go: its endpoint.
+    runpod_url: String,
     runpod: runpod::Runpod,
     /// The gateway's variable of the provider's Runpod key ([`variable_of`] its secret).
     variable: Option<String>,
@@ -985,6 +1137,8 @@ pub struct PodRoute {
     key: Option<(String, String)>,
     /// The idle time and the resume wait; `None` when the pod is never stopped or resumed.
     scale_down: Option<(Duration, Duration)>,
+    /// Whether the scale-down thread read the pod's status ([`PodRoute::read_status`]) yet.
+    status_read: AtomicBool,
     state: Mutex<PodState>,
     changed: Condvar,
 }
@@ -994,6 +1148,7 @@ impl fmt::Debug for PodRoute {
         f.debug_struct("PodRoute")
             .field("pod", &self.pod)
             .field("endpoint", &self.endpoint)
+            .field("runpod_url", &self.runpod_url)
             .field("variable", &self.variable)
             .field("key", &self.key)
             .field("scale_down", &self.scale_down)
@@ -1003,8 +1158,13 @@ impl fmt::Debug for PodRoute {
 
 /// The pod routes of the providers of a providers file: each pod of a runpod provider's
 /// `settings.pods`, by its model, with the provider's `scale_down` when it is enabled. A model a
-/// pod of an earlier provider serves keeps that pod.
-pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Arc<PodRoute>> {
+/// pod of an earlier provider serves keeps that pod. A route of `previous` (the routes of the last
+/// read) for the same model whose pod, endpoint, Runpod endpoint, keys and `scale_down` are the
+/// same is kept, with its state; any other route starts as at the gateway's start.
+pub fn pod_routes(
+    providers: &[providers_file::Provider],
+    previous: &BTreeMap<String, Arc<PodRoute>>,
+) -> BTreeMap<String, Arc<PodRoute>> {
     let mut routes = BTreeMap::new();
     for provider in providers
         .iter()
@@ -1015,6 +1175,9 @@ pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Ar
             .active()
             .map(|(idle, resume)| (Duration::from_secs(idle), Duration::from_secs(resume)));
         for pod in &provider.pods {
+            if routes.contains_key(&pod.model) {
+                continue;
+            }
             let settings = runpod::Settings {
                 base_url: provider.endpoint.clone(),
                 ..runpod::Settings::default()
@@ -1022,6 +1185,7 @@ pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Ar
             let route = PodRoute {
                 pod: pod.clone(),
                 endpoint: pod.endpoint(),
+                runpod_url: provider.endpoint.clone(),
                 runpod: runpod::Runpod::new(settings, Arc::new(PlainHttp::new(RUNPOD_LIMIT))),
                 variable: provider.secret.as_deref().map(variable_of),
                 key: pod
@@ -1029,6 +1193,7 @@ pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Ar
                     .as_deref()
                     .map(|secret| (secret.to_owned(), variable_of(secret))),
                 scale_down,
+                status_read: AtomicBool::new(false),
                 state: Mutex::new(PodState {
                     phase: Phase::Running,
                     last_used: Instant::now(),
@@ -1037,35 +1202,40 @@ pub fn pod_routes(providers: &[providers_file::Provider]) -> BTreeMap<String, Ar
                 }),
                 changed: Condvar::new(),
             };
-            routes
-                .entry(pod.model.clone())
-                .or_insert_with(|| Arc::new(route));
+            let route = match previous.get(&pod.model) {
+                Some(kept) if kept.same_route(&route) => Arc::clone(kept),
+                _ => Arc::new(route),
+            };
+            routes.insert(pod.model.clone(), route);
         }
     }
     routes
 }
 
-/// Starts the one thread that stops idle pods: every [`POD_TICK`] it checks each route with
-/// `scale_down` enabled ([`PodRoute::tick`]). Starts none when no route has it enabled.
-pub fn start_scale_down(routes: &BTreeMap<String, Arc<PodRoute>>) {
-    let scaled: Vec<Arc<PodRoute>> = routes
-        .values()
-        .filter(|route| route.scale_down.is_some())
-        .cloned()
-        .collect();
-    if scaled.is_empty() {
+/// Starts the one thread that follows the providers file and stops idle pods: every [`POD_TICK`]
+/// it reads the file again ([`Followed::current`]) and checks each route of it with `scale_down`
+/// enabled: its status once when the route is new ([`PodRoute::read_status`]), then its idle
+/// time ([`PodRoute::tick`]). A route the file no longer names is not checked again. Starts none
+/// without a providers file.
+pub fn start_following(followed: Arc<Followed>) {
+    if followed.path.is_none() {
         return;
     }
-    std::thread::spawn(move || {
-        for route in &scaled {
-            route.read_status();
-        }
-        loop {
-            std::thread::sleep(POD_TICK);
-            for route in &scaled {
+    std::thread::spawn(move || loop {
+        let routes = followed.current();
+        for route in routes
+            .pods
+            .values()
+            .filter(|route| route.scale_down.is_some())
+        {
+            if route.status_read.swap(true, Ordering::SeqCst) {
                 route.tick();
+            } else {
+                route.read_status();
             }
         }
+        drop(routes);
+        std::thread::sleep(POD_TICK);
     });
 }
 
@@ -1088,6 +1258,17 @@ impl PodRoute {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether `other` routes to the same pod in the same way: the same entry of the pod, endpoint,
+    /// Runpod endpoint, keys and `scale_down` ([`pod_routes`] keeps such a route with its state).
+    fn same_route(&self, other: &Self) -> bool {
+        self.pod == other.pod
+            && self.endpoint == other.endpoint
+            && self.runpod_url == other.runpod_url
+            && self.variable == other.variable
+            && self.key == other.key
+            && self.scale_down == other.scale_down
+    }
+
     /// The provider's Runpod key from the gateway's environment.
     ///
     /// # Errors
@@ -1104,8 +1285,9 @@ impl PodRoute {
             .ok_or_else(|| format!("credential_missing variable={variable}"))
     }
 
-    /// The status read at start: the pod's `desiredStatus` from Runpod ([`runpod::Runpod::pod_status`],
-    /// unverified), once, with one log line `pod_status`. A pod that reads `EXITED` is stopped
+    /// The status read when the route is new (at start, or when the file adds or changes the pod):
+    /// the pod's `desiredStatus` from Runpod ([`runpod::Runpod::pod_status`], unverified), once,
+    /// with one log line `pod_status`. A pod that reads `EXITED` is stopped
     /// for the gateway, so the first request resumes it, unless a request took it already (that
     /// request falls back to the resume when the pod does not answer). Any other status, or a
     /// read that fails (`pod_status_failed`), leaves the pod taken to run.
@@ -1252,12 +1434,13 @@ impl PodRoute {
     /// running pod is taken at once; a stopping one is waited for; a stopped one is resumed
     /// (`podResume`, one log line `pod_resumed`) by the first request, and every request waits
     /// until the pod answers at `<endpoint>/models`, at most `resume_seconds` from its arrival.
+    /// `digest` is the digest of the providers file that routed the request, named by `pod_resumed`.
     ///
     /// # Errors
     ///
     /// `503` `pod_starting` when the pod did not answer in time; `502` `pod_failed` when the
     /// resume failed (the pod stays stopped, the next request resumes it).
-    fn acquire(&self) -> Result<InUse<'_>, Response> {
+    fn acquire(&self, digest: &str) -> Result<InUse<'_>, Response> {
         let Some((_, resume_limit)) = self.scale_down else {
             return Ok(InUse(None));
         };
@@ -1299,7 +1482,7 @@ impl PodRoute {
                         return Err(error(502, "pod_failed"));
                     }
                     eprintln!(
-                        "pod_resumed pod={id} model={model} reason=request idle_seconds={}",
+                        "pod_resumed pod={id} model={model} reason=request idle_seconds={} providers_digest={digest}",
                         idle.as_secs()
                     );
                     break;
@@ -1781,20 +1964,19 @@ fn end_session(
 /// [--providers <file>] [--local <url> --local-models <name>@<version>[=<runtime model>],...]
 /// [--max-input-bytes N] [--timeout-ms N]`. `--providers` is the control host's providers file
 /// ([`crate::providers_file`]): the Claude Code CLI of each of its claude providers
-/// ([`provider_routes`]) and the pods of its runpod providers ([`pod_routes`]), whose idle check
-/// starts with the program ([`start_scale_down`]). Prints `listening <address>` once it listens
-/// and serves until it is ended.
+/// ([`provider_routes`]) and the pods of its runpod providers ([`pod_routes`]), followed while the
+/// program runs, with the pods' idle check ([`start_following`]). Prints `listening <address>`
+/// once it listens and serves until it is ended.
 ///
 /// # Errors
 ///
 /// Arguments that do not read (`--local-models` without `--local` among them), a providers file
-/// that does not read, or an address that does not bind.
+/// that does not read at start, or an address that does not bind.
 pub fn run(args: &[String]) -> io::Result<()> {
     let mut listen = None;
     let mut pool = None;
     let mut provider = None;
-    let mut providers = BTreeMap::new();
-    let mut pods = BTreeMap::new();
+    let mut routes = None;
     let mut local = None;
     let mut local_models = BTreeMap::new();
     let mut max_input_bytes = DEFAULT_MAX_INPUT_BYTES;
@@ -1811,11 +1993,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             "--listen" => listen = Some(value()?),
             "--pool" => pool = Some(value()?),
             "--provider" => provider = Some(value()?),
-            "--providers" => {
-                let read = providers_file::read(&value()?)?;
-                providers = provider_routes(&read);
-                pods = pod_routes(&read);
-            }
+            "--providers" => routes = Some(Followed::open(&value()?)?),
             "--local" => local = Some(value()?),
             "--local-models" => local_models.extend(parse_local_models(&value()?)?),
             "--max-input-bytes" => {
@@ -1837,15 +2015,14 @@ pub fn run(args: &[String]) -> io::Result<()> {
     let config = Config {
         pool: pool.ok_or_else(|| usage("--pool <url> is required"))?,
         provider: provider.ok_or_else(|| usage("--provider <url> is required"))?,
-        providers,
+        routes: Arc::new(routes.unwrap_or_else(Followed::none)),
         local,
         local_models,
-        pods,
         max_input_bytes,
         timeout: Duration::from_millis(timeout_ms),
     };
     let listen = listen.ok_or_else(|| usage("--listen <address> is required"))?;
-    start_scale_down(&config.pods);
+    start_following(Arc::clone(&config.routes));
     let stats = Stats::new();
     let address = http_json::serve(&listen, move |request| route(&config, &stats, request))?;
     println!("listening {address}");
