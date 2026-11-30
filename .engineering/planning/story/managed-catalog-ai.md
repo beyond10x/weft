@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:managed-catalog-ai
 kind: story
-status: active
+status: implemented
 title: The managed-service catalog has a category ai with model-endpoint, vector and knowledge (engine cortex)
 relations:
 - decomposes: epic:cloud-blocks
@@ -25,10 +25,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/
-revision: 11
+revision: 12
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:43:00Z", actor: "human:operator", revision: 10}
 - {from: "proposed", to: "active", at: "2026-11-29T22:43:01Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:32Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

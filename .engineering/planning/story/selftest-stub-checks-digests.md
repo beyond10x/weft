@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:selftest-stub-checks-digests
 kind: story
-status: active
+status: implemented
 title: The local-weft self-test's control host refuses a submission with stale digests
 relations:
 - decomposes: epic:model-gateway
@@ -11,10 +11,11 @@ relations:
 scope:
 - confidence: cited
   path: tools/check.d/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:35:33Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-29T22:35:34Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:32Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

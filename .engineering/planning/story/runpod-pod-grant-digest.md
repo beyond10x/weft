@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-pod-grant-digest
 kind: story
-status: active
+status: implemented
 title: A pod grant of the local weft writes the architecture digest again
 relations:
 - decomposes: epic:model-gateway
@@ -12,10 +12,11 @@ scope:
   path: tools/check.d/47-local-weft-selftest.sh
 - confidence: cited
   path: tools/local-weft.sh
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:35:31Z", actor: "human:operator", revision: 4}
 - {from: "proposed", to: "active", at: "2026-11-29T22:35:32Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:31Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
