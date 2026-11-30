@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ports-node-images-local
 kind: story
-status: active
+status: implemented
 title: 'The `images` port: artifact bytes to a root filesystem'
 relations:
 - decomposes: epic:platform-ports
@@ -25,10 +25,11 @@ scope:
   path: product/cloud/crates/weft-platform/tests
 - confidence: inferred
   path: product/cloud/crates/weft-testkit/tests
-revision: 13
+revision: 14
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:10:30Z", actor: "human:operator", revision: 12}
 - {from: "proposed", to: "active", at: "2026-11-30T10:10:31Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T11:51:29Z", actor: "human:operator", revision: 14, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
