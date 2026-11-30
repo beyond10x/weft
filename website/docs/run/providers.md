@@ -79,16 +79,25 @@ never creates a pod:
   never terminated, so its volume stays) after `idle_seconds` with no request. A request for a
   stopped pod resumes it (`podResume`, once for every request that waits) and waits for the pod to
   answer, at most `resume_seconds`; past that it answers `503` with the error `pod_starting`. The
-  gateway reads each pod's state once when it starts, and a pod that reads `EXITED` is resumed by
-  its first request. A request that finds its pod down (no connection, or the proxy's answer for a
-  pod that does not run) is resumed the same way instead of failing. Each stop and resume is one
-  line on the gateway's standard error (`pod_stopped`, `pod_resumed`) with the pod, the model, the
-  reason and the idle seconds. The gateway reads the Runpod key from its environment variable of
-  `secret` (`RUNPOD_API_KEY` for `runpod-api-key`). On the local weft,
+  gateway reads each pod's state once when it starts or when the file adds the pod, and a pod that
+  reads `EXITED` is resumed by its first request. A request that finds its pod down (no
+  connection, or the proxy's answer for a pod that does not run) is resumed the same way instead
+  of failing. Each stop and resume is one line on the gateway's standard error (`pod_stopped`,
+  `pod_resumed`) with the pod, the model, the reason and the idle seconds; `pod_resumed` also
+  names `providers_digest`, the SHA-256 of the providers file it resumed the pod by. The gateway
+  reads the Runpod key from its environment variable of `secret` (`RUNPOD_API_KEY` for
+  `runpod-api-key`). On the local weft,
   `tools/local-weft.sh apply` grants that secret to the gateway as that variable when the entry
   names a pod, and not otherwise
   ([Enter a token on the local weft](control-host-and-node.md#enter-a-token-on-the-local-weft)).
 - Without `scale_down`, or with `enabled: false`, the gateway never stops or resumes a pod.
+- The gateway follows the providers file while it runs: it reads the file again before each
+  request and every 200 ms, and a change (a pod added, removed or changed, `scale_down` changed)
+  takes effect for the next request, with no restart. A pod the file no longer names is never
+  called, stopped or resumed by the gateway again; a pod whose entry did not change keeps its
+  state. Each change is one line `providers_reloaded digest=<sha256>`. A changed file the gateway
+  cannot read or parse keeps the last file it took, with one line `providers_refused` (or
+  `providers_unreadable`) for it. The credential pool reads the file at its start only.
 
 The input of `podResume`, the query of a pod's state and the proxy address follow Runpod's
 documentation and were not checked against a live pod.
@@ -224,8 +233,8 @@ a preset:
   that fits, with the pod's key as its `VLLM_API_KEY`. When no type fits, it answers `409`
   `no-gpu-under-ceiling` with the prices it read, and sends no deploy. The pod is added to the
   entry's `pods` with `key_secret` set to `pod_key_secret`, and the control host reads the file
-  again. The model gateway reads the file when it starts, so it routes the pod's model after its
-  next start. A YAML file is written back as YAML, without its comments.
+  again. The running model gateway routes the pod's model from its next request on, with no
+  restart. A YAML file is written back as YAML, without its comments.
 - The same from the shell:
 
   ```sh

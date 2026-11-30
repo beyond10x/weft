@@ -9,6 +9,7 @@ mod cloudspec_snippet;
 mod cloudspec_submit;
 mod failed_instance_release;
 mod formation_edit;
+mod gateway_reloads_pods;
 mod host_paths;
 mod https;
 mod job_run;

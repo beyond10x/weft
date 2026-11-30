@@ -275,8 +275,9 @@ presence_penalty 1.5), then the profile's flags.
   `weft runpod start --preset` read the prices again and create the pod through
   `start_pod_with_key`, so `secure_create` holds. When no type fits, they refuse with the prices
   and send no create. The
-  route adds the pod to the entry's `settings.pods` in the providers file. The gateway reads that
-  file at its start only.
+  route adds the pod to the entry's `settings.pods` in the providers file. The running gateway
+  routes the pod's model from its next request on, with no restart
+  ([Pod routes and scale-down](#pod-routes-and-scale-down)).
 
 ### Pod routes and scale-down
 
@@ -321,10 +322,10 @@ A key either level does not know is refused at start, and so is `enabled: true` 
   `hosted`. A pod that fails answers `502` `pod_failed`.
 - With `scale_down` enabled, one thread checks each pod every 200 ms. A pod that no request called
   for `idle_seconds` is stopped with `podStop`. It is never terminated, so its volume stays.
-- The gateway does not take a pod to be running. When it starts, it reads each pod's state once
-  with the read-only query `pod(input: {podId}) { id desiredStatus }` (one line `pod_status`). A pod
-  that reads `EXITED` counts as stopped. If the read fails, or says anything else, the pod counts as
-  running until a request finds it down.
+- The gateway does not take a pod to be running. When it starts, and when the file adds a pod, it
+  reads the pod's state once with the read-only query `pod(input: {podId}) { id desiredStatus }`
+  (one line `pod_status`). A pod that reads `EXITED` counts as stopped. If the read fails, or says
+  anything else, the pod counts as running until a request finds it down.
 - A request for a stopped pod sends `podResume(input: {podId, gpuCount})` once, however many
   requests wait. Each request then waits until `GET <endpoint>/models` answers `200`, at most
   `resume_seconds` from its arrival. Past that it answers `503` `pod_starting`. A resume that
@@ -335,10 +336,31 @@ A key either level does not know is refused at start, and so is `enabled: true` 
   `GET <endpoint>/models`. The line `pod_down` names it.
 - Each stop and each resume is one line on the gateway's standard error: `pod_stopped` or
   `pod_resumed`, with the pod id, the model, the reason (`idle` or `request`) and the idle seconds.
+  `pod_resumed` also names `providers_digest`, the SHA-256 of the providers file the resume was
+  routed by: the gateway resumes only a pod that file names.
 - The Runpod key is the gateway's environment variable of the entry's `secret`, the name in upper
   snake case (`runpod-api-key` is `RUNPOD_API_KEY`). Without it a stop or resume fails, and the line
   `pod_stop_failed` or `pod_resume_failed` names the variable.
 - Without `scale_down`, or with `enabled: false`, the gateway never calls Runpod.
+
+The gateway follows the file while it runs (`story:gateway-reloads-pods`). It reads the file again
+before each request and every 200 ms, and takes changed bytes for the next request, with no
+restart:
+
+- Its pod routes and the Claude Code CLIs of its claude providers are built again from the new
+  file. A pod whose entry, provider endpoint, secret and `scale_down` did not change keeps its
+  state (running, stopped, last use). A changed pod starts over, as at the gateway's start: taken
+  to run, its state read once when `scale_down` is enabled.
+- A pod the file no longer names is dropped (one line `pod_route_dropped` with the pod and the
+  model). The gateway never calls, stops or resumes it again; a request already calling it ends as
+  it would have.
+- At start the line `providers_read digest=<sha256>` names the SHA-256 of the file's bytes, and
+  each change taken is one line `providers_reloaded digest=<sha256>`.
+- A changed file that does not read, or that the parser refuses, keeps the routes of the last file
+  taken. One line `providers_refused digest=<sha256> error=<message>` (or `providers_unreadable
+  error=<message>`) names it, once for the same bytes.
+- The credential pool still reads the file at its start only: a provider added for its members
+  takes a restart of the pool.
 
 Not verified against Runpod (documentation only): the input of `podResume`, the status query
 `pod(input: {podId})`, the proxy URL form and the proxy's answers for a pod that does not run. No
