@@ -18,9 +18,18 @@ use sha2::{Digest, Sha256};
 use weft_bin::providers::Providers;
 use weft_platform::providers::{PlainHttp, Secret, SecretSource};
 use weft_server::http::Request;
-use weft_testkit::http_json;
 use weft_testkit::local_runtime_stub::LocalStub;
 use weft_testkit::TempDir;
+use weft_testkit::{http_json, model_gateway};
+
+/// How long one of `idle_seconds` and `resume_seconds` lasts in the gateways of these cases, in
+/// milliseconds (`model_gateway::SECOND_VARIABLE`; the product's is 1000,
+/// `story:test-step-timer-waits`).
+const SECOND_MS: &str = "250";
+
+/// How often the gateways of these cases read their providers file and check their pods, in
+/// milliseconds (`model_gateway::POD_TICK_VARIABLE`; the product's is 200).
+const POD_TICK_MS: &str = "50";
 
 use crate::model_gateway_host::{get, post, Program, GATEWAY, POOL};
 
@@ -284,7 +293,11 @@ impl Host {
                 "--providers",
                 &display(&providers),
             ]),
-            &[(RUNPOD_VARIABLE, RUNPOD_KEY)],
+            &[
+                (RUNPOD_VARIABLE, RUNPOD_KEY),
+                (model_gateway::SECOND_VARIABLE, SECOND_MS),
+                (model_gateway::POD_TICK_VARIABLE, POD_TICK_MS),
+            ],
             dir.path().join("gateway.log"),
         );
         Self {
@@ -358,8 +371,8 @@ fn a_pod_the_file_no_longer_names_is_never_called_and_the_next_request_goes_to_t
     assert_eq!(status, 200, "invoke: {answer}; log: {}", host.log());
     assert_eq!(answer["output"], "local:to b", "{answer}");
     assert_eq!(b.chat.calls().len(), 1, "the request went to B");
-    // More than one idle period of A passes: A is not stopped either.
-    std::thread::sleep(Duration::from_millis(1500));
+    // More than one idle period of A (1, a SECOND_MS here) passes: A is not stopped either.
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(a.chat.calls().len(), 1, "no second call reached A");
     assert_eq!(
         a.chat_while_down.load(Ordering::SeqCst),

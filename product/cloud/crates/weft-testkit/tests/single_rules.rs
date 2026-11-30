@@ -596,7 +596,9 @@ fn a_passing_exec_ready_check_makes_the_instance_ready_after_one_run() {
 }
 
 /// Acceptance 3, second case: with `false` and failure threshold 2 the instance runs but stays short
-/// of Ready: after two failed runs its health is `NotReady`, and it does not become Ready.
+/// of Ready: after two failed runs its health is `NotReady`, and it does not become Ready. The case
+/// waits one period between the two runs, 1 s: a check states `period_seconds` in whole seconds,
+/// so 1 s is the least it can state and the case needs that value (`story:test-step-timer-waits`).
 #[test]
 fn a_failing_exec_ready_check_keeps_the_instance_short_of_ready() {
     let dir = TempDir::new();
