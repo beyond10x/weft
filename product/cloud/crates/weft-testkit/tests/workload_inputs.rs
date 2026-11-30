@@ -6,8 +6,9 @@
 //! `node-facts` port of this file, and the in-memory `workloads` port of weft-platform. The
 //! agent's thread holds its session until the test process ends.
 //!
-//! - With a `workloads` port the replica is started through it: the stub's start record holds
-//!   the process's arguments and environment as the workload's document names them.
+//! - With an adapter of the `workloads` port for the replica's isolation, `Container`
+//!   (`story:node-workloads-by-isolation`), the replica is started through it: the stub's start
+//!   record holds the process's arguments and environment as the workload's document names them.
 //! - Without one the replica runs through the `exec` port, as a snippet does: the exec request
 //!   holds them.
 //! - A runtime that declares it delivers no environment (or no arguments,
@@ -126,7 +127,8 @@ fn report_path(name: &str) -> PathBuf {
 }
 
 /// Runs the node agent of `path`'s node against `host` in a thread of its own, through `node`
-/// and, when given, `workloads`.
+/// and, when given, `workloads` as its adapter of `Container`, the replica's isolation
+/// (`story:node-workloads-by-isolation`).
 fn start_agent(
     host: &ControlHost,
     path: &Path,
@@ -147,8 +149,18 @@ fn start_agent(
         report_path(name).to_string_lossy().into_owned(),
     ])
     .expect("the arguments parse");
-    let workloads = workloads.map(|stub| stub as &'static (dyn Workloads + Sync));
-    std::thread::spawn(move || weft_agent::agent::run_with(&options, node, node, workloads));
+    let adapters: Vec<(IsolationLevel, &'static (dyn Workloads + Sync))> = workloads
+        .map(|stub| {
+            (
+                IsolationLevel::Container,
+                stub as &'static (dyn Workloads + Sync),
+            )
+        })
+        .into_iter()
+        .collect();
+    std::thread::spawn(move || {
+        weft_agent::agent::run_by_isolation(&options, node, node, &adapters)
+    });
 }
 
 /// The identities the definitions made.

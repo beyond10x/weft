@@ -37,8 +37,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use weft_platform::node::{
-    CpuPriority, HostVolume, KillScope, Observation, PrestartStep, ProcessExit, ProcessLimits,
-    RestartMode, RestartRule, StopRule, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState,
+    CpuPriority, HostVolume, IsolationLevel, KillScope, Observation, PrestartStep, ProcessExit,
+    ProcessLimits, RestartMode, RestartRule, StopRule, WorkloadError, WorkloadKey, WorkloadSpec,
+    WorkloadState,
 };
 
 use super::checks::{self, Probe, ReadyCommand};
@@ -135,6 +136,9 @@ pub(super) struct Supervised {
     /// Its workload's identity: a new version of the same identity whose `upgrade` is `Reload`
     /// signals this process instead of starting one ([`super::reload`]).
     pub(super) identity: Option<String>,
+    /// The isolation level of the instance it was started for: its adapter of the `workloads`
+    /// port is the one of that level (`story:node-workloads-by-isolation`).
+    pub(super) isolation: Option<IsolationLevel>,
     /// Its `ready` checks of kind `Command`, and the stop flag of their probes once started.
     pub(super) checks: Vec<ReadyCommand>,
     pub(super) probing: Option<Arc<AtomicBool>>,
@@ -161,6 +165,7 @@ impl Supervised {
             process: key.process.clone(),
             follows: key.assignment.clone(),
             identity: run["identity"].as_str().map(str::to_owned),
+            isolation: super::level_of(instance),
             checks: checks::ready_commands(instance, &key.process),
             probing: None,
             key,
@@ -238,7 +243,7 @@ impl Follower<'_> {
                 continue;
             }
             self.probe(scope, &mut process);
-            let Some(workloads) = self.workloads else {
+            let Some(workloads) = self.adapter(process.isolation) else {
                 kept.push(process);
                 continue;
             };
@@ -282,7 +287,7 @@ impl Follower<'_> {
         crate::ports::observe(
             self.client,
             self.node_id,
-            self.workloads,
+            self.adapter(process.isolation),
             self.report,
             &process.key,
             &process.instance_id,
@@ -335,7 +340,7 @@ impl Follower<'_> {
         let Phase::Due(at) = process.phase else {
             return Ok(());
         };
-        let Some(workloads) = self.workloads else {
+        let Some(workloads) = self.adapter(process.isolation) else {
             return Ok(());
         };
         if Instant::now() < at {
@@ -412,7 +417,7 @@ impl Follower<'_> {
             probing.store(true, Ordering::SeqCst);
         }
         let end = match self
-            .workloads
+            .adapter(process.isolation)
             .map(|workloads| workloads.stop(&process.key, &process.stop))
         {
             Some(Ok(observation)) => observation.stopped,

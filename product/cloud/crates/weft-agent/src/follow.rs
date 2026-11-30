@@ -20,8 +20,9 @@
 //! 3. Each process through the `exec` port ([`Exec::run`]), on a thread of its own: `run` blocks
 //!    until the exec ends, and the passes over the work list go on meanwhile. The limits of a
 //!    process come from its instance ([`limits`]). A process of a `Service` replica goes through
-//!    the `workloads` port instead when the follower has one ([`Follower::workloads`],
-//!    `story:workload-environment-and-args`): [`Workloads::start`] under the key of its
+//!    the `workloads` port instead when the follower has an adapter of the instance's
+//!    `minimum_isolation` ([`Follower::workloads_at`], `story:workload-environment-and-args`,
+//!    `story:node-workloads-by-isolation`): [`Workloads::start`] under the key of its
 //!    assignment and process name, with the process's command and environment as its instance
 //!    names them, then [`Workloads::observe`] once a pass until it reads `running` (or `exited`:
 //!    it ran). A refused start, or a start that ends `failed`, `stopped` or `unknown`, is one
@@ -72,8 +73,8 @@
 //!
 //! An instance whose workload has package kind `Process` (`weft.workloads.NodeInstanceRuns`,
 //! read in a pass that takes an instance) is verified the same way and then runs through the
-//! `workloads` port as a `Service` replica does, never through the exec port (without a
-//! `workloads` port its start is refused `not-served`). Its specs add the workload's host user,
+//! `workloads` port as a `Service` replica does, never through the exec port (without an adapter
+//! of its level its start is refused `not-served`). Its specs add the workload's host user,
 //! stop, host directories (checked before the start, `story:slot-node-host-paths`) and the `Main`
 //! process's prestart steps; once a process ran, the agent holds it, restarts
 //! it by the workload's `restart` and stops it when its assignment is no longer held
@@ -85,6 +86,17 @@
 //! whose `upgrade` is `Reload` signals it instead of starting one (`follow::reload`); and the
 //! process's `ready` checks of kind `Command` run through the `exec` port once it runs
 //! (`follow::checks`).
+//!
+//! `story:node-workloads-by-isolation`: the follower holds one adapter of the `workloads` port
+//! per isolation level ([`Follower::workloads_at`]; [`Follower::workloads`] is the one of
+//! `None`, the host-process adapter), and each instance goes to the adapter of its
+//! `minimum_isolation`, never to another. An instance whose workload has package kind `Image`
+//! runs through that adapter as a `Service` replica does, its spec naming the image by the
+//! instance's `artifact_digest` (`WorkloadSpec::image`); without an adapter of its level it is
+//! one report line `{"instance_id": <id>, "refusal": "not-served", "field": "isolation"}` and is
+//! never run through another adapter or the `exec` port (cloudspec's isolation rule: default
+//! deny, no silent fallback). A `Service` replica of another package kind without an adapter of
+//! its level runs through the `exec` port, as a snippet does.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -142,8 +154,10 @@ pub struct Follower<'a> {
     client: &'a Client,
     node_id: &'a str,
     exec: &'a (dyn Exec + Sync),
-    /// The `workloads` port, which starts the processes of a `Service` replica when present.
-    workloads: Option<&'a (dyn Workloads + Sync)>,
+    /// The adapters of the `workloads` port, one per isolation level the node serves
+    /// (`story:node-workloads-by-isolation`): an instance starts through the one of its
+    /// `minimum_isolation` ([`Follower::adapter`]), never through another.
+    workloads: Vec<(IsolationLevel, &'a (dyn Workloads + Sync))>,
     report: &'a Mutex<Report>,
     /// The instances whose processes all ran and whose `RecordInstanceRunning` was not answered.
     unrecorded: Mutex<HashMap<String, Arc<Start>>>,
@@ -239,7 +253,7 @@ impl<'a> Follower<'a> {
             client,
             node_id,
             exec,
-            workloads: None,
+            workloads: Vec::new(),
             report,
             unrecorded: Mutex::new(HashMap::new()),
             unexited: Mutex::new(HashSet::new()),
@@ -281,13 +295,40 @@ impl<'a> Follower<'a> {
         self
     }
 
-    /// The same follower with the `workloads` port: the processes of a `Service` replica and of
-    /// a process workload start through it, every other process through the `exec` port. Without
-    /// it, the start of a process workload is refused `not-served`.
+    /// The same follower with `workloads` as its adapter of the `workloads` port for isolation
+    /// `None`, the host-process one ([`Follower::workloads_at`] with `None`).
     #[must_use]
-    pub fn workloads(mut self, workloads: &'a (dyn Workloads + Sync)) -> Self {
-        self.workloads = Some(workloads);
+    pub fn workloads(self, workloads: &'a (dyn Workloads + Sync)) -> Self {
+        self.workloads_at(IsolationLevel::None, workloads)
+    }
+
+    /// The same follower with `workloads` as its adapter of the `workloads` port for isolation
+    /// `level`, in place of one it held for that level (`story:node-workloads-by-isolation`). An
+    /// instance of that `minimum_isolation` starts through it when it is a `Service` replica, a
+    /// process workload or an image workload ([`Follower::start`]); an instance of a level with
+    /// no adapter is never started through another.
+    #[must_use]
+    pub fn workloads_at(
+        mut self,
+        level: IsolationLevel,
+        workloads: &'a (dyn Workloads + Sync),
+    ) -> Self {
+        self.workloads.retain(|(held, _)| *held != level);
+        self.workloads.push((level, workloads));
         self
+    }
+
+    /// The adapter of the `workloads` port for isolation `level`, when the follower holds one;
+    /// none for a level not named (default deny).
+    pub(crate) fn adapter(
+        &self,
+        level: Option<IsolationLevel>,
+    ) -> Option<&'a (dyn Workloads + Sync)> {
+        let level = level?;
+        self.workloads
+            .iter()
+            .find(|(held, _)| *held == level)
+            .map(|(_, workloads)| *workloads)
     }
 
     /// Follows the work list until the report file cannot be written. The starts run on threads
@@ -406,10 +447,21 @@ impl<'a> Follower<'a> {
         instance_id: String,
     ) -> Result<(), String> {
         let process_workload = supervise::is_process(run);
-        if process_workload || !instance["service_id"].is_null() {
-            if let Some(workloads) = self.workloads {
+        let image_workload = is_image(run);
+        if process_workload || image_workload || !instance["service_id"].is_null() {
+            if let Some(workloads) = self.adapter(level_of(instance)) {
                 return self.start_workloads(scope, pass, instance, run, instance_id, workloads);
             }
+        }
+        if image_workload {
+            // story:node-workloads-by-isolation: an image runs only through the adapter of its
+            // level, never through another one nor as an exec (default deny, no fallback).
+            self.write(|report| report.started(&instance_id, pass))?;
+            eprintln!(
+                "weft-agent: {instance_id} is an image workload at isolation {} and no workloads adapter of that level runs it",
+                instance["minimum_isolation"]
+            );
+            return self.write(|report| report.refused_on(&instance_id, "not-served", "isolation"));
         }
         if process_workload {
             // A process workload runs on the host as itself, never as an exec in a sandbox.
@@ -466,7 +518,7 @@ impl<'a> Follower<'a> {
         let files = crate::env_files::of_run(run);
         for (key, spec) in specs {
             // story:slot-node-single-rules: a new version of a running process may reload it.
-            if self.reloaded(workloads, &start, run, &key) {
+            if self.reloaded(workloads, spec.isolation, &start, run, &key) {
                 continue;
             }
             let start = Arc::clone(&start);
@@ -1010,9 +1062,11 @@ fn processes(instance: &Value) -> Vec<Process> {
 /// `follow::supervise`).
 fn workload_specs(instance: &Value, run: &Value) -> Vec<(WorkloadKey, WorkloadSpec)> {
     let assignment = instance["assignment_id"].as_str().unwrap_or_default();
-    let isolation = instance["minimum_isolation"]
+    let isolation = level_of(instance);
+    // story:node-workloads-by-isolation: an image workload's image, by the instance's digest.
+    let image = instance["artifact_digest"]
         .as_str()
-        .and_then(IsolationLevel::from_name);
+        .filter(|_| is_image(run));
     process_rows(instance)
         .iter()
         .map(|process| {
@@ -1021,12 +1075,29 @@ fn workload_specs(instance: &Value, run: &Value) -> Vec<(WorkloadKey, WorkloadSp
             if let Some(level) = isolation {
                 spec = spec.isolation(level);
             }
+            if let Some(digest) = image {
+                spec = spec.image(digest);
+            }
             for (name, value) in environment(process) {
                 spec = spec.env(name, value);
             }
             (key, supervise::run_spec(spec, process, run))
         })
         .collect()
+}
+
+/// The isolation level of an instance row, its `minimum_isolation`: the level whose adapter of
+/// the `workloads` port starts it; none for a name the agent does not know.
+pub(crate) fn level_of(instance: &Value) -> Option<IsolationLevel> {
+    instance["minimum_isolation"]
+        .as_str()
+        .and_then(IsolationLevel::from_name)
+}
+
+/// Whether the row of `weft.workloads.NodeInstanceRuns` names a workload of package kind `Image`
+/// (`story:node-workloads-by-isolation`).
+pub(crate) fn is_image(run: &Value) -> bool {
+    run["package_kind"] == "Image"
 }
 
 /// The `processes` of an instance row.

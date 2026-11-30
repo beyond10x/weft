@@ -45,6 +45,7 @@ mod storage_unit_deletes;
 mod substrate_restart;
 mod terminal_instance_end;
 mod workload_inputs;
+mod workloads_by_isolation;
 
 mod trivial {
     #[test]
