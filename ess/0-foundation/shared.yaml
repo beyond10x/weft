@@ -111,6 +111,10 @@ types:
   - name: weft.shared.LocalEndpointSessionId
     kind: newtype
     of: Uuid
+  # story:container-image-on-node-spec: one image by digest on one node (weft.node.NodeImage).
+  - name: weft.shared.NodeImageId
+    kind: newtype
+    of: Uuid
   # weft.edge (5-runtime/edge.yaml, design:components): the gateway's own records.
   - name: weft.shared.RouteBackendId
     kind: newtype
