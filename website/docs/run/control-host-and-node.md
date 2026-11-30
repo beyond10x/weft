@@ -138,14 +138,29 @@ secret claude-token-a version 3f0c2a5e-8f0b-4d43-9a57-2d1c6f8e4b10
 It creates the secret in the scope when it has none of that name, of kind `Platform` when the
 scope is the one marked as the platform's (`weft.scope.Scope.platform`, cloudspec 7cc0c24), else of
 kind `Scope`, and sends `weft.secrets.AddSecretVersion` with the value under the one key `value`;
-it prints the name and the version only.
+it prints the name and the version only. `--key <key>` puts the value under that key instead: the
+key a grant of the secret asks for. A grant of a cloudspec submission names the variable's name
+(cloudspec 48a2311), so the secret the gateway reads as `MODEL_CREDENTIAL_A` takes its value with
+`--key MODEL_CREDENTIAL_A`:
+
+```shell-session
+$ weft secret set model-credential-a --key MODEL_CREDENTIAL_A --control http://127.0.0.1:8080 --scope <scope_id>
+value of secret model-credential-a (not shown):
+secret model-credential-a version 7d2e9c41-0b6a-4f3e-8c15-5a9e2b7f0c36
+```
+
+A version without a key that an `Active` grant of the secret names is refused
+(`GrantedKeyMissing`), and an apply whose grant names a key the secret's latest version lacks is
+refused (`KeyNotInVersion`).
 A `Platform` secret lives only in the marked scope, and is granted only to a workload defined in
 that scope (`GranteeNotPlatformPart` otherwise). On the local weft,
-`tools/local-weft.sh secret <name>` prints this command with the address and scope filled in.
+`tools/local-weft.sh secret <name> [<key>]` prints this command with the address and scope filled
+in, and `--key <key>` when a key is given.
 
 A grant (`weft.secrets.GrantSecret`, mode `EnvVar`) delivers one key of a secret to the processes
-of one workload identity: the key `value` for a secret of one value (cloudspec e3d24e0). A version
-of several keys is refused `Unavailable` until weft delivers every key. When such an instance
+of one workload identity: the key its grant names, or the key `value` for a secret of one value
+(cloudspec e3d24e0). A version of several keys is refused `Unavailable` until weft delivers every
+key. When such an instance
 starts, the control host records one
 `weft.secrets.SecretDelivery` per grant and writes the values as `NAME=value` lines into the
 instance's first environment file, created with mode 0600; the node agent reads it as it starts the
@@ -597,8 +612,8 @@ mark `platform` and records as the account's scope.
    local-weft: provider claude: member claude-token-a.claude-haiku-5-5 (model claude-haiku-5-5, cap 4) added to the members of the pool
    local-weft: provider claude: member claude-token-b.claude-opus-5-5 (model claude-opus-5-5, cap 4) added to the members of the pool
    ...
-   local-weft: secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A
-   local-weft: secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B
+   local-weft: secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A, key MODEL_CREDENTIAL_A; enter its value with tools/local-weft.sh secret model-credential-a MODEL_CREDENTIAL_A
+   local-weft: secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B, key MODEL_CREDENTIAL_B; enter its value with tools/local-weft.sh secret model-credential-b MODEL_CREDENTIAL_B
    local-weft: member secret claude-token-a: no grant names it, so gateway does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)
    local-weft: member secret claude-token-b: ...
    ```
@@ -618,7 +633,19 @@ mark `platform` and records as the account's scope.
    secret runpod-api-key version 3f0c2a5e-8f0b-4d43-9a57-2d1c6f8e4b10
    ```
 
-   Do the same for `claude-token-a`, `claude-token-b` and `model-credential-a`. The stub
+   Do the same for `claude-token-a` and `claude-token-b`. A secret the submission grants takes
+   its value under the key its grant asks for, which the apply prints on the grant's line: give
+   that key as the second argument, and the command carries `--key`:
+
+   ```shell-session
+   $ tools/local-weft.sh secret model-credential-a MODEL_CREDENTIAL_A
+   local-weft: enter the value of model-credential-a under the key MODEL_CREDENTIAL_A with (it reads standard input; a terminal does not echo):
+   ~/.local/state/weft-local/bin/weft secret set model-credential-a --key MODEL_CREDENTIAL_A --control http://127.0.0.1:7480 --scope <scope_id>
+   ...
+   ```
+
+   Without the key the command sends the value under `value`, which the control host refuses
+   (`GrantedKeyMissing`) and adds no version: the grant asks for `MODEL_CREDENTIAL_A`. The stub
    provider takes any value for `model-credential-a`. The path of `bin/weft` is in the state
    directory, `WEFT_LOCAL_DIR`, and `<scope_id>` is the scope of `tenant.env`, the platform's;
    `secret` prints both filled in. The control host reads the providers' secrets there at once.

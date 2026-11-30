@@ -182,7 +182,11 @@ scope.
    "grant_id"}`, its `key` the one the `SecretGranted` event names. The
    secret is the `Active` secret of that name in the plan's scope, of kind `Platform` when the
    scope is the one marked as the platform's, else of kind `Scope`. An `Active` grant of the same
-   secret, key, identity and target is kept, so a second apply of the same file grants nothing new. While a
+   secret, key, identity and target is kept, so a second apply of the same file grants nothing new.
+   The value of such a secret is entered under the key its grant names, with
+   `weft secret set <name> --key <key>`: for the golden `model-gateway-host-secrets`,
+   `weft secret set model-credential-a --key MODEL_CREDENTIAL_A`. Without `--key` the value goes
+   under `value` ([Secrets](control-host-and-node.md#secrets)). While a
    release of the environment still applies, `StartRelease` refuses (`ReleaseInProgress`) and
    nothing is retired.
 5. **Run.** For a snippet part, the first step submits its Job. The scheduler places the Job's

@@ -23,9 +23,10 @@
 //! - [`StoreSecrets`]: the registry's [`SecretSource`] over the store, by a secret's name among the
 //!   `Platform` secrets of the open scope marked as the platform's ([`platform_scope`], cloudspec
 //!   7cc0c24): the newest `Enabled` version of the `Active` secret of that name.
-//! - [`cli`]: `weft secret set <name> --control <url> --scope <scope_id>` reads a value from
-//!   standard input (no echo on a terminal), creates the secret in the scope when it has none of
-//!   that name, sends `weft.secrets.AddSecretVersion` and prints the name and the version only.
+//! - [`cli`]: `weft secret set <name> [--key <key>] --control <url> --scope <scope_id>` reads a
+//!   value from standard input (no echo on a terminal), creates the secret in the scope when it has
+//!   none of that name, sends `weft.secrets.AddSecretVersion` with the value under `<key>` (`value`
+//!   without `--key`) and prints the name and the version only.
 //!
 //! No value is written to a log line, an event, a row, an answer or standard output.
 
@@ -379,27 +380,30 @@ impl SecretSource for StoreSecrets {
 
 /// The usage line of [`cli`].
 pub const USAGE: &str =
-    "usage: weft secret set <name> --control <http://host:port> --scope <scope_id>";
+    "usage: weft secret set <name> [--key <key>] --control <http://host:port> --scope <scope_id>";
 
 /// How long one request of [`cli`] waits.
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `weft secret set <name> --control <url> --scope <scope_id>` (`args` after `secret`): reads the
-/// value from standard input, without echo when it is a terminal (one line), else to its end less
-/// one trailing line break; creates the secret (backend [`BACKEND`]) when the scope has none of
-/// that name, of kind `Platform` when the `Scopes` view marks the scope as the platform's (cloudspec
-/// 7cc0c24, `story:platform-secret`: a provider's token or a model credential), else of kind
-/// `Scope`; sends `weft.secrets.AddSecretVersion` as `weft.actors.AccountAdmin` of
-/// the scope, the value under the one key `value`. Answers the line to print:
-/// `secret <name> version <version_id>`.
+/// `weft secret set <name> [--key <key>] --control <url> --scope <scope_id>` (`args` after
+/// `secret`): reads the value from standard input, without echo when it is a terminal (one line),
+/// else to its end less one trailing line break; creates the secret (backend [`BACKEND`]) when the
+/// scope has none of that name, of kind `Platform` when the `Scopes` view marks the scope as the
+/// platform's (cloudspec 7cc0c24, `story:platform-secret`: a provider's token or a model
+/// credential), else of kind `Scope`; sends `weft.secrets.AddSecretVersion` as
+/// `weft.actors.AccountAdmin` of the scope, the value under the one key `<key>`, `value` without
+/// `--key` (`story:secret-set-key`: from cloudspec 48a2311 a grant names the key its variable
+/// reads, such as `MODEL_CREDENTIAL_A`, and a version must hold every key an `Active` grant of the
+/// secret names). Answers the line to print: `secret <name> version <version_id>`.
 ///
 /// # Errors
 ///
 /// Arguments that do not read, an empty value, no backend [`BACKEND`], or a request the control
 /// host refuses; the message names the step and the refusal, never the value.
 pub fn cli(args: &[String]) -> Result<String, String> {
-    let (name, control, scope) = match args {
+    let (name, key, control, scope) = match args {
         [set, name, rest @ ..] if set == "set" => {
+            let mut key = None;
             let mut control = None;
             let mut scope = None;
             let mut words = rest.iter();
@@ -408,6 +412,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
                     .next()
                     .ok_or_else(|| format!("{word} needs a value"))?;
                 match word.as_str() {
+                    "--key" => key = Some(value.clone()),
                     "--control" => control = Some(value.trim_end_matches('/').to_owned()),
                     "--scope" => scope = Some(value.clone()),
                     other => return Err(format!("unknown argument {other}")),
@@ -415,6 +420,7 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             }
             (
                 name.clone(),
+                key.unwrap_or_else(|| "value".to_owned()),
                 control.ok_or("--control <url> is required")?,
                 scope.ok_or("--scope <scope_id> is required")?,
             )
@@ -463,11 +469,12 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             published(&created, "secret_id")
         }
     };
-    // A secret of one value holds it under the key `value` (cloudspec e3d24e0, D-sec1 = B).
+    // A secret of one value holds it under the key `value` (cloudspec e3d24e0, D-sec1 = B), or
+    // under the key `--key` names: the one a grant of it asks for (cloudspec 48a2311).
     let body = json!({
         "secret_id": secret_id,
         "scope_id": scope,
-        "keys": ["value"],
+        "keys": [key],
         "values": [value.reveal_for_delivery()],
     });
     let added = client.command("AddSecretVersion", &body)?;
