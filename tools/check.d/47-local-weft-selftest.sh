@@ -25,9 +25,12 @@
 # committed providers file names Runpod by its key's secret runpod-api-key and Claude's two members
 # by their secrets, each serving claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5, and up
 # gives the providers file to the control host: deploy/local/providers.local.json when it exists
-# (ignored by git), else the committed one (story claude-provider-via-cli; on a copy of the script
-# in a fixture tree). The other cases read the fixture providers file of WEFT_LOCAL_PROVIDERS, so
-# a local file of this checkout changes none of them. The script names the local node workstation and
+# (ignored by git), else the state directory's providers.json when there is one, else the
+# committed one (stories claude-provider-via-cli and local-weft-providers-source; on a copy of the
+# script in a fixture tree), each named with the reason it was taken; apply without
+# WEFT_LOCAL_PROVIDERS and without a local file keeps the state's providers.json, and with
+# WEFT_LOCAL_PROVIDERS takes that file. The other cases read the fixture providers file of
+# WEFT_LOCAL_PROVIDERS, so a local file of this checkout changes none of them. The script names the local node workstation and
 # applies the architecture as it is, writing no copy placed on another node; it skips a second
 # apply of the same file only while the environment's newest release runs it, and prints each
 # workload a replacing apply retired. Then, with the curl stub answering from fixture files
@@ -540,6 +543,58 @@ lacks "an apply with no pod named" "RUNPOD_API_KEY" "$(cat "$state/apply/model-g
 [ "$(sent CreateSecret)" = 0 ] || { echo "FAIL: the apply with no pod named sent CreateSecret"; fail=1; }
 local_providers=$fx/providers.json
 
+# story local-weft-providers-source: apply of a copy of the script in a fixture tree that has no
+# deploy/local/providers.local.json, run without WEFT_LOCAL_PROVIDERS, keeps the state directory's
+# providers.json (here one whose runpod entry names a pod) instead of copying the committed example
+# over it, and says so; with WEFT_LOCAL_PROVIDERS set, that file is taken (over a local file) and
+# named with the reason.
+atree=$fx/tree-apply
+mkdir -p "$atree/tools" "$atree/deploy/local"
+cp "$script" "$atree/tools/local-weft.sh"
+cp "$root/Taskfile.yml" "$atree/Taskfile.yml"
+cp "$root/$binding" "$root/$members" "$atree/deploy/local/"
+printf '%s\n' '[{"name": "the-committed-example"}]' > "$atree/deploy/local/providers.json"
+# apply_tree <case> <want exit> [<providers file>]: apply of the copy, from the copy, with
+# WEFT_LOCAL_PROVIDERS only when the third argument names it; the state's providers.json in $kept.
+apply_tree() {
+  name=$1 want=$2
+  cases=$((cases + 1))
+  (cd "$atree" && unset WEFT_LOCAL_PROVIDERS &&
+    if [ $# -ge 3 ]; then WEFT_LOCAL_PROVIDERS=$3 && export WEFT_LOCAL_PROVIDERS; fi &&
+    PATH="$path" WEFT_LOCAL_DIR="$state" WEFT_LOCAL_PORT="$port" OLLAMA_MODELS="$store" \
+      "$atree/tools/local-weft.sh" apply "$architecture" "$binding") > "$fx/out" 2> "$fx/err"
+  code=$?
+  out=$(cat "$fx/out")
+  err=$(cat "$fx/err")
+  kept=$(jq -c . "$state/providers.json" 2> /dev/null)
+  if [ "$code" != "$want" ]; then
+    echo "FAIL: $name: exit $code, want $want"
+    echo "  stdout: $out"
+    echo "  stderr: $err"
+    fail=1
+    return 1
+  fi
+}
+cp "$fx/providers-pods.json" "$state/providers.json"
+: > "$fx/calls"
+apply_tree "an apply with no providers source keeps the state's file" 0 && {
+  has "an apply with no providers source keeps the state's file" \
+    "providers: $state/providers.json kept: no WEFT_LOCAL_PROVIDERS and no $atree/deploy/local/providers.local.json" "$out"
+  lacks "an apply with no providers source keeps the state's file" "$atree/deploy/local/providers.json" "$out"
+  has "an apply with no providers source keeps the state's file" \
+    "secret runpod-api-key: the submission grants it to gateway as RUNPOD_API_KEY" "$out"
+}
+[ "$kept" = "$(jq -c . "$fx/providers-pods.json")" ] ||
+  { echo "FAIL: an apply with no providers source keeps the state's file: the state's providers.json is now $kept"; fail=1; }
+printf '%s\n' '[{"name": "the-local-file"}]' > "$atree/deploy/local/providers.local.json"
+: > "$fx/calls"
+apply_tree "an apply with WEFT_LOCAL_PROVIDERS takes that file" 0 "$fx/providers-no-pods.json" &&
+  has "an apply with WEFT_LOCAL_PROVIDERS takes that file" \
+    "providers: $fx/providers-no-pods.json (WEFT_LOCAL_PROVIDERS) copied to $state/providers.json" "$out"
+[ "$kept" = "$(jq -c . "$fx/providers-no-pods.json")" ] ||
+  { echo "FAIL: an apply with WEFT_LOCAL_PROVIDERS takes that file: the state's providers.json is now $kept"; fail=1; }
+rm -f "$atree/deploy/local/providers.local.json"
+
 # story selftest-stub-checks-digests: the control host refuses a submission whose
 # digests.architecture or digests.binding is not that member's digest, 422 DigestMismatch, and so
 # does the stub. A member changed after cloudspec wrote the submission, its digest left as it was,
@@ -588,13 +643,22 @@ up_tree() {
     { echo "FAIL: $1: up exited $?: $(cat "$fx/err")"; fail=1; }
   copied=$(cat "$state/providers.json" 2> /dev/null)
 }
+# The committed example only into a state directory that has no providers.json yet (story
+# local-weft-providers-source).
+rm -f "$state/providers.json"
 up_tree "up without a local providers file"
 has "up without a local providers file" "the-committed-example" "$copied"
-has "up without a local providers file" "providers: $tree/deploy/local/providers.json" "$(cat "$fx/out")"
+has "up without a local providers file" \
+  "providers: $tree/deploy/local/providers.json (the committed example: no WEFT_LOCAL_PROVIDERS, no $tree/deploy/local/providers.local.json and no $state/providers.json yet) copied to $state/providers.json" "$(cat "$fx/out")"
 printf '%s\n' '[{"name": "the-local-file"}]' > "$tree/deploy/local/providers.local.json"
 up_tree "up with a local providers file"
 has "up with a local providers file" "the-local-file" "$copied"
-has "up with a local providers file" "providers: $tree/deploy/local/providers.local.json" "$(cat "$fx/out")"
+has "up with a local providers file" \
+  "providers: $tree/deploy/local/providers.local.json (it exists) copied to $state/providers.json" "$(cat "$fx/out")"
+rm -f "$tree/deploy/local/providers.local.json"
+up_tree "up with no providers source keeps the state's file"
+has "up with no providers source keeps the state's file" "the-local-file" "$copied"
+has "up with no providers source keeps the state's file" "providers: $state/providers.json kept" "$(cat "$fx/out")"
 grep -qx '/deploy/local/providers.local.json' "$root/.gitignore" ||
   { echo "FAIL: .gitignore does not name /deploy/local/providers.local.json"; fail=1; }
 # Those two ups found the catalog seeded (the answers above the up cases): neither registered nor

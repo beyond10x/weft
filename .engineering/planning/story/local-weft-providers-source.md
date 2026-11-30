@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:local-weft-providers-source
 kind: story
-status: draft
+status: active
 title: local-weft apply keeps the state's providers file instead of copying the example over it
 relations:
 - serves: vision:weft
@@ -11,7 +11,10 @@ scope:
   path: tools/check.d/47-local-weft-selftest.sh
 - confidence: cited
   path: tools/local-weft.sh
-revision: 2
+revision: 4
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T13:25:51Z", actor: "human:operator", revision: 3}
+- {from: "proposed", to: "active", at: "2026-11-30T13:25:51Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Found
 
