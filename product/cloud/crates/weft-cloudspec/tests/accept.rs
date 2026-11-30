@@ -51,7 +51,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     let s = accepted("workstation");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef"
+        "sha256:22e99e8f9a07d4202795e5046fc0a7052ac53235ad921cd3a808b6055fb57da1"
     );
     assert_eq!(
         s.binding_digest(),
@@ -109,7 +109,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     assert_eq!(unbound, ["parts.gateway.needs[0]"]);
     assert_eq!(
         s.source_digest(),
-        "sha256:0bef057ea7b15db7b85700e1eb6d023e5ee1b776fda3a7b89d6a4b763f2923dc"
+        "sha256:f93c1d8441646d6b1a3a9d3910d43e7915d9c0005bc9a776637f61082d3afcfb"
     );
 }
 
@@ -341,7 +341,7 @@ fn workload_config_is_accepted_with_11_refused_in_the_weft_step() {
     let s = accepted("workload-config");
     assert_eq!(
         s.architecture_digest(),
-        "sha256:d62e3ba9dd5594eccee8abcbc8c1b933850d8185e0ce4215d4871cedd96abff5"
+        "sha256:15cf937b4d6ea27351c56a9fac0dc9f4fe504e53cc6e1f042e28a6ffb87af0fa"
     );
     assert_eq!(s.binding_digest(), NO_BINDING);
     assert_eq!(s.binding(), None);
@@ -373,7 +373,7 @@ fn workload_config_is_accepted_with_11_refused_in_the_weft_step() {
     assert_inside_refused_parts(&s);
     assert_eq!(
         s.source_digest(),
-        "sha256:a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821"
+        "sha256:3861ac6ec960e2cafa58f73ee6e2d6e64819a599b63c32d8e9a961d30b1ee0d0"
     );
 }
 

@@ -12,8 +12,9 @@
 //! followed by its `args`
 //! (`story:cloudspec-apply-args`). Every part, link and border entry is read as the submission's
 //! coverage maps it: what the coverage marks `refused` (`parts.<key>`, `parts.<key>.volumes[0]`,
-//! `parts.<key>.ports[0]`, `links[4]`, `border.<part>`, ...) is neither checked nor applied
-//! ([`Refused`]). In one unit ([`Host::unit`]):
+//! `parts.<key>.ports[0]`, `links[4]`, `border.<part>`, ...) or `not_expressed` (cloudspec c1b38be:
+//! not expressed yet, no refusal) is neither checked nor applied ([`LeftOut`]). In one unit
+//! ([`Host::unit`]):
 //!
 //! - the plan must name a source, else `422` `{"refusal": "PlanNotFromCloudspec"}` and no
 //!   command runs (a plan the caller's scope does not hold is left to `ApplyPlan`'s refusal);
@@ -89,8 +90,10 @@
 //! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
 //! "links": [...], "border": [...], "claims": [...],
 //! "grants": [{"part", "secret", "key", "target", "grant_id"}], "retired": [{"workload_id", "component"}],
-//! "stopped": [<instance_id>]}`. A release of the environment that still applies makes
-//! `StartRelease` refuse (`release-in-progress`), so nothing is retired then.
+//! "stopped": [<instance_id>], "not_expressed": [{"step", "object", "reason", "gap"?}]}`: each
+//! coverage entry the apply left out as `not_expressed` ([`not_expressed`]). A release of the
+//! environment that still applies makes `StartRelease` refuse (`release-in-progress`), so nothing
+//! is retired then.
 //! Steps after position 1 stay `Pending` here; the ReleaseController starts each once the steps
 //! before it succeeded, with the workload its row records (`weft_controllers::release`).
 
@@ -464,6 +467,7 @@ fn roll_out(
             "grants": granted,
             "retired": retired,
             "stopped": stopped,
+            "not_expressed": not_expressed(submission),
         })
         .to_string(),
     ))
@@ -762,10 +766,10 @@ fn link_name(link: &Value) -> String {
 }
 
 /// The links of `submission`'s architecture, in its order, as its coverage maps them
-/// ([`Refused::applied`]): a link it marks `refused` (`links[<n>]`) is left out, so it is
+/// ([`LeftOut::applied`]): a link it marks `refused` (`links[<n>]`) is left out, so it is
 /// neither checked for a carrier nor recorded.
 fn links(submission: &Submission) -> Vec<Value> {
-    let refused = Refused::of(submission);
+    let refused = LeftOut::of(submission);
     submission
         .architecture()
         .get("links")
@@ -782,7 +786,7 @@ fn links(submission: &Submission) -> Vec<Value> {
 /// refused `parts.<key>.ports[<n>]` is not served); none for any other part (an actor serves
 /// nothing).
 fn served(submission: &Submission, key: &str) -> Vec<Value> {
-    Refused::of(submission)
+    LeftOut::of(submission)
         .part(submission, key)
         .filter(weft_cloudspec::is_workload)
         .and_then(|part| part.get("ports").and_then(Value::as_array).cloned())
@@ -1052,7 +1056,7 @@ fn record_border(
     formation_id: &str,
     scope_id: &str,
 ) -> Result<Vec<String>, Response> {
-    let refused = Refused::of(submission);
+    let refused = LeftOut::of(submission);
     let names: Vec<String> = submission
         .architecture()
         .get("border")
@@ -1325,38 +1329,81 @@ fn source_file(ports: &Ports, plan: &PlanSnapshot) -> Result<Submission, Respons
     Submission::read(&bytes).map_err(|_| unreadable())
 }
 
-/// What the coverage of a submission marks `refused` (`story:cloudspec-apply-args`): the `object`
-/// of each entry with status `refused`, the path of a construct of the architecture, such as
-/// `parts.<key>`, `parts.<key>.volumes[0]`, `parts.<key>.ports[0]`,
-/// `parts.<key>.environment.<NAME>`, `links[4]` or `border.<part>`. The apply applies none of
-/// them: it reads every part and link through [`Refused::applied`] and every border entry through
-/// [`Refused::contains`].
-struct Refused(BTreeSet<String>);
+/// The coverage statuses whose objects the apply leaves out: `refused` (`story:cloudspec-apply-args`)
+/// and `not_expressed` (cloudspec c1b38be, `story:cloudspec-pin-a8e1de6`: an object cloudspec does
+/// not express yet, left out of what the step writes while the run goes on; no refusal, and listed
+/// in the apply's answer by [`not_expressed`]).
+const LEFT_OUT: [&str; 2] = ["refused", "not_expressed"];
 
-impl Refused {
-    fn of(submission: &Submission) -> Self {
-        Refused(
-            submission
-                .coverage()
-                .get("steps")
+/// The entries of every step of `submission`'s coverage, each with the name of its step, in the
+/// coverage's order.
+fn coverage_entries(submission: &Submission) -> impl Iterator<Item = (&str, &Value)> {
+    submission
+        .coverage()
+        .get("steps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .flat_map(|step| {
+            let name = step.get("step").and_then(Value::as_str).unwrap_or_default();
+            step.get("entries")
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|step| step.get("entries").and_then(Value::as_array))
-                .flatten()
-                .filter(|entry| entry.get("status").and_then(Value::as_str) == Some("refused"))
-                .filter_map(|entry| entry.get("object").and_then(Value::as_str))
+                .map(move |entry| (name, entry))
+        })
+}
+
+/// The apply's `not_expressed`: each coverage entry of status `not_expressed`, of every step in
+/// the coverage's order, as `{"step", "object", "reason", "gap"}` (`gap` only when the entry names
+/// one). The apply leaves each out ([`LeftOut`]) and goes on: none is a refusal.
+fn not_expressed(submission: &Submission) -> Vec<Value> {
+    coverage_entries(submission)
+        .filter(|(_, entry)| entry.get("status").and_then(Value::as_str) == Some("not_expressed"))
+        .map(|(step, entry)| {
+            let mut listed = json!({
+                "step": step,
+                "object": entry.get("object").cloned().unwrap_or(Value::Null),
+                "reason": entry.get("reason").cloned().unwrap_or(Value::Null),
+            });
+            if let Some(gap) = entry.get("gap") {
+                listed["gap"] = gap.clone();
+            }
+            listed
+        })
+        .collect()
+}
+
+/// What the coverage of a submission leaves out: the `object` of each entry with a status of
+/// [`LEFT_OUT`], `refused` or `not_expressed`, the path of a construct of the architecture, such
+/// as `parts.<key>`, `parts.<key>.volumes[0]`, `parts.<key>.ports[0]`,
+/// `parts.<key>.environment.<NAME>`, `links[4]` or `border.<part>`. The apply applies none of
+/// them: it reads every part and link through [`LeftOut::applied`] and every border entry through
+/// [`LeftOut::contains`].
+struct LeftOut(BTreeSet<String>);
+
+impl LeftOut {
+    fn of(submission: &Submission) -> Self {
+        LeftOut(
+            coverage_entries(submission)
+                .filter(|(_, entry)| {
+                    entry
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .is_some_and(|status| LEFT_OUT.contains(&status))
+                })
+                .filter_map(|(_, entry)| entry.get("object").and_then(Value::as_str))
                 .map(str::to_owned)
                 .collect(),
         )
     }
 
-    /// Whether the coverage refuses `path`.
+    /// Whether the coverage leaves `path` out.
     fn contains(&self, path: &str) -> bool {
         self.0.contains(path)
     }
 
-    /// `value`, found at `path`, without what the coverage refuses: `None` when it refuses
+    /// `value`, found at `path`, without what the coverage leaves out: `None` when it leaves out
     /// `path` itself; else each member `name` of an object (path `<path>.<name>`) and each
     /// element `n` of a list (path `<path>[<n>]`, `n` its place in the submission) is kept as
     /// this answers for it, and a list that loses all its elements so is dropped from its
@@ -1388,7 +1435,7 @@ impl Refused {
         })
     }
 
-    /// The part `key` of `submission` as [`Refused::applied`] answers for `parts.<key>`.
+    /// The part `key` of `submission` as [`LeftOut::applied`] answers for `parts.<key>`.
     fn part(&self, submission: &Submission, key: &str) -> Option<Value> {
         let part = submission.architecture().get("parts")?.get(key)?;
         self.applied(&format!("parts.{key}"), part)
@@ -1396,10 +1443,10 @@ impl Refused {
 }
 
 /// The parts of `profile`'s kind in `submission`, by key, as its coverage maps them
-/// ([`Refused::applied`]): a part it marks `refused` (`parts.<key>`) is left out, and so is
+/// ([`LeftOut::applied`]): a part it marks `refused` (`parts.<key>`) is left out, and so is
 /// whatever it refuses inside a part it maps (`parts.<key>.volumes[0]`, ...).
 fn parts(submission: &Submission, profile: &Profile) -> Vec<(String, Value)> {
-    let refused = Refused::of(submission);
+    let refused = LeftOut::of(submission);
     let mut parts: Vec<(String, Value)> = submission
         .architecture()
         .get("parts")
@@ -1468,7 +1515,7 @@ fn parities(submission: &Submission) -> Vec<Value> {
     let Some(parity) = submission.architecture().get("parity") else {
         return Vec::new();
     };
-    match Refused::of(submission).applied("parity", parity) {
+    match LeftOut::of(submission).applied("parity", parity) {
         Some(Value::Array(list)) => list,
         Some(object @ Value::Object(_)) => vec![object],
         _ => Vec::new(),

@@ -169,6 +169,7 @@ fn scope_before_the_mark(name: &str) -> (ScopeId, Row) {
             name: name.to_owned(),
             placement: None,
             platform: Some(false),
+            tolerations: None,
         },
     });
     (scope_id, row)

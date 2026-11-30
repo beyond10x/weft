@@ -253,14 +253,13 @@
         "kind": "agent",
         "package": {
           "agent": {
-            "digest": "sha256:d8c0e5fc773801390e7d63d84585821ee37748788f2c44c3f77df1517331f04a",
+            "digest": "sha256:da4414f1409aae00b0f343b92a946f7b50189738de0aa08684cace0636a1809e",
             "document": {
               "agent": {
                 "brief": "You act for the owner. Take each prompt, order coding agents to do the work, answer their questions, and ask the owner only what you cannot decide.",
                 "id": "operator",
                 "name": "Operator"
               },
-              "format": "loom.agent/1",
               "model": {
                 "roles": [
                   {
@@ -345,14 +344,13 @@
         "network": "isolated",
         "package": {
           "agent": {
-            "digest": "sha256:f07e1a0c10934468d5ba578a33346e221576eea5adba211e0d0da8cd5d0704fd",
+            "digest": "sha256:59405bbbf80a46ff5bab4c1d31a03ac257db14d1d46d4b30a87645a3ffbc48d2",
             "document": {
               "agent": {
                 "brief": "You take one task, change the code in your own workspace, build and test it, and propose the change. Ask when the task is unclear.",
                 "id": "coder",
                 "name": "Coding agent"
               },
-              "format": "loom.agent/1",
               "model": {
                 "roles": [
                   {
@@ -1157,13 +1155,13 @@
           },
           {
             "note": "the agent document of the agent workload operator, delivered by digest",
-            "object": "agents.sha256:d8c0e5fc773801390e7d63d84585821ee37748788f2c44c3f77df1517331f04a",
+            "object": "agents.sha256:da4414f1409aae00b0f343b92a946f7b50189738de0aa08684cace0636a1809e",
             "status": "mapped",
             "to": "parts.operator.package.agent"
           },
           {
             "note": "the agent document of the agent workload worker, delivered by digest",
-            "object": "agents.sha256:f07e1a0c10934468d5ba578a33346e221576eea5adba211e0d0da8cd5d0704fd",
+            "object": "agents.sha256:59405bbbf80a46ff5bab4c1d31a03ac257db14d1d46d4b30a87645a3ffbc48d2",
             "status": "mapped",
             "to": "parts.worker.package.agent"
           }
@@ -1385,7 +1383,7 @@
           }
         ],
         "source": {
-          "digest": "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef",
+          "digest": "sha256:22e99e8f9a07d4202795e5046fc0a7052ac53235ad921cd3a808b6055fb57da1",
           "format": "cloudspec-architecture/2"
         },
         "status": "refused",
@@ -1394,7 +1392,7 @@
     ]
   },
   "digests": {
-    "architecture": "sha256:232ac5a6d11b638a4022606b1afd0b5394f79a9a0bea8d9893ee29a85ad0a0ef",
+    "architecture": "sha256:22e99e8f9a07d4202795e5046fc0a7052ac53235ad921cd3a808b6055fb57da1",
     "binding": "sha256:975ed79dba0dfc05d83f4681faf90a15aad653a2ef4dc0b329033af751485e5f"
   },
   "format": "cloudspec-weft-submission/1"

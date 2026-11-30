@@ -386,6 +386,10 @@ types:
   # the placement of its scope (weft.scope.Placement): the processor's instruction set and the
   # node pool of layer 2 by name. A pool is one the scope allows: none on a scope placed on a
   # host, the scope's own on a scope placed on a pool.
+  # story:workload-node-separation: `apart` names classes of workloads, each a plain name (1 to 57
+  # lower-case letters, digits and `-`, a letter or a digit at either end): no two instances of
+  # workloads that share a class run on one node, two instances of one such workload included.
+  # Absent (every row stored before the field): the workload shares its nodes with any other.
   - name: weft.workloads.NodeRequirement
     kind: struct
     fields:
@@ -393,6 +397,8 @@ types:
         type: Optional<weft.shared.CpuArch>
       - name: pool
         type: Optional<String>
+      - name: apart
+        type: Optional<List<String>>
 
   # story:node-pools-in-architecture: a taint of a node pool (weft.infrastructure.Taint) a
   # workload runs despite: the taint of `key`, of `value` (absent: any value) and of `effect`
