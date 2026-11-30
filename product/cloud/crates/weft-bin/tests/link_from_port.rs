@@ -44,6 +44,7 @@ fn world() -> (Ports, ScopeId, FormationId, ComponentId, ComponentId) {
                 zones: Vec::new(),
                 parity: Vec::new(),
                 journeys: Vec::new(),
+                tiers_strict: None,
             },
         },
     );

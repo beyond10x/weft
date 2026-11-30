@@ -66,6 +66,7 @@ impl CreateFormationBehavior for Ports {
                     zones: input.zones,
                     parity: input.parity,
                     journeys: input.journeys,
+                    tiers_strict: None,
                 },
             },
         );

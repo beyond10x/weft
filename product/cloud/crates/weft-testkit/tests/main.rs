@@ -6,6 +6,7 @@ mod claude_cli;
 mod cloudspec_apply;
 mod cloudspec_apply_args;
 mod cloudspec_goldens;
+mod cloudspec_not_expressed;
 mod cloudspec_snippet;
 mod cloudspec_submit;
 mod failed_instance_release;

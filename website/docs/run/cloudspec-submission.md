@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/48a23113e00c109473f4fef97bd6482abf96da48/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/a8e1de69de99c7dec63e33895fe4a76204775903/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -62,6 +62,11 @@ cloudspec binary. It runs these checks in this order and answers the first refus
 
 The reader does not judge the coverage. A file whose coverage refuses objects is accepted. The
 apply route skips the parts it refuses ([how a submission runs](#how-a-submission-runs)).
+
+From cloudspec `a8e1de6` a coverage entry can also have the status `not_expressed`, with a
+`reason` and, when one is known, a `gap`: the source holds the object and cloudspec does not
+express it yet. It is not a refusal. The apply leaves the object out, applies the rest, and lists
+the entry in its answer under `not_expressed`.
 
 ## What weft refuses
 
@@ -103,7 +108,7 @@ binding names its player in `needs.<contract>.<name>.engine`, a built-in service
 refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/48a23113e00c109473f4fef97bd6482abf96da48/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/a8e1de69de99c7dec63e33895fe4a76204775903/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -113,7 +118,7 @@ exits 1 and still writes the file.
 holds seven submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `48a2311`, which writes `cloudspec-architecture/2`. That commit
+`CLOUDSPEC_REV` are at cloudspec `a8e1de6`, which writes `cloudspec-architecture/2`. That commit
 also writes `managed.submission.json`, a gateway part that needs the credential pool as the managed
 offering `weft.credential-pool`; weft does not copy it yet.
 
@@ -173,7 +178,10 @@ scope.
    `border` parts on the border, and declares each egress destination `<host>:<port>` as an
    `egress` claim of its part. Then it starts the release and its first step. It answers `202`
    `{"outcome": "applied", "release_id", "parts": [...], "links": [...], "border": [...],
-   "claims": [...], "grants": [...], "retired": [{"workload_id", "component"}], "stopped": [...]}`.
+   "claims": [...], "grants": [...], "retired": [{"workload_id", "component"}], "stopped": [...],
+   "not_expressed": [{"step", "object", "reason", "gap"}]}`. `not_expressed` lists each coverage
+   entry of that status, of every step in the coverage's order; `gap` is there only when the entry
+   names one. What such an entry names is applied nowhere, like what the coverage refuses.
    Each grant a part of the submission carries (`grants: [{secret, key, mode, target, pin}]`, cloudspec
    7cc0c24) is sent as `weft.secrets.GrantSecret` of that secret to the part's workload identity,
    of the key the grant names (cloudspec 48a2311: the key of the secret the variable names, else

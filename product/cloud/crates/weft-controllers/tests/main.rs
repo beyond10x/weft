@@ -4186,6 +4186,7 @@ mod open_scope {
             name: name.to_owned(),
             placement,
             platform: false,
+            tolerations: None,
         };
         outcome_name(&OpenScopeBehavior::open_scope(&mut ports, input).expect("an outcome"))
             .to_owned()

@@ -36,6 +36,18 @@ types:
         type: Optional<List<String>>
       - name: lease
         type: Optional<weft.scope.Lease>
+  # story:scope-tolerations: a taint of a node pool (weft.infrastructure.Taint) that every
+  # workload of the scope runs despite, as if each declared it: the taint of `key`, of `value`
+  # (absent: any value) and of `effect` (absent: any effect).
+  - name: weft.scope.Toleration
+    kind: struct
+    fields:
+      - name: key
+        type: String
+      - name: value
+        type: Optional<String>
+      - name: effect
+        type: Optional<weft.shared.TaintEffect>
 
 entities:
   - name: weft.scope.Scope
@@ -58,6 +70,11 @@ entities:
       - name: platform
         type: Optional<Boolean>
         summary: The scope is the platform's own; set when it is opened, never changed, at most one open scope at a time. Absent on a scope opened before the field, read as false.
+      # story:scope-tolerations: the tolerations every workload of the scope holds beside its own.
+      # Optional, so a scope stored before the field reads; absent is none, the old meaning.
+      - name: tolerations
+        type: Optional<List<weft.scope.Toleration>>
+        summary: The taints of node pools every workload of the scope runs despite, beside its own tolerations. Absent on a scope opened before the field, read as none.
     lifecycle:
       initial: Open
       states:
@@ -98,6 +115,8 @@ commands:
       - {name: placement, type: Optional<weft.scope.Placement>}
       # story:platform-scope-marker: true opens the platform's own scope (Scope.platform).
       - {name: platform, type: Boolean}
+      # story:scope-tolerations
+      - {name: tolerations, type: Optional<List<weft.scope.Toleration>>}
     response:
       - {name: scope_id, type: weft.shared.ScopeId}
     outcomes:
@@ -144,6 +163,7 @@ commands:
           name: input.name
           placement: input.placement
           platform: input.platform
+          tolerations: input.tolerations
         emits: [weft.scope.ScopeOpened]
         payload:
           weft.scope.ScopeOpened:

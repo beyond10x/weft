@@ -155,6 +155,12 @@ entities:
       # Empty: none. OPEN: no command changes them after creation.
       - name: journeys
         type: List<weft.architecture.Journey>
+      # story:tier-rules: whether a link from a tier that lists no reaches may go only to its own
+      # tier or the next one down (docs/layers/composition.md section Tiers). Optional, so a
+      # formation stored before the field reads; absent is false, the old meaning.
+      - name: tiers_strict
+        type: Optional<Boolean>
+        summary: A link from a tier that lists no reaches may go only to its own tier or the next one down. Absent on a formation stored before the field, read as false, so such a link may go to any lower tier.
       # cloudspec (C2): weft's `cluster_id` (the tenant cluster the formation deploys into) is
       # cut; tenant clusters are the multi-tenant example's.
     invariants:
@@ -602,6 +608,12 @@ entities:
         type: String
       - name: rank
         type: Integer
+      # story:tier-rules: the tiers below it that a link from a part of the tier may reach
+      # (docs/layers/composition.md section Tiers). Optional, so a tier stored before the field
+      # reads; absent is no list, the old meaning.
+      - name: reaches
+        type: Optional<List<weft.architecture.TierName>>
+        summary: The tiers below this one that a link from a part of it may reach, beside its own. Absent on a tier stored before the field, read as no list, so a link from it may go to any lower tier, or only to the next one down when the formation's tiers are strict.
     lifecycle:
       initial: Declared
       states: [Declared]

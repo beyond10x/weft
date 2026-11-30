@@ -608,7 +608,7 @@ fn the_workload_config_golden_is_planned_and_its_refused_parts_reach_no_workload
     let kept = DeploymentSourceStorage::get(&ports, source).expect("the source");
     assert_eq!(
         kept.data.source_digest.0,
-        "sha256:a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821"
+        "sha256:3861ac6ec960e2cafa58f73ee6e2d6e64819a599b63c32d8e9a961d30b1ee0d0"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentStorage::list(&ports), Vec::new());
@@ -653,7 +653,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(sources.len(), 1, "{sources:?}");
     assert_eq!(
         sources[0].data.source_digest.0,
-        "sha256:0bef057ea7b15db7b85700e1eb6d023e5ee1b776fda3a7b89d6a4b763f2923dc"
+        "sha256:f93c1d8441646d6b1a3a9d3910d43e7915d9c0005bc9a776637f61082d3afcfb"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentWorkloadStorage::list(&ports), Vec::new());

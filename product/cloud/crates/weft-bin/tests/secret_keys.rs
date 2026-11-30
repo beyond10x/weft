@@ -69,6 +69,7 @@ fn world(name: &str, kind: SecretScope) -> (Ports, ScopeId, SecretId) {
                 name: "platform".to_owned(),
                 placement: None,
                 platform: Some(true),
+                tolerations: None,
             },
         },
     );

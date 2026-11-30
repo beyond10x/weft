@@ -717,6 +717,7 @@ fn a_subject_of_another_formation_answers_from_its_own_row_before_a_missing_form
                 name: TierName("edge".to_owned()),
                 summary: String::new(),
                 rank: 1,
+                reaches: None,
             },
         },
     );
