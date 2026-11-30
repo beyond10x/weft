@@ -9,7 +9,7 @@ relations:
 - informed_by: story:contract-providers
 - informed_by: story:deployments-admit
 - informed_by: story:deployments-admit-serve
-revision: 2
+revision: 3
 ---
 ## Goal
 
@@ -65,3 +65,20 @@ cloudspec answered 2026-11-30 (main 38ebb0a). Managed services are layer-1 contr
 Any contract may be met by a managed service; the architecture never says which. A contract a part of the same architecture `provides:` is met by that part; every other need is for the binding or the runtime. `ess_runtime` is met by a runtime image, not a managed service.
 
 Mostly new on the cloudspec side: the binding has no generic `needs` field and admission has no code for those refusals. cloudspec files story binding-maps-contract-needs (binding `needs: {<part>.<port>: {offering|engine}}`, engine and floor checks, coverage) when this epic is ready to consume it.
+
+## From cortex
+
+cortex main, `topology/unprovided.yaml` (2026-11-30): four host needs of `b10x:cortex` with no
+provider yet, each a `requires_capability` edge. Input for outcome 1 and for epic:hosted-cortex:
+- `b10x:host/model-route`: a model call with no interactive sign-in (the gateway the instance spec
+  names, or an unattended credential path).
+- `b10x:host/postgres-store`: a PostgreSQL database, only for an instance whose store is
+  `postgres`; cortex creates the tables, not the database.
+- `b10x:host/home-volume`: a persistent volume for the instance home (checkpoints, registry, lock,
+  runs, snapshots, log, metrics).
+- `b10x:host/egress`: network to each source's Connectors providers, to the model or its gateway,
+  and to PostgreSQL; nothing else.
+
+`b10x:connectors/credential-custody` is provided by Connectors already. When weft names a
+provider for one of the four, cortex moves that edge to its `topology/ecosystem.yaml` citing the
+weft path, line and commit.
