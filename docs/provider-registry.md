@@ -149,13 +149,13 @@ and a live start needs the owner's word.
 
 | Call | Request |
 |---|---|
-| Start | `POST /v2/pods` of Runpod's REST API v2 (`story:runpod-pod-entrypoint`) with `{"name", "image", "cloud": "SECURE", "gpu": {"id", "count"}, "entrypoint": [<argv>], "cmd": [], "env": {"MODEL_NAME": "<model>", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "VLLM_API_KEY": "<key>"}, "ports": ["8000/http"], "disk": <container disk>, "mounts": {"persistent": {"size": <volume>, "path": "/workspace"}}}`; answers `201` with the pod (`id`, `status`, `cost`, `gpu`). |
+| Start | `POST /v2/pods` of Runpod's REST API v2 (`story:runpod-pod-entrypoint`) with `{"name", "image", "cloud": "SECURE", "gpu": {"id", "count"}, "entrypoint": [<argv>], "cmd": [], "env": {"MODEL_NAME": "<model>", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "HF_HOME": "/workspace/huggingface", "VLLM_API_KEY": "<key>"}, "ports": ["8000/http"], "disk": <container disk>, "mounts": {"persistent": {"size": <volume>, "path": "/workspace"}}}`; answers `201` with the pod (`id`, `status`, `cost`, `gpu`). |
 | Stop | `podStop(input: {podId}) { id desiredStatus }`: frees the GPU and keeps the volume. |
 | Remove | `podTerminate(input: {podId})`: answers no fields. |
 | List | `query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }`: read-only. |
 
 A start request names `gpu_type_id` (a machine type's id) and `model`, both required. It may also
-name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50; 0 asks for no volume),
+name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (80; 0 asks for no volume),
 `container_disk_gb` (20), `max_model_len` and `max_num_seqs` (positive whole numbers) and
 `gpu_memory_utilization` (above 0, at most 1); the last three become vLLM's arguments of the same
 name, and without them vLLM uses its own defaults. The model is a Hugging Face repository or a path
@@ -183,6 +183,13 @@ CUDA allocator grow its segments, which leaves less of the GPU's memory unused b
 The served model name is the model (`PodSpec::served_model_name`). The gateway calls a pod of
 `settings.pods` with the `<name>` of its `model: <name>@<version>` (below), so a pod started for
 `<model>` is named `model: <model>@<version>` in the providers file.
+
+Every pod's environment sets `HF_HOME` to `/workspace/huggingface`, under the volume, so vLLM keeps
+the downloaded model on the volume and not on the container disk (`story:runpod-model-on-volume`).
+Runpod resets the container disk when a pod stops and keeps the volume, so a resume after a stop
+reads the model from the volume. The default volume of 80 GB holds the weights of
+`Qwen/Qwen3.8-27B-FP8` (about 30 GB) with room for a second download; the container disk keeps its
+default of 20 GB.
 
 The pod's vLLM server takes an API key: `start_pod_with_key` writes it as the pod's environment
 variable `VLLM_API_KEY`, which vLLM's OpenAI server reads when no `--api-key` argument is given,

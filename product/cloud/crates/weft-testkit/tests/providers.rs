@@ -736,7 +736,11 @@ fn a_pod_start_sends_the_secure_cloud_the_gpu_type_the_image_and_the_model() {
             "entrypoint": ["vllm", "serve", POD_MODEL, "--host", "0.0.0.0", "--port", "8000",
                            "--served-model-name", POD_MODEL, "--generation-config", "vllm"],
             "cmd": [],
-            "env": {"MODEL_NAME": POD_MODEL, "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"},
+            "env": {
+                "MODEL_NAME": POD_MODEL,
+                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+                "HF_HOME": "/workspace/huggingface",
+            },
             "ports": ["8000/http"],
             "disk": 30,
             "mounts": {"persistent": {"size": 60, "path": "/workspace"}},

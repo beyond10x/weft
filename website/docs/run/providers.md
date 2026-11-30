@@ -153,9 +153,15 @@ weft runpod terminate <pod id> --key-file runpod.key
   `--generation-config vllm`. The pod's environment sets
   `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, and its vLLM server takes the key in the file
   `--vllm-key-file` (required) as its `VLLM_API_KEY`: it answers only requests that carry
-  `Authorization: Bearer <key>`. `--image` replaces the default image, and `--volume-gb` (50) and
+  `Authorization: Bearer <key>`. `--image` replaces the default image, and `--volume-gb` (80) and
   `--container-disk-gb` (20) size the disks. It prints `pod <id>`, `gpu <GPU type>`,
   `cost_per_hr <dollars>` and `url https://<id>-8000.proxy.runpod.net`.
+- The model is kept on the volume: every pod gets `HF_HOME=/workspace/huggingface`, so vLLM
+  downloads the model into the volume mounted at `/workspace`, not onto the container disk. The
+  default 80 GB volume holds a model of about 30 GB, such as `Qwen/Qwen3.8-27B-FP8`, with room for
+  a second download. Runpod resets the container disk when a pod stops and keeps the volume, so a
+  resume after a stop, the gateway's scale-down stop among them, reads the model from the volume
+  and does not download it again.
 - `stop` releases the GPU and keeps the volume; `terminate` removes the pod and its volume.
 - Arguments that do not read exit 2 before any request; a request Runpod refuses exits 1 with the
   reason, such as `credential-refused`.

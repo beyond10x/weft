@@ -25,8 +25,11 @@
 //!   the secure cloud, and no argument names a cloud type. The container runs
 //!   [`runpod::PodSpec::argv`] as its entrypoint: vLLM's server for `--model`, with
 //!   `--max-model-len`, `--max-num-seqs` and `--gpu-memory-utilization` when given, and the key of
-//!   the file `--vllm-key-file` (required) as its `VLLM_API_KEY` environment variable. It prints
-//!   four lines: `pod <id>`, `gpu <GPU>`, `cost_per_hr <dollars>` and `url <proxy URL>`.
+//!   the file `--vllm-key-file` (required) as its `VLLM_API_KEY` environment variable. The model is
+//!   downloaded to the volume ([`runpod::MODEL_CACHE`] as the create's `env`), so a resume after a
+//!   stop reads it from there; `--volume-gb` defaults to [`runpod::DEFAULT_VOLUME_GB`] and
+//!   `--container-disk-gb` to [`runpod::DEFAULT_CONTAINER_DISK_GB`]. It prints four lines:
+//!   `pod <id>`, `gpu <GPU>`, `cost_per_hr <dollars>` and `url <proxy URL>`.
 //! - `stop` sends `podStop` and prints `pod <id> <desired status>`; `terminate` sends
 //!   `podTerminate`, which removes the pod and its volume, and prints `pod <id> terminated`.
 //!
@@ -44,8 +47,8 @@ use weft_platform::providers::{PlainHttp, Secret};
 pub const USAGE: &str = "usage: weft runpod pods [--key-file <file>] [--base-url <url>]
        weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
             [--max-model-len <n>] [--max-num-seqs <n>] [--gpu-memory-utilization <f>]
-            [--volume-gb <n>] [--container-disk-gb <n>] [--image <image>] [--key-file <file>]
-            [--base-url <url>]
+            [--volume-gb <n, default 80>] [--container-disk-gb <n, default 20>] [--image <image>]
+            [--key-file <file>] [--base-url <url>]
        weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
        weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 The Runpod key is read from --key-file, else from standard input.";

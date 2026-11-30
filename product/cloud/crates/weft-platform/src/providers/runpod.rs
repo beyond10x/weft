@@ -30,7 +30,9 @@
 //! (`key_secret`), which the gateway sends to the pod as its bearer, and names the model the pod
 //! serves as `<name>@<version>`, whose `<name>` ([`PodRoute::name`]) is the model the gateway asks
 //! the pod for: a pod started for `<model>` serves it under [`PodSpec::served_model_name`],
-//! `<model>` itself.
+//! `<model>` itself. Every pod keeps its model on its volume (`story:runpod-model-on-volume`): the
+//! create's `env` sets [`MODEL_CACHE_ENV`] to [`MODEL_CACHE`], under [`VOLUME_MOUNT`], and the
+//! default volume ([`DEFAULT_VOLUME_GB`]) holds a model of about 30 GB with room for a second.
 //!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
@@ -59,7 +61,9 @@
 //! `podTerminate` taking `input: {podId}`, `podStop` answering `id desiredStatus`, and
 //! `podTerminate` answering no fields. [`PODS`] answered on 2026-11-29 with the fields it names.
 //! Unverified: the create's answer (no live pod was started with it); that the image's vLLM reads
-//! [`API_KEY_ENV`] follows vLLM's documentation and source, not a started pod.
+//! [`API_KEY_ENV`] follows vLLM's documentation and source, not a started pod; that it downloads
+//! the model under [`MODEL_CACHE_ENV`] follows Hugging Face's documentation of that variable, also
+//! not a started pod.
 
 use std::sync::Arc;
 
@@ -124,6 +128,21 @@ pub const PODS: &str = "query { myself { pods { id name desiredStatus gpuCount c
 
 /// Where the pod's volume is mounted.
 pub const VOLUME_MOUNT: &str = "/workspace";
+
+/// The environment variable of the Hugging Face cache, where vLLM downloads the model
+/// (`story:runpod-model-on-volume`).
+pub const MODEL_CACHE_ENV: &str = "HF_HOME";
+
+/// The Hugging Face cache of every pod, under [`VOLUME_MOUNT`]: Runpod resets the container disk
+/// when a pod stops and keeps the volume, so a resume reads the model from here.
+pub const MODEL_CACHE: &str = "/workspace/huggingface";
+
+/// The volume of a start request that names none, in GB: the weights of `Qwen/Qwen3.8-27B-FP8`
+/// (about 30 GB) with room for a second download.
+pub const DEFAULT_VOLUME_GB: u64 = 80;
+
+/// The container disk of a start request that names none, in GB. The model is on the volume.
+pub const DEFAULT_CONTAINER_DISK_GB: u64 = 20;
 
 /// The settings of a Runpod entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -592,10 +611,11 @@ pub struct PodSpec {
 
 impl PodSpec {
     /// The pod a start request (a JSON object) names: `gpu_type_id` and `model` (required),
-    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default 50),
-    /// `container_disk_gb` (default 20), `max_model_len`, `max_num_seqs` and
-    /// `gpu_memory_utilization` (default: vLLM's own). `cloud_type` may be given only as `"SECURE"`, and then means what its absence
-    /// means.
+    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default
+    /// [`DEFAULT_VOLUME_GB`]; 0 asks for no volume), `container_disk_gb` (default
+    /// [`DEFAULT_CONTAINER_DISK_GB`]), `max_model_len`, `max_num_seqs` and
+    /// `gpu_memory_utilization` (default: vLLM's own). `cloud_type` may be given only as
+    /// `"SECURE"`, and then means what its absence means.
     ///
     /// # Errors
     ///
@@ -645,8 +665,8 @@ impl PodSpec {
                 gpu_type_id: text("gpu_type_id", None)?,
                 gpu_count: number("gpu_count", 1)?,
                 model: text("model", None)?,
-                volume_gb: number("volume_gb", 50)?,
-                container_disk_gb: number("container_disk_gb", 20)?,
+                volume_gb: number("volume_gb", DEFAULT_VOLUME_GB)?,
+                container_disk_gb: number("container_disk_gb", DEFAULT_CONTAINER_DISK_GB)?,
                 max_model_len: match object.get("max_model_len") {
                     None | Some(Value::Null) => None,
                     Some(value) => {
@@ -1025,8 +1045,10 @@ impl Runpod {
     /// [`PodSpec::argv`] as the container's `entrypoint` and an empty `cmd`, so the image's own
     /// `ENTRYPOINT` and `CMD` take no part (Runpod, "Create a pod": `entrypoint` is the
     /// "Container ENTRYPOINT in exec form, overriding the image's own", and `cmd` `[]` clears the
-    /// CMD); the environment [`MODEL_ENV`] and [`CUDA_ALLOC_ENV`]; port [`MODEL_PORT`] over HTTP;
-    /// the container disk; the volume at [`VOLUME_MOUNT`] unless `volume_gb` is 0. No API key.
+    /// CMD); the environment [`MODEL_ENV`], [`CUDA_ALLOC_ENV`] and [`MODEL_CACHE_ENV`] (the
+    /// Hugging Face cache [`MODEL_CACHE`] on the volume, `story:runpod-model-on-volume`); port
+    /// [`MODEL_PORT`] over HTTP; the container disk; the volume at [`VOLUME_MOUNT`] unless
+    /// `volume_gb` is 0. No API key.
     pub fn create_body(&self, spec: &PodSpec) -> Value {
         self.create_request(spec, None)
     }
@@ -1037,6 +1059,7 @@ impl Runpod {
         let mut env = Map::new();
         env.insert(MODEL_ENV.to_owned(), json!(spec.model));
         env.insert(CUDA_ALLOC_ENV.to_owned(), json!(CUDA_ALLOC));
+        env.insert(MODEL_CACHE_ENV.to_owned(), json!(MODEL_CACHE));
         if let Some(key) = api_key {
             env.insert(API_KEY_ENV.to_owned(), json!(key.expose()));
         }

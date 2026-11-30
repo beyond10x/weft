@@ -283,6 +283,7 @@ fn start_sends_one_secure_create_whose_entrypoint_is_the_vllm_argv_and_the_key_i
             "env": {
                 "MODEL_NAME": MODEL,
                 "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+                "HF_HOME": "/workspace/huggingface",
                 "VLLM_API_KEY": VLLM_KEY,
             },
             "ports": ["8000/http"],
@@ -417,6 +418,62 @@ fn the_gateway_calls_a_started_pod_by_the_name_it_was_served_under() {
     let calls = chat.calls();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(calls[0].model, served, "the gateway names the served model");
+}
+
+/// `story:runpod-model-on-volume` acceptance 1: a `start` without `--volume-gb` or
+/// `--container-disk-gb` sends the default volume of 80 GB at `/workspace` (room for the 27B FP8
+/// preset's weights and a second download), the default container disk of 20 GB, and points the
+/// Hugging Face cache (`HF_HOME`) under the volume, so the model survives a stop.
+#[test]
+fn start_keeps_the_model_on_the_default_volume() {
+    let stub = Stub::start();
+    let keys = Keys::new();
+    let output = weft(
+        &[
+            "start",
+            "--base-url",
+            &stub.url,
+            "--key-file",
+            &keys.runpod(),
+            "--vllm-key-file",
+            &keys.vllm(),
+            "--gpu",
+            "NVIDIA RTX A6000",
+            "--model",
+            MODEL,
+        ],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_no_key(&output);
+    let seen = stub.seen();
+    let body = &the_create(&seen).body;
+    assert_eq!(
+        body["env"]["HF_HOME"],
+        json!("/workspace/huggingface"),
+        "{body}"
+    );
+    assert_eq!(
+        body["mounts"],
+        json!({"persistent": {"size": 80, "path": "/workspace"}}),
+        "{body}"
+    );
+    assert_eq!(body["disk"], json!(20), "{body}");
+    let sent = body.to_string();
+    assert_eq!(sent.matches("HF_HOME").count(), 1, "{sent}");
+    use weft_platform::providers::runpod;
+    for named in [
+        format!("--volume-gb <n, default {}>", runpod::DEFAULT_VOLUME_GB),
+        format!(
+            "--container-disk-gb <n, default {}>",
+            runpod::DEFAULT_CONTAINER_DISK_GB
+        ),
+    ] {
+        assert!(
+            weft_bin::runpod::USAGE.contains(&named),
+            "the usage lacks `{named}`"
+        );
+    }
 }
 
 /// Acceptance 1: `pods` sends the query of the account's pods and prints one row each: id, name,
