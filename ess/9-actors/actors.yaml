@@ -96,6 +96,9 @@ actors:
       # nodes
       - weft.nodes.Drain
       - weft.nodes.CancelDrain
+      # node (story:container-image-on-node-spec): reads the images of a node; runs none of its
+      # image commands.
+      - weft.node.ImagesOfNode
       # identity
       - weft.identity.CreateTrustDomain
       # Asks for the rotation; ControlPlane rotates with its clock (hardening pass 5).
@@ -806,6 +809,13 @@ actors:
       - weft.node.LocalProcessesOfNode
       - weft.node.LocalProcessesOfInstance
       - weft.node.RestartsDue
+      # node (story:container-image-on-node-spec): the images of its own node by digest, prepared
+      # through its `images` port and recorded present or failed. Own node only; no other actor
+      # runs them.
+      - weft.node.PrepareImage
+      - weft.node.RecordImagePresent
+      - weft.node.RecordImageFailed
+      - weft.node.ImagesOfNode
 
   # Sketch line 118: places instances, preempts; scales pools and drains idle nodes (draft,
   # decided: the operator sets pool bounds).

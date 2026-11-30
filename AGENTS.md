@@ -115,7 +115,11 @@ none is written before the specification of what it implements.
   (2026-11-26: a synthesis held 22 GB and the host ran out of memory). Start each run under
   `systemd-run --user --scope -p MemoryMax=12G timeout 900 tools/synth-domain.sh <name>`, one at a
   time (2026-11-29: a run of the scheduling subset on ess 0.99.19 held 7.3 GB after 58 minutes
-  and the host fell to 2 GB available, which stopped another repository's gate).
+  and the host fell to 2 GB available, which stopped another repository's gate). The scope bounds
+  only a run outside the pool: a synthesis the script starts through `slot` runs in the pool's
+  service, which the scope's MemoryMax does not reach (2026-11-30: the node subset grew to 13.7 GB
+  under `slot --here` inside a 12G scope). The remote build node's `ess` differs from the pinned
+  one and the script's PATH does not reach it, so a node run there fails at once.
 - `docs/domain-sketch.md`: the design every specification file follows.
 - `website/`: the public documentation site (Docusaurus 3.10.2, `@beyond10x/docs-system`, setup
   copied from spindle), published at `https://beyond10x.github.io/weft/` by

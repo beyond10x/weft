@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "6151a6d7a0ad1151054042d435afcc78347dd8b7ce9c8fa54e58cae056ebad2e",
+  "after": "e43c2b6ae4b18588ea05c474f7e5740ae59c84f8814294971e40686f5a8a17a6",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
@@ -2136,6 +2136,9 @@
     "component/weft-control/accepts-added/weft.node.CloseAssignmentEndpointSessions",
     "component/weft-control/accepts-added/weft.node.MarkRestartDue",
     "component/weft-control/accepts-added/weft.node.OpenLocalEndpointSession",
+    "component/weft-control/accepts-added/weft.node.PrepareImage",
+    "component/weft-control/accepts-added/weft.node.RecordImageFailed",
+    "component/weft-control/accepts-added/weft.node.RecordImagePresent",
     "component/weft-control/accepts-added/weft.node.RequestIdentityDocument",
     "component/weft-control/accepts-added/weft.node.RequestSecret",
     "component/weft-control/accepts-added/weft.node.RestartProcess",
@@ -2251,6 +2254,9 @@
     "component/weft-control/publishes-added/weft.limits.RateRemoved",
     "component/weft-control/publishes-added/weft.limits.RateSet",
     "component/weft-control/publishes-added/weft.node.IdentityDocumentRequested",
+    "component/weft-control/publishes-added/weft.node.ImageFailed",
+    "component/weft-control/publishes-added/weft.node.ImagePreparing",
+    "component/weft-control/publishes-added/weft.node.ImagePresent",
     "component/weft-control/publishes-added/weft.node.LocalEndpointSessionClosed",
     "component/weft-control/publishes-added/weft.node.LocalEndpointSessionOpened",
     "component/weft-control/publishes-added/weft.node.LocalProcessStarted",

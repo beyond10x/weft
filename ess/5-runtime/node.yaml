@@ -32,6 +32,18 @@ naming:
   wire: weft
   display: Node
 
+types:
+  # Sketch line 223: every package is "verified by the node before start"; line 228: "`image`: an
+  # OCI image by digest". The refusals of the node's `images` port (story:ports-node-images-local,
+  # "Refusals: DigestMismatch, KindNotServed, NotFound, Unavailable. Keyed by digest").
+  - name: weft.node.ImageFailure
+    kind: enum
+    variants:
+      - DigestMismatch
+      - KindNotServed
+      - NotFound
+      - Unavailable
+
 entities:
   # § 4 "Inside one instance": `Process`, "an instance runs one or more processes"; `RestartPolicy`
   # "with a backoff". § 14 R9 (line 593) and § 15 "Health": the node restarts a process whose
@@ -170,6 +182,58 @@ entities:
           from: [Open]
           to: Closed
 
+  # Sketch lines 222-223 and 228: an `image` package is "an OCI image by digest", "verified by the
+  # node before start". One image by digest on one node: the node prepares it (its `images` port,
+  # story:ports-node-images-local) and records it present or failed. No state releases an image:
+  # no outcome of epic:container-runtime asks for one (story:container-image-on-node-spec).
+  - name: weft.node.NodeImage
+    naming:
+      summary: One image by digest on one node, being prepared, present, or failed with its reason.
+    identity:
+      name: node_image_id
+      type: weft.shared.NodeImageId
+    fields:
+      - name: node_id
+        type: weft.shared.NodeId
+      - name: artifact_digest
+        type: weft.shared.ArtifactDigest
+      # The refusal of the `images` port; absent until the image failed.
+      - name: reason
+        type: Optional<weft.node.ImageFailure>
+    relations:
+      # references: the artifact exists first and outlives its image on any node, as
+      # weft.workloads.Instance's relation `artifact` by the same digest.
+      - name: artifact
+        kind: references
+        target: weft.artifacts.Artifact
+        cardinality: one
+        via: artifact_digest
+      # The node keeps the image and it does not outlive the node (story:container-image-on-node-
+      # spec, Domain relations). UNMAPPED: that is `owns`, and an `owns` entry sits on the owner,
+      # weft.infrastructure.Node in ess/cloud/2-infrastructure/infrastructure.yaml, a vendored file
+      # that names no file of weft's own. Written `references`, as LocalProcess and
+      # LocalEndpointSession name the node; what a node's removal does to its images is open for
+      # the owner (an owns entry in cloudspec, or a command outcome here).
+      - name: node
+        kind: references
+        target: weft.infrastructure.Node
+        cardinality: one
+        via: node_id
+    lifecycle:
+      initial: Preparing
+      states:
+        - {name: Preparing, summary: "The node's `images` port prepares the digest."}
+        - {name: Present, summary: The image is on the node with its digest checked.}
+        - {name: Failed, summary: "The `images` port refused the digest; `reason` says why."}
+      terminal: [Present, Failed]
+      transitions:
+        - name: present
+          from: [Preparing]
+          to: Present
+        - name: fail
+          from: [Preparing]
+          to: Failed
+
 errors:
   - name: weft.node.AssignmentNotHeld
     summary: >-
@@ -184,7 +248,9 @@ errors:
   - name: weft.node.LocalProcessNotFound
     summary: No local process has this identifier, and nothing changed.
   - name: weft.node.NotOwnNode
-    summary: The process belongs to another node; a node agent acts on its own node only.
+    summary: >-
+      The process or image belongs to another node, or the caller is not that node's agent; a node
+      agent acts on its own node only.
   - name: weft.node.ProcessStopped
     summary: The process was stopped; it takes no restart, and nothing changed.
   - name: weft.node.ProcessNotRunning
@@ -214,6 +280,13 @@ errors:
     summary: No local endpoint session has this identifier, and nothing changed.
   - name: weft.node.EndpointSessionClosed
     summary: The local endpoint session is closed; it answers nothing more, and nothing changed.
+  - name: weft.node.NodeImageNotFound
+    summary: No image on a node has this identifier, and nothing changed.
+  - name: weft.node.ImageAlreadyPresent
+    summary: The node holds this digest present already; nothing to prepare, and nothing changed.
+  - name: weft.node.ImageNotPreparing
+    summary: >-
+      The image is present or failed already; its outcome is recorded once, and nothing changed.
 
 events:
   - name: weft.node.LocalProcessStarted
@@ -294,6 +367,26 @@ events:
       - {name: endpoint_session_id, type: weft.shared.LocalEndpointSessionId}
       - {name: node_id, type: weft.shared.NodeId}
       - {name: instance_id, type: weft.shared.InstanceId}
+
+  # Sketch line 223: the node prepares an image before start (PrepareImage).
+  - name: weft.node.ImagePreparing
+    fields:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: artifact_digest, type: weft.shared.ArtifactDigest}
+
+  - name: weft.node.ImagePresent
+    fields:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: artifact_digest, type: weft.shared.ArtifactDigest}
+
+  - name: weft.node.ImageFailed
+    fields:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: artifact_digest, type: weft.shared.ArtifactDigest}
+      - {name: reason, type: weft.node.ImageFailure}
 
 commands:
   # § 4 "Inside one instance", § 11 "starts, observes and stops instances" (line 65): the node
@@ -708,6 +801,153 @@ commands:
             node_id: {changed: node_id}
             instance_id: {changed: instance_id}
 
+  # Sketch lines 223 and 228: the node prepares "an OCI image by digest" before start, through its
+  # `images` port (story:ports-node-images-local, `prepare(digest, kind)`). A second prepare of a
+  # digest the node holds Present answers it and changes nothing.
+  # UNMAPPED: a prepare of a digest the node holds Preparing or Failed. No source says whether it
+  # answers the row it holds, is refused, or (written so) starts another row; open for the owner.
+  - name: weft.node.PrepareImage
+    naming:
+      display: Prepare an image on the node
+    input:
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: artifact_digest, type: weft.shared.ArtifactDigest}
+    outcomes:
+      # Kept `external`, as weft.nodes.Heartbeat: no row names the node yet, and the client
+      # certificate of the connection is outside weft's records.
+      - name: not-own-node
+        external: the client certificate of the connection names another node than node_id
+        before_row: true
+        error: weft.node.NotOwnNode
+      # A second prepare of a Present digest answers with ImageAlreadyPresent and changes nothing.
+      # UNMAPPED: the story says it "answers it"; written as a refusal, not a success. ESS takes
+      # `accepts: nothing` only as the default (ESS-COMMAND-004), and with the prepare guarded
+      # `exists: false` and the no-op as the default, synthesis (ess 0.99.21) reaches no
+      # `prepared` step and writes no scenario of RecordImagePresent or RecordImageFailed. Open for
+      # the owner: a refusal the agent reads as done, or a success form ESS does not have yet.
+      - name: already-present
+        when_related:
+          entity: weft.node.NodeImage
+          where:
+            all:
+              - node_id == input.node_id
+              - artifact_digest == input.artifact_digest
+              - state == Present
+          exists: true
+        error: weft.node.ImageAlreadyPresent
+      - name: prepared
+        creates: weft.node.NodeImage
+        instance: node_image_id
+        sets:
+          node_id: input.node_id
+          artifact_digest: input.artifact_digest
+        emits: [weft.node.ImagePreparing]
+        payload:
+          weft.node.ImagePreparing:
+            node_image_id: {generated: true}
+            node_id: input.node_id
+            artifact_digest: input.artifact_digest
+
+  # Sketch line 223: the `images` port prepared the digest and checked it; the image is present.
+  - name: weft.node.RecordImagePresent
+    naming:
+      display: Record an image present on the node
+    input:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: node_id, type: weft.shared.NodeId}
+    outcomes:
+      - name: no-such-image
+        unknown_instance: true
+        error: weft.node.NodeImageNotFound
+      - name: not-own-node
+        when_subject: {predicate: node_id != input.node_id}
+        error: weft.node.NotOwnNode
+      - name: present
+        moves: weft.node.NodeImage.present
+        instance: node_image_id
+        emits: [weft.node.ImagePresent]
+        payload:
+          weft.node.ImagePresent:
+            node_image_id: input.node_image_id
+            node_id: input.node_id
+            artifact_digest: {subject: artifact_digest}
+      - name: not-preparing
+        wrong_state: true
+        error: weft.node.ImageNotPreparing
+
+  # Sketch line 223: the `images` port refused the digest (story:ports-node-images-local,
+  # "Refusals: DigestMismatch, KindNotServed, NotFound, Unavailable"). One outcome per refusal, so
+  # each has its own scenario.
+  - name: weft.node.RecordImageFailed
+    naming:
+      display: Record an image failed on the node
+    input:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: node_id, type: weft.shared.NodeId}
+      - {name: reason, type: weft.node.ImageFailure}
+    outcomes:
+      - name: no-such-image
+        unknown_instance: true
+        error: weft.node.NodeImageNotFound
+      - name: not-own-node
+        when_subject: {predicate: node_id != input.node_id}
+        error: weft.node.NotOwnNode
+      - name: digest-mismatch
+        when: reason == DigestMismatch
+        moves: weft.node.NodeImage.fail
+        instance: node_image_id
+        sets:
+          reason: input.reason
+        emits: [weft.node.ImageFailed]
+        payload:
+          weft.node.ImageFailed:
+            node_image_id: input.node_image_id
+            node_id: input.node_id
+            artifact_digest: {subject: artifact_digest}
+            reason: input.reason
+      - name: kind-not-served
+        when: reason == KindNotServed
+        moves: weft.node.NodeImage.fail
+        instance: node_image_id
+        sets:
+          reason: input.reason
+        emits: [weft.node.ImageFailed]
+        payload:
+          weft.node.ImageFailed:
+            node_image_id: input.node_image_id
+            node_id: input.node_id
+            artifact_digest: {subject: artifact_digest}
+            reason: input.reason
+      - name: not-found
+        when: reason == NotFound
+        moves: weft.node.NodeImage.fail
+        instance: node_image_id
+        sets:
+          reason: input.reason
+        emits: [weft.node.ImageFailed]
+        payload:
+          weft.node.ImageFailed:
+            node_image_id: input.node_image_id
+            node_id: input.node_id
+            artifact_digest: {subject: artifact_digest}
+            reason: input.reason
+      # The default of the held rows (ESS-COMMAND-005 wants one): the reason left is Unavailable.
+      - name: unavailable
+        moves: weft.node.NodeImage.fail
+        instance: node_image_id
+        sets:
+          reason: input.reason
+        emits: [weft.node.ImageFailed]
+        payload:
+          weft.node.ImageFailed:
+            node_image_id: input.node_image_id
+            node_id: input.node_id
+            artifact_digest: {subject: artifact_digest}
+            reason: input.reason
+      - name: not-preparing
+        wrong_state: true
+        error: weft.node.ImageNotPreparing
+
 views:
   # § 4: the processes on one node; the NodeAgent's own work list.
   - name: weft.node.LocalProcessesOfNode
@@ -756,6 +996,21 @@ views:
       - {name: process, type: weft.shared.ProcessName}
       - {name: restarts, type: Integer}
       - {name: restarts_in_window, type: Integer}
+
+  # Sketch line 223: the images of one node with their state, for the node agent's work list and
+  # the operator. Keyed by node; each row publishes its state. A `state` parameter leaves the view
+  # undecided for a row in Preparing (ess 0.99.21, ESS-SYNTH-005), so the reader selects by state.
+  - name: weft.node.ImagesOfNode
+    source: weft.node.NodeImage
+    consistency: read_your_writes
+    params:
+      - {name: node_id, type: weft.shared.NodeId}
+    filter: node_id == param.node_id
+    fields:
+      - {name: node_image_id, type: weft.shared.NodeImageId}
+      - {name: artifact_digest, type: weft.shared.ArtifactDigest}
+      - {name: reason, type: Optional<weft.node.ImageFailure>}
+      - {name: state, type: weft.node.NodeImage.State}
 
   # Line 100: the endpoint sessions of one instance.
   - name: weft.node.LocalEndpointSessionsOfInstance

@@ -196,7 +196,7 @@ flowchart TB
 | 6 | `pipelines` | `cloud.architecture`, `cloud.artifacts`, `cloud.deployments`, `cloud.inventory`, `cloud.resources`, `cloud.scope`, `cloud.secrets`, `accounts`, `workloads` |
 | 5 | `edge` | `cloud.architecture`, `cloud.workloads`, `workloads` |
 | 5 | `identity` | none |
-| 5 | `node` | `cloud.infrastructure`, `nodes`, `workloads` |
+| 5 | `node` | `cloud.artifacts`, `cloud.infrastructure`, `nodes`, `workloads` |
 | 5 | `nodes` | `cloud.claims`, `cloud.infrastructure`, `cloud.inventory`, `cloud.scope`, `cloud.workloads`, `accounts`, `scheduling`, `workloads` |
 | 5 | `observability` | `cloud.observability`, `cloud.scope` |
 | 5 | `scheduling` | `cloud.architecture`, `cloud.claims`, `cloud.infrastructure`, `cloud.scheduling`, `cloud.scope`, `cloud.topology`, `accounts`, `workloads` |

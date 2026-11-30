@@ -589,6 +589,9 @@ components:
         - weft.node.CloseAssignmentEndpointSessions
         - weft.node.MarkRestartDue
         - weft.node.OpenLocalEndpointSession
+        - weft.node.PrepareImage
+        - weft.node.RecordImageFailed
+        - weft.node.RecordImagePresent
         - weft.node.RequestIdentityDocument
         - weft.node.RequestSecret
         - weft.node.RestartProcess
@@ -959,6 +962,9 @@ components:
         - weft.nodes.UsageReportRecorded
         # events of weft.node
         - weft.node.IdentityDocumentRequested
+        - weft.node.ImageFailed
+        - weft.node.ImagePreparing
+        - weft.node.ImagePresent
         - weft.node.LocalEndpointSessionClosed
         - weft.node.LocalEndpointSessionOpened
         - weft.node.LocalProcessStarted
