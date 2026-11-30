@@ -34,6 +34,7 @@ impl FormationLinksQuery for Ports {
                     protocol: data.protocol,
                     port: data.port,
                     to_port: data.to_port,
+                    from_port: data.from_port,
                 }
             })
             .collect())

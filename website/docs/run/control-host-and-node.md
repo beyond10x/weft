@@ -137,13 +137,16 @@ secret claude-token-a version 3f0c2a5e-8f0b-4d43-9a57-2d1c6f8e4b10
 
 It creates the secret in the scope when it has none of that name, of kind `Platform` when the
 scope is the one marked as the platform's (`weft.scope.Scope.platform`, cloudspec 7cc0c24), else of
-kind `Scope`, and sends `weft.secrets.AddSecretVersion`; it prints the name and the version only.
+kind `Scope`, and sends `weft.secrets.AddSecretVersion` with the value under the one key `value`;
+it prints the name and the version only.
 A `Platform` secret lives only in the marked scope, and is granted only to a workload defined in
 that scope (`GranteeNotPlatformPart` otherwise). On the local weft,
 `tools/local-weft.sh secret <name>` prints this command with the address and scope filled in.
 
-A grant (`weft.secrets.GrantSecret`, mode `EnvVar`) delivers a secret to the processes of one
-workload identity. When such an instance starts, the control host records one
+A grant (`weft.secrets.GrantSecret`, mode `EnvVar`) delivers one key of a secret to the processes
+of one workload identity: the key `value` for a secret of one value (cloudspec e3d24e0). A version
+of several keys is refused `Unavailable` until weft delivers every key. When such an instance
+starts, the control host records one
 `weft.secrets.SecretDelivery` per grant and writes the values as `NAME=value` lines into the
 instance's first environment file, created with mode 0600; the node agent reads it as it starts the
 process, and the control host removes it once the start is over. A file that exists is not

@@ -24,7 +24,7 @@ use weft_types::resources::{BucketData, BucketSnapshot, BucketState};
 use weft_types::scope::{ScopeData, ScopeSnapshot, ScopeState};
 use weft_types::secrets::{
     DeliveryMode, DeliveryTarget, SecretData, SecretGrantData, SecretGrantSnapshot,
-    SecretGrantState, SecretName, SecretScope, SecretSnapshot, SecretState, VersionPin,
+    SecretGrantState, SecretKey, SecretName, SecretScope, SecretSnapshot, SecretState, VersionPin,
 };
 use weft_types::services::{
     OfferingCategory, OfferingData, OfferingKind, OfferingSnapshot, OfferingState,
@@ -200,6 +200,7 @@ fn grant(secret_id: &SecretId, identity: &str, target: &str) -> (SecretGrantId, 
         data: SecretGrantData {
             grant_id: grant_id.clone(),
             secret_id: secret_id.clone(),
+            key: SecretKey("value".to_owned()),
             identity: WorkloadIdentity(identity.to_owned()),
             mode: DeliveryMode::EnvVar,
             target: DeliveryTarget(target.to_owned()),

@@ -169,8 +169,12 @@ together, their allowed links, and their border.
   scope and a quota slice.
 - `FormationRevision`: immutable snapshot of the formation's document.
 - `Component`: one workload inside the formation (section 4).
-- `Link`: an allowed call from one component to another (protocol, port).
-  Components without a link cannot reach each other.
+- `Link`: an allowed call from one component to another (protocol, port),
+  and the out port of the caller it carries (`from_port`, cloudspec
+  af65fd2): a target gives the caller the address of the target's port
+  under a name made of it, which weft does not serve yet (cloudspec
+  refuses it for weft as `weft_network_unsupported`). Components without a
+  link cannot reach each other.
 - `Border`: the components reachable from outside the formation, with
   their public `Endpoint`s and `Route`s (host and path to a component and
   port; what a Kubernetes Ingress says). Everything else is internal.
@@ -415,9 +419,13 @@ reads only these attributes.
 
 - `Secret`: a named value in an account, formation or environment scope.
 - `SecretVersion`: immutable; a rotation adds a version. A release pins
-  versions or follows `latest`.
+  versions or follows `latest`. Its value is a map from key to text
+  (cloudspec e3d24e0: the keys that belong together, such as a certificate
+  and its private key, rotate at once); a version stored before keys holds
+  one value under the key `value`.
 - `SecretGrant`: which component (by workload identity) may receive which
-  secret, as a file or an environment variable.
+  key of which secret, as a file or an environment variable. A rotation
+  keeps every key a grant following `latest` delivers.
 - `SecretBackend`: where values live: the cluster's own encrypted store, or
   an external vault. Cluster state holds references only.
 - Rules:

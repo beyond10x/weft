@@ -606,7 +606,9 @@ fn grants(
 /// `weft.secrets.GrantSecret` of `grant` to the workload identity `identity` of part `key`, as
 /// the caller, after its workload is defined (a `Platform` secret reaches only a `Defined`
 /// workload of the platform's scope); an `Active` grant of the same secret to the same identity
-/// and target, from an earlier apply, is kept and not sent again. The entry of the route's
+/// and target, from an earlier apply, is kept and not sent again. The grant names the key
+/// `value`: a grant of the submission names no key (cloudspec af65fd2), and a secret weft holds
+/// has one value under that key. The entry of the route's
 /// `grants`: `{"part", "secret", "target", "grant_id"}`.
 fn grant_secret(
     sender: &mut Sender<'_, '_, '_>,
@@ -631,6 +633,7 @@ fn grant_secret(
                 json!({
                     "secret_id": grant.secret_id,
                     "scope_id": scope_id,
+                    "key": "value",
                     "identity": identity,
                     "mode": grant.mode,
                     "target": grant.target,
@@ -873,6 +876,8 @@ fn egress(submission: &Submission) -> Result<Vec<Egress>, Response> {
 /// `tcp`; `ssh` is `Ssh`), the carrier's TCP port and the direction of a data link; the carrier's
 /// name is kept beside the link ([`weft_impl::links::set_to_port`]). A link carried by a unix or
 /// FIFO port names that port by name (`to_port`) and no protocol or number (cloudspec 00cddb2).
+/// The link's `from_port`, the out port of its caller, is kept as the link names it (cloudspec
+/// af65fd2).
 /// A link of the formation with the same ends, protocol, port and direction is kept, not added
 /// again.
 /// weft moves no data: the parts move it over the carrier. The links recorded, in the
@@ -929,6 +934,7 @@ fn record_links(
                         "protocol": protocol,
                         "port": port,
                         "to_port": to_port,
+                        "from_port": word("from_port"),
                         "data": data,
                     }),
                 )?,

@@ -94,6 +94,7 @@ impl AddLinkBehavior for Ports {
                     protocol: input.protocol,
                     port: input.port.clone(),
                     to_port: input.to_port.clone(),
+                    from_port: input.from_port.clone(),
                     data: input.data,
                     criticality: input.criticality,
                     on_failure: input.on_failure,
@@ -110,6 +111,7 @@ impl AddLinkBehavior for Ports {
                 protocol: input.protocol,
                 port: input.port,
                 to_port: input.to_port,
+                from_port: input.from_port,
             },
         })
     }

@@ -3,8 +3,10 @@
 //! declaration order: the target rules of a file and of a variable, `grant-taken` (a grant of that
 //! identity exists), `not-platform-secret` (no `Active` `Platform` secret of that name in an open
 //! scope marked as the platform's), `grantee-not-platform-part` (no `Defined` workload of that
-//! scope holds the grantee's identity), `target-taken` (an `Active` grant delivers to that target
-//! of the grantee); `granted` otherwise, pinned to the latest version.
+//! scope holds the grantee's identity), `key-not-in-latest` (a newest version of an `Active`
+//! `Platform` secret of that name, in any scope, holds no value under the key `value`; cloudspec
+//! e3d24e0), `target-taken` (an `Active` grant delivers to that target of the grantee);
+//! `granted` otherwise, of the key `value`, pinned to the latest version.
 
 use crate::behaviour::{ScopeStorage, SecretGrantStorage, SecretStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
@@ -12,13 +14,18 @@ use weft_types::scope::ScopeState;
 use weft_types::secrets::obligations::GrantPlatformSecretBehavior;
 use weft_types::secrets::{
     DeliveryMode, GrantPlatformSecret, GrantPlatformSecretOutcome, GranteeNotPlatformPart,
-    NotPlatformSecret, SecretGrantData, SecretGrantSnapshot, SecretGrantState, SecretGranted,
-    SecretScope, SecretState, StateConflict, TargetNotAdmitted, TargetTaken, VersionPin,
+    KeyNotInVersion, NotPlatformSecret, SecretGrantData, SecretGrantSnapshot, SecretGrantState,
+    SecretGranted, SecretKey, SecretScope, SecretState, StateConflict, TargetNotAdmitted,
+    TargetTaken, VersionPin,
 };
 use weft_types::workloads::WorkloadState;
 
-use crate::behaviours::grant_secret::{file_not_admitted, variable_not_admitted};
+use crate::behaviours::grant_secret::{file_not_admitted, latest_lacks, variable_not_admitted};
 use crate::Ports;
+
+/// The one key a platform grant names: a secret of the platform holds one credential
+/// (cloudspec e3d24e0).
+const PLATFORM_KEY: &str = "value";
 
 impl GrantPlatformSecretBehavior for Ports {
     fn grant_platform_secret(
@@ -64,6 +71,17 @@ impl GrantPlatformSecretBehavior for Ports {
                 error: GranteeNotPlatformPart,
             });
         }
+        let key = SecretKey(PLATFORM_KEY.to_owned());
+        if SecretStorage::list(self).iter().any(|row| {
+            row.data.name == input.secret
+                && row.data.scope == SecretScope::Platform
+                && row.state == SecretState::Active
+                && latest_lacks(self, &row.data.secret_id, &key)
+        }) {
+            return Ok(GrantPlatformSecretOutcome::KeyNotInLatest {
+                error: KeyNotInVersion,
+            });
+        }
         if SecretGrantStorage::list(self).iter().any(|row| {
             row.data.identity == input.grantee
                 && row.data.target == input.target
@@ -78,6 +96,7 @@ impl GrantPlatformSecretBehavior for Ports {
                 data: SecretGrantData {
                     grant_id: input.grant_id.clone(),
                     secret_id: secret.data.secret_id.clone(),
+                    key,
                     identity: input.grantee.clone(),
                     mode: input.delivery,
                     target: input.target,

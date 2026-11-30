@@ -5,7 +5,7 @@ import { href, parseHash } from '../src/renderer/route.ts';
 import { cssVars, resolveTheme, themeCss, themeTokens } from '../src/renderer/theme.ts';
 import { normalize } from '../src/renderer/load.ts';
 import { windowRange, windowValue } from '../src/renderer/nodes/FilterBar.tsx';
-import { commandInput, controlOf } from '../src/renderer/nodes/Form.tsx';
+import { commandInput, controlOf, sentValue } from '../src/renderer/nodes/Form.tsx';
 import { aggregate, formatMetric } from '../src/renderer/nodes/Metric.tsx';
 
 describe('fixtures', () => {
@@ -122,6 +122,15 @@ describe('window, form input, metrics', () => {
       .toEqual({ tenant_id: 'row-ten' });
     // `bind` written in the document still wins.
     expect(commandInput(inputs, {}, new Set(), handed, actor, { account_id: 'bound' }).account_id).toBe('bound');
+  });
+
+  it('a secret control on a list input sends its one value as a list of one', () => {
+    const values = { name: 'values', type: '[SecretValue]', optional: false };
+    expect(sentValue('secret', values, 's3cret')).toEqual(['s3cret']);
+    expect(sentValue('secret', values, '')).toBe('');
+    expect(sentValue('secret', values, ['a'])).toEqual(['a']);
+    expect(sentValue('secret', { name: 'value', type: 'SecretValue', optional: false }, 's3cret')).toBe('s3cret');
+    expect(sentValue('tags', { name: 'keys', type: '[SecretKey]', optional: false }, ['value'])).toEqual(['value']);
   });
 
   it('a control follows `as`, then the input type', () => {

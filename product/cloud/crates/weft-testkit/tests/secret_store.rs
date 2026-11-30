@@ -165,7 +165,7 @@ fn a_stored_value_is_delivered_once_at_start_and_appears_nowhere_else() {
             "weft.actors.AccountAdmin",
             p.caller.clone(),
             json!({
-                "secret_id": secret_id, "scope_id": p.scope_id, "identity": identity,
+                "secret_id": secret_id, "scope_id": p.scope_id, "key": "value", "identity": identity,
                 "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest",
                 "pinned_version_id": null,
             }),

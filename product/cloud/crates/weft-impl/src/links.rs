@@ -9,8 +9,8 @@
 //! identity, written in the open transaction like every row. The row is the link's state and data
 //! as the state file writes a struct ([`crate::storage::codec`]): its identities as text, the
 //! protocol, the direction (`data`), the criticality and the failure handling by their variant
-//! names or `null` when absent, the port as a number or `null`, the named port (`to_port`) as a
-//! text or `null`.
+//! names or `null` when absent, the port as a number or `null`, the named port (`to_port`) and the
+//! out port of the caller (`from_port`, cloudspec af65fd2) as a text or `null`.
 //!
 //! Beside the link's own fields the row keeps the carrier (`story:slot-node-network`): the name of
 //! the port of the serving end that carries the link, which apply admitted it on
@@ -58,6 +58,7 @@ impl Codec for Row {
                 "protocol": name(data.protocol.as_ref()),
                 "port": data.port.as_ref().map(|port| port.0),
                 "to_port": data.to_port,
+                "from_port": data.from_port,
                 "data": name(data.data.as_ref()),
                 "criticality": name(data.criticality.as_ref()),
                 "on_failure": name(data.on_failure.as_ref()),
@@ -148,6 +149,7 @@ impl Codec for Row {
                     protocol,
                     port,
                     to_port,
+                    from_port: optional_text("from_port")?,
                     data: direction,
                     criticality,
                     on_failure,

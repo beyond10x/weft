@@ -423,10 +423,27 @@ fn key_text<K: Codec>(key: &K) -> String {
 }
 
 fn decode<R: Codec>(entity: &str, text: &str) -> R {
-    let value: codec::Value = serde_json::from_str(text)
+    let mut value: codec::Value = serde_json::from_str(text)
         .unwrap_or_else(|error| panic!("state file: a row of {entity} is not JSON: {error}"));
+    carry_over(entity, &mut value);
     R::decode(&value)
         .unwrap_or_else(|error| panic!("state file: a row of {entity} does not decode: {error}"))
+}
+
+/// Fills a required member a row of `entity` was stored without, as the specification says a
+/// runtime carries it over (cloudspec e3d24e0, `story:secret-keys-map`): a
+/// `weft.secrets.SecretVersion` stored before keys holds one value, under the key `value`, and a
+/// `weft.secrets.SecretGrant` stored before keys grants the key `value`. The row is written with
+/// the member the next time it is stored.
+fn carry_over(entity: &str, row: &mut codec::Value) {
+    let (member, held) = match entity {
+        "weft.secrets.SecretVersion" => ("keys", serde_json::json!(["value"])),
+        "weft.secrets.SecretGrant" => ("key", serde_json::json!("value")),
+        _ => return,
+    };
+    if let Some(data) = row.get_mut("data").and_then(codec::Value::as_object_mut) {
+        data.entry(member).or_insert(held);
+    }
 }
 
 fn failed(entity: &str, what: &str, error: &rusqlite::Error) -> ! {
