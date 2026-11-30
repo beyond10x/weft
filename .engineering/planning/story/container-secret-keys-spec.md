@@ -18,7 +18,7 @@ scope:
   path: product/cloud/crates/weft-impl/src/behaviours
 - confidence: cited
   path: quality/spec-diff-acknowledgements.json
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
@@ -82,10 +82,12 @@ lands after this story (`depends_on`).
    `ess/cloud/6-platform/secrets.yaml` has no `OPEN (owner)` on keys and names
    `weft.secrets.SecretKey` in an entity or a command.
 2. `ess specify validate --path ess --strict-requires` exits 0.
-3. The secret tests keep their names and their files: the names `cargo nextest list -p
-   weft-testkit -E 'test(secret)'` prints before the bump all pass after it, and the bump changes
-   no file under `product/cloud/crates/weft-testkit/tests/` (`git diff --stat` of the story names
-   none).
+3. The secret tests keep their names: the names `cargo nextest list -p weft-testkit -E
+   'test(secret)'` prints before the bump are the same after it and all pass. A file under
+   `product/cloud/crates/weft-testkit/tests/` changes only where the pin's new required fields
+   (`SecretGrant.key`, `ServedPort.from`) or a golden's digest force it, and no test name changes.
+   Amended at implementation: the first wording ("changes no file") cannot hold, since the pin
+   adds required fields those tests build.
 4. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
 
 ## Rules for this work

@@ -19,7 +19,7 @@ scope:
   path: product/cloud/crates
 - confidence: cited
   path: quality/spec-diff-acknowledgements.json
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
@@ -98,9 +98,13 @@ this story lands after it (`depends_on`).
 
 1. `grep -c 'name: from_port$' ess/cloud/9-composition/architecture.yaml` prints `0` at the
    current pin 8d47f02 and at least `1` after the bump (the field on `weft.architecture.Link`,
-   and on `AddLink` and `LinkAdded`), and the weft goldens' coverage at the new pin has the rows
-   CONTRACT_PORT, PORT_ADDRESS and EXTERNAL_PORT (`grep -c` of each in
-   `tests/fixtures/cloudspec/` prints at least `1`).
+   and on `AddLink` and `LinkAdded`), and weft carries a link's `from_port` through `AddLink`,
+   `LinkAdded`, the links storage and the `FormationLinks` view (a test in
+   `weft-bin/tests/link_from_port.rs`). Amended at implementation: the coverage rows
+   CONTRACT_PORT, PORT_ADDRESS and EXTERNAL_PORT are constants in cloudspec's code and appear in no
+   submission JSON, and none of cloudspec's weft goldens at af65fd2 has a contract-port link, so
+   the first wording's `grep` in `tests/fixtures/cloudspec/` could not print more than `0`. A
+   golden with a contract-port link comes from cloudspec with story:container-contract-ports.
 2. `tools/check-vendor-lock.sh` exits 0 with `CLOUDSPEC_REV` at the cloudspec commit that merges
    `contract-port-addresses`, and `ess specify validate --path ess --strict-requires` exits 0.
 3. The goldens tests pass at the new pin; a golden whose coverage gained a refused row is updated
