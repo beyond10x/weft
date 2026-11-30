@@ -34,6 +34,12 @@
 //! create's `env` sets [`MODEL_CACHE_ENV`] to [`MODEL_CACHE`], under [`VOLUME_MOUNT`], and the
 //! default volume ([`DEFAULT_VOLUME_GB`]) holds a model of about 30 GB with room for a second.
 //!
+//! A preset ([`presets`], `story:runpod-model-presets`) is an approved model with its GPU types,
+//! image, vLLM settings, disks and price ceiling, from the committed catalogue
+//! `runpod/presets.json`. An entry's `settings.presets` lists those it offers: each is an offering
+//! with the live secure price of the GPU type it would start on, and starts with
+//! [`Runpod::start_preset`] on the first GPU type in stock at or under its ceiling.
+//!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
 //! idle pod with [`Runpod::stop_pod`] and resumes it on a request with [`Runpod::resume_pod`]
@@ -73,6 +79,8 @@ use super::{
     Adapter, ConfigError, Contribution, Failure, HttpClient, HttpRequest, Listing, MachineType,
     Offering, Secret, TransportError, MODEL_ENDPOINT,
 };
+
+pub mod presets;
 
 /// The adapter's name in a config entry.
 pub const ADAPTER: &str = "runpod";
@@ -155,6 +163,12 @@ pub struct Settings {
     pub pods: Vec<PodRoute>,
     /// Whether and when the gateway stops an idle pod and resumes it on a request.
     pub scale_down: ScaleDown,
+    /// The presets of the catalogue the entry offers ([`presets`], `story:runpod-model-presets`),
+    /// by id: each is listed as an offering with its price, and only these start from the console.
+    pub presets: Vec<String>,
+    /// The name of the secret whose value is the API key of a pod started from a preset; never a
+    /// value.
+    pub pod_key_secret: Option<String>,
 }
 
 impl Default for Settings {
@@ -164,6 +178,8 @@ impl Default for Settings {
             image: DEFAULT_IMAGE.to_owned(),
             pods: Vec::new(),
             scale_down: ScaleDown::default(),
+            presets: Vec::new(),
+            pod_key_secret: None,
         }
     }
 }
@@ -460,14 +476,31 @@ impl Settings {
     /// A key other than `base_url`, `image`, `cloud_type`, `pods` and `scale_down`, a `base_url`
     /// that is not an `http://` or `https://` URL, an `image` that is empty or holds a space, a
     /// quote or a control character, a `cloud_type` other than `SECURE`, a pod [`read_pods`]
-    /// refuses, or a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
-    /// `idle_seconds` among them).
+    /// refuses, a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
+    /// `idle_seconds` among them), `presets` [`presets::read_ids`] refuses, or a
+    /// `pod_key_secret` that is not a secret name.
     pub fn read(entry: usize, settings: &Map<String, Value>) -> Result<Self, ConfigError> {
         let mut read = Self::default();
         for (key, value) in settings {
             match key.as_str() {
                 "pods" => read.pods = read_pods(entry, value)?,
                 "scale_down" => read.scale_down = ScaleDown::read(entry, value)?,
+                "presets" => read.presets = presets::read_ids(entry, value)?,
+                "pod_key_secret" => {
+                    read.pod_key_secret = Some(
+                        value
+                            .as_str()
+                            .filter(|name| dns_label(name))
+                            .ok_or_else(|| {
+                                ConfigError::field(
+                                    entry,
+                                    "settings.pod_key_secret",
+                                    "a secret name: lower-case letters, digits and - inside",
+                                )
+                            })?
+                            .to_owned(),
+                    );
+                }
                 "image" => {
                     read.image = value
                         .as_str()
@@ -506,7 +539,8 @@ impl Settings {
                     return Err(ConfigError::field(
                         entry,
                         format!("settings.{other}"),
-                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down)",
+                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down, \
+                         presets, pod_key_secret)",
                     ));
                 }
             }
@@ -519,6 +553,13 @@ impl Settings {
 /// quote, no backslash, no control character.
 fn plain(c: char) -> bool {
     !(c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\' | '`' | '$'))
+}
+
+/// A character a further argument of `vllm serve` ([`PodSpec::extra_args`]) may hold: no space and
+/// no control character. Quotes are allowed: the argv is the create's `entrypoint` in exec form,
+/// run without a shell, so a JSON value such as `{"enable_thinking":false}` reaches vLLM as it is.
+fn argv_word(c: char) -> bool {
+    !(c.is_whitespace() || c.is_control())
 }
 
 /// Why a pod was not started, stopped or removed.
@@ -607,6 +648,9 @@ pub struct PodSpec {
     /// vLLM's `--gpu-memory-utilization`, the share of GPU memory it takes, when given; above 0
     /// and at most 1.
     pub gpu_memory_utilization: Option<f64>,
+    /// More arguments of `vllm serve`, after the others: those of a preset
+    /// ([`presets::Preset::pod_spec`]); none for a start request.
+    pub extra_args: Vec<String>,
 }
 
 impl PodSpec {
@@ -689,6 +733,7 @@ impl PodSpec {
                         StartError::invalid("gpu_memory_utilization", "a number")
                     })?),
                 },
+                extra_args: Vec::new(),
             };
         spec.check()?;
         Ok(spec)
@@ -744,6 +789,16 @@ impl PodSpec {
                 "a share above 0 and at most 1",
             ));
         }
+        if self
+            .extra_args
+            .iter()
+            .any(|arg| arg.is_empty() || !arg.chars().all(argv_word))
+        {
+            return Err(StartError::invalid(
+                "extra_args",
+                "non-empty arguments without spaces or control characters",
+            ));
+        }
         Ok(())
     }
 
@@ -759,8 +814,9 @@ impl PodSpec {
     /// `vllm serve <model> --host 0.0.0.0 --port 8000 --served-model-name <served>`, then
     /// `--max-model-len`, `--max-num-seqs` and `--gpu-memory-utilization` when given, then
     /// `--generation-config vllm` (vLLM's own sampling defaults, not the model's
-    /// `generation_config.json`). The form is that of a start of the same image and model that
-    /// served. The API key is not among them: it is the environment variable [`API_KEY_ENV`],
+    /// `generation_config.json`), then [`PodSpec::extra_args`], a preset's further arguments
+    /// (`story:runpod-model-presets`). The form is that of a start of the same image and model
+    /// that served. The API key is not among them: it is the environment variable [`API_KEY_ENV`],
     /// which vLLM's server reads, so the command shows no key.
     pub fn argv(&self) -> Vec<String> {
         let port = MODEL_PORT.to_string();
@@ -792,6 +848,7 @@ impl PodSpec {
             option("--gpu-memory-utilization", share.to_string());
         }
         option("--generation-config", "vllm".to_owned());
+        argv.extend(self.extra_args.iter().cloned());
         argv
     }
 }
@@ -1018,7 +1075,7 @@ impl Runpod {
         let endpoints = data["myself"]["endpoints"]
             .as_array()
             .ok_or(Failure::UnexpectedAnswer)?;
-        endpoints
+        let mut offerings = endpoints
             .iter()
             .map(|endpoint| {
                 let id = endpoint["id"].as_str().ok_or(Failure::UnexpectedAnswer)?;
@@ -1026,9 +1083,12 @@ impl Runpod {
                     contract: MODEL_ENDPOINT,
                     id: id.to_owned(),
                     name: endpoint["name"].as_str().unwrap_or(id).to_owned(),
+                    price: None,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, Failure>>()?;
+        offerings.extend(self.preset_offerings(secret)?);
+        Ok(offerings)
     }
 
     /// Where a pod create goes: [`CREATE_PATH`] on the scheme, host and port of `base_url`

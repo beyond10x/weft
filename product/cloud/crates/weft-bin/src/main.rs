@@ -42,7 +42,8 @@
 //! the open scope marked as the platform's (`weft.scope.Scope.platform`, opened by the cluster
 //! operator with `OpenScope {platform: true}`, cloudspec 7cc0c24; [`StoreSecrets`]); otherwise,
 //! and while no open scope is marked, every provider stays Registered with `secret-missing` and
-//! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
+//! none is called. `GET /weft/providers` lists them for the cluster operator, and `POST
+//! /weft/providers/<name>/start` starts a Runpod preset the entry offers. The file is read
 //! again every second.
 //!
 //! The member secrets of the providers' claude members are granted to the platform's part
@@ -337,7 +338,7 @@ fn main() -> ExitCode {
                 let actor = caller.as_ref().map(|caller| caller.actor.name());
                 host.log().request(None, actor, answer.status);
                 answer.into()
-            } else if request.path == providers::PATH {
+            } else if providers::serves(&request.path) {
                 let answer = providers.answer(request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
                 let actor = caller.as_ref().map(|caller| caller.actor.name());

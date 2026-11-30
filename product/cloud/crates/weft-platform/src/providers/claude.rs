@@ -358,6 +358,7 @@ impl Claude {
                     contract: MODEL_ENDPOINT,
                     id: id.to_owned(),
                     name: model["display_name"].as_str().unwrap_or(id).to_owned(),
+                    price: None,
                 })
             })
             .collect()

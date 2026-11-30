@@ -32,6 +32,7 @@ mod release_later_steps;
 mod release_live;
 mod release_steps;
 mod runpod_pod_command;
+mod runpod_presets;
 mod runpod_scale_down;
 mod secret_store;
 mod short_dir;

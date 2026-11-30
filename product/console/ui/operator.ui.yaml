@@ -1057,3 +1057,9 @@ pages:
         host: GatewayProviders
         reason: "The control host's provider registry (GET /weft/providers) is no ESS view yet"
         stands_in_for: none
+      # story runpod-model-presets: the runpod provider, the model with its cost, OK.
+      - name: runpod_presets
+        title: Start a model on Runpod
+        host: RunpodPresets
+        reason: "The presets a runpod provider offers are offerings of the control host's GET /weft/providers, and their start is its POST /weft/providers/<name>/start; neither is an ESS view or command"
+        stands_in_for: none

@@ -241,6 +241,43 @@ create above. It does not show that the image's vLLM reads `VLLM_API_KEY` (vLLM'
 source say it does). The create's answer was not seen from Runpod; its fields follow the documented
 `Pod` of the REST API v2. No live pod was started with this create yet.
 
+### Presets
+
+`story:runpod-model-presets`. A preset is an approved model with its GPU types in order of
+preference, the least memory per GPU, the image, the vLLM settings (`--max-model-len`,
+`--max-num-seqs`, `--gpu-memory-utilization`, and `vllm_args`, which follow the fixed arguments of
+`PodSpec::argv` in the create's `entrypoint`), the disks and a price ceiling per hour in US dollars.
+The catalogue is committed data, `product/cloud/crates/weft-platform/src/providers/runpod/presets.json`
+(format `weft-runpod-presets/1`), read by `runpod::presets`. It is not in the ESS model: the
+registry is not either, and an offering's price is a field of the route's row only. A preset's
+`served_model` is `<model>@<version>` of its own model, since a pod serves the model under the
+model's name (`PodSpec::served_model_name`); `vllm_args` may not name an argument weft sets
+(`--served-model-name`, `--generation-config` and the others), and may hold quotes, since the
+argv runs without a shell.
+
+The first preset is `Qwen/Qwen3.8-27B-FP8`, routed as `Qwen/Qwen3.8-27B-FP8@fp8`, with a ceiling
+of 2.00 USD per hour for an owner's bound of under 2 EUR. Its settings are llm-gateway's documented
+48 GB profile (`docs/model-profiles.md` of that repository, "Default: broad availability, 32k
+context"): image `vllm/vllm-openai:v0.27.1`, L40S then A40 (48 GB), max model length 32768, 8
+sequences, 0.90 of the GPU's memory, an 80 GB volume holding the model; thinking off
+(`--default-chat-template-kwargs {"enable_thinking":false}`) with the model card's non-thinking
+sampling (`--override-generation-config` with temperature 0.7, top_p 0.8, top_k 20 and
+presence_penalty 1.5), then the profile's flags.
+
+- `settings.presets` lists the ids an entry offers, and an unknown id is refused at parse.
+  `settings.pod_key_secret` names the secret of the started pods' API key.
+- The listing sends one price query per GPU type:
+  `gpuTypes(input: {id}) { id memoryInGb securePrice lowestPrice(input: {gpuCount, secureCloud: true}) { uninterruptablePrice stockStatus } }`.
+  Each preset is an offering with `price {model, machine, per_hr_usd, ceiling_per_hr_usd}`. The
+  machine is the first type that is in stock (`stockStatus` not `null`), priced at or under the
+  ceiling, and not stated below the memory.
+- `POST /weft/providers/<name>/start {"preset"}` (cluster operator only) and
+  `weft runpod start --preset` read the prices again and create the pod through
+  `start_pod_with_key`, so `secure_create` holds. When no type fits, they refuse with the prices
+  and send no create. The
+  route adds the pod to the entry's `settings.pods` in the providers file. The gateway reads that
+  file at its start only.
+
 ### Pod routes and scale-down
 
 `story:runpod-idle-scale-down`. The operator names pods that exist already; weft creates none. The

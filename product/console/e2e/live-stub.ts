@@ -4,7 +4,8 @@
 // every other view. A view's query params select rows whose field of that name equals them, as a
 // view's filter `param.<name>` does. `GET /weft/providers` answers the rows of PROVIDERS to the
 // ClusterOperator and 403 to any other caller, as weft-bin's providers.rs does. Every request is
-// kept with its parsed `X-Weft-Caller` header. `POST /weft/commands/RemoveLink` and
+// kept with its parsed `X-Weft-Caller` header. `POST /weft/providers/<name>/start` answers
+// PRESET_STARTED for a preset the provider offers (story runpod-model-presets). `POST /weft/commands/RemoveLink` and
 // `RemoveComponent` remove a row of the stub's own copy (COMMANDS below).
 // The rows are invented and differ from every fixture row; test/bundles.test.ts holds them to the
 // fields of their views.
@@ -75,7 +76,18 @@ export const RECORDED: Record<string, Row[]> = {
 export const PROVIDERS: Row[] = [
   { name: 'rec-gpu-cloud', adapter: 'runpod', contributes: ['machines', 'offerings'], secret: 'REC_PROVIDER_KEY', state: 'Registered', reason: 'secret-missing', machines: [], offerings: [] },
   { name: 'rec-ready-cloud', adapter: 'runpod', contributes: ['offerings'], secret: 'REC_PROVIDER_KEY_READY', state: 'Ready', reason: null, machines: [], offerings: [{ contract: 'model_endpoint', id: 'rec-offering-1', name: 'rec-offering' }] },
+  {
+    name: 'rec-preset-cloud', adapter: 'runpod', contributes: ['machines', 'offerings'], secret: 'REC_PROVIDER_KEY_PRESETS', state: 'Ready', reason: null,
+    machines: [{ id: 'rec-gpu-48', name: 'REC 48', device_kind: 'rec-gpu-48', count: null, memory_gb: 48 }],
+    offerings: [
+      { contract: 'model_endpoint', id: 'rec-preset-a', name: 'rec-chat@fp8', price: { model: 'Rec/Chat-FP8', machine: 'rec-gpu-48', per_hr_usd: 0.59, ceiling_per_hr_usd: 2 } },
+      { contract: 'model_endpoint', id: 'rec-preset-b', name: 'rec-large@fp8', price: { model: 'Rec/Large-FP8', machine: null, per_hr_usd: null, ceiling_per_hr_usd: 2 } },
+    ],
+  },
 ];
+
+/** The answer of `POST /weft/providers/rec-preset-cloud/start` for `rec-preset-a` (weft-bin's providers.rs). */
+export const PRESET_STARTED = { provider: 'rec-preset-cloud', preset: 'rec-preset-a', model: 'rec-chat@fp8', pod: 'rec-pod-7', gpu: 'rec-gpu-48', per_hr_usd: 0.59, cost_per_hr_usd: 0.59, url: 'https://rec-pod-7-8000.proxy.runpod.net', pods_entry: { id: 'rec-pod-7', model: 'rec-chat@fp8' }, written: true };
 
 export interface SeenRequest {
   method: string;
@@ -119,6 +131,22 @@ export function startControlStub(): Promise<ControlStub> {
     const query = Object.fromEntries(url.searchParams);
     let caller: SeenRequest['caller'];
     try { caller = JSON.parse(String(req.headers['x-weft-caller'] ?? '')); } catch { caller = undefined; }
+    const preset = /^\/weft\/providers\/([^/]+)\/start$/.exec(url.pathname);
+    if (req.method === 'POST' && preset) {
+      // As weft-bin's providers.rs: the ClusterOperator only; a preset the provider offers starts (201), any other is 404.
+      let text = '';
+      req.on('data', (d) => { text += String(d); });
+      req.on('end', () => {
+        let body: Record<string, unknown> | undefined;
+        try { body = JSON.parse(text); } catch { body = undefined; }
+        seen.push({ method: 'POST', path: url.pathname, query, caller, body });
+        if (caller?.actor !== 'weft.actors.ClusterOperator') { answer(res, 403, { refused: 'not granted: only weft.actors.ClusterOperator starts a preset' }); return; }
+        const offered = PROVIDERS.find((p) => p.name === preset[1])?.offerings as Row[] | undefined;
+        if (!offered?.some((o) => o.id === body?.preset && o.price)) { answer(res, 404, { refused: `${preset[1]} offers no preset of that id`, reason: 'preset-not-offered' }); return; }
+        answer(res, 201, PRESET_STARTED);
+      });
+      return;
+    }
     const command = /^\/weft\/commands\/([A-Za-z]+)$/.exec(url.pathname);
     if (req.method === 'POST' && command) {
       let text = '';
