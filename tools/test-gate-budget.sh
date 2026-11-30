@@ -189,21 +189,36 @@ else
   cat "$work/summed.log"; bad "the step (exit $rc) did not print 3 tests, a summed test time of 3.875s and its wall time"
 fi
 
-# The test threads: at least the floor of the step whatever width the pool gave the job (the
-# tests wait more than they compute), a larger count kept.
-for given in unset 1 12; do
-  case $given in 1 | unset) want=6 ;; *) want=$given ;; esac
-  if [ "$given" = unset ]; then set_threads="env -u NEXTEST_TEST_THREADS"; else set_threads="env NEXTEST_TEST_THREADS=$given"; fi
+# The test threads: the width the pool gave the job (NEXTEST_TEST_THREADS) is kept; only a caller
+# that names TEST_STEP_THREADS (the gate, beside its --tokens) sets another. Cases: pool / caller
+# -> threads seen by the tests ("unset": the variable is not set).
+for c in 1/unset/1 unset/unset/unset 12/unset/12 1/6/6 12/6/6 unset/6/6; do
+  given=${c%%/*}; rest=${c#*/}; named=${rest%%/*}; want=${rest#*/}
+  unset_vars="" set_vars=""
+  if [ "$given" = unset ]; then unset_vars="-u NEXTEST_TEST_THREADS"; else set_vars="NEXTEST_TEST_THREADS=$given"; fi
+  if [ "$named" = unset ]; then unset_vars="$unset_vars -u TEST_STEP_THREADS"; else set_vars="$set_vars TEST_STEP_THREADS=$named"; fi
+  set_threads="env $unset_vars $set_vars"
   $set_threads WEFT_SETUP_DIR="$work/empty.d" WEFT_TEARDOWN_DIR="$work/empty.d" \
     WEFT_JUNIT="$work/threads-junit.xml" WEFT_SLOWEST="$work/threads-slowest.txt" \
-    tools/test-step.sh sh -c "echo \"threads=\$NEXTEST_TEST_THREADS\"; cp '$work/summed-src.xml' '$work/threads-junit.xml'" \
-    > "$work/threads-$given.log" 2>&1
+    tools/test-step.sh sh -c "echo \"threads=\${NEXTEST_TEST_THREADS-unset}\"; cp '$work/summed-src.xml' '$work/threads-junit.xml'" \
+    > "$work/threads-$given-$named.log" 2>&1
   rc=$?
-  if [ "$rc" = 0 ] && grep -qx "threads=$want" "$work/threads-$given.log"; then
-    ok "the tests run on $want threads where the pool gave $given"
+  if [ "$rc" = 0 ] && grep -qx "threads=$want" "$work/threads-$given-$named.log"; then
+    ok "the tests run on $want threads where the pool gave $given and the caller named $named"
   else
-    cat "$work/threads-$given.log"; bad "the step (exit $rc) did not run the tests on $want threads where the pool gave $given"
+    cat "$work/threads-$given-$named.log"; bad "the step (exit $rc) did not run the tests on $want threads where the pool gave $given and the caller named $named"
   fi
+done
+for v in 0 x ''; do
+  env TEST_STEP_THREADS="$v" WEFT_SETUP_DIR="$work/empty.d" WEFT_TEARDOWN_DIR="$work/empty.d" \
+    tools/test-step.sh touch "$work/threads-ran" > "$work/threads-bad.log" 2>&1
+  rc=$?
+  if [ "$rc" = 2 ] && [ ! -e "$work/threads-ran" ] && grep -q 'is not a positive number' "$work/threads-bad.log"; then
+    ok "the step refuses TEST_STEP_THREADS='$v' before the tests"
+  else
+    cat "$work/threads-bad.log"; bad "the step (exit $rc) did not refuse TEST_STEP_THREADS='$v' before the tests"
+  fi
+  rm -f "$work/threads-ran"
 done
 
 printf '[toolchain]\nchannel = "0.0.1"\n' > "$work/other-toolchain.toml"
