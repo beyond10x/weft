@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T22:40:00Z",
+  "actor": "human:operator",
+  "artifact": "story:runpod-model-on-volume",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's scale-down request; the live pod test found the model on the container disk"
+  }
+}

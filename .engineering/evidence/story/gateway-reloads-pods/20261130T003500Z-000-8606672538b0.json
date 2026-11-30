@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T00:35:00Z",
+  "actor": "human:operator",
+  "artifact": "story:gateway-reloads-pods",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's standing order for getting Runpod working; pod test 3 found a stopped pod resumed by a gateway with a stale providers file"
+  }
+}
