@@ -7,6 +7,7 @@ title: A cloudspec service part applies as a long-running workload
 relations:
 - decomposes: epic:model-gateway
 - serves: vision:weft
+- decomposes: epic:container-runtime
 revision: 1
 ---
 ## Found

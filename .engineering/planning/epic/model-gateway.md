@@ -6,6 +6,7 @@ status: draft
 title: 'The first real cloudspec run on weft: an LLM gateway with a credential pool on this host'
 relations:
 - serves: vision:weft
+- depends_on: epic:container-runtime
 revision: 1
 ---
 ## Goal

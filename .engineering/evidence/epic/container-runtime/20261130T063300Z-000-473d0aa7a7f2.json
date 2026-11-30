@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T06:33:00Z",
+  "actor": "human:operator",
+  "artifact": "epic:container-runtime",
+  "kind": "epic",
+  "revision": 1,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator, D4 = B, 2026-11-30 07:33 CET: weft gets a container runtime so service parts run under container isolation; spec first; the 17 refusals of the target model-gateway architecture are its list"
+  }
+}

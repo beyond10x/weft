@@ -7,6 +7,7 @@ title: The node publishes and withdraws a workload's ports (the endpoints port)
 relations:
 - decomposes: epic:model-gateway
 - serves: vision:weft
+- decomposes: epic:container-runtime
 revision: 1
 ---
 ## Found

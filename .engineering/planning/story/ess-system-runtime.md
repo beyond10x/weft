@@ -7,6 +7,7 @@ title: A node runs an ess_system part through Spindle under substrate
 relations:
 - decomposes: epic:model-gateway
 - serves: vision:weft
+- decomposes: epic:container-runtime
 revision: 1
 ---
 ## Found
