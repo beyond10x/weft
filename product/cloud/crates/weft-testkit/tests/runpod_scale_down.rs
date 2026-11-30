@@ -370,7 +370,8 @@ fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
 
 /// Acceptance 2: a request for a stopped pod sends one `podResume` (with the pod's id and its GPU
 /// count), waits until the pod answers, and is answered; two concurrent requests share the one
-/// resume. One log line names the resume.
+/// resume. One log line names the resume, with the digest of the providers file that routed it
+/// (`story:gateway-reloads-pods`, outcome 2).
 #[test]
 fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
     let pod = Pod::start(true);
@@ -420,6 +421,14 @@ fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
     assert_eq!(resumed.len(), 1, "{log}");
     assert!(
         resumed[0].contains("pod=pod-a model=m@1 reason=request idle_seconds="),
+        "{log}"
+    );
+    let file = std::fs::read(host.dir.path().join("providers.json")).expect("the file reads");
+    assert!(
+        resumed[0].ends_with(&format!(
+            " providers_digest={}",
+            crate::gateway_reloads_pods::sha256(&file)
+        )),
         "{log}"
     );
 }
