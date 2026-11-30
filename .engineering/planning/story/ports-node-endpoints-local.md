@@ -8,6 +8,8 @@ relations:
 - decomposes: epic:platform-ports
 - serves: vision:weft
 - depends_on: story:ports-node-workloads-local
+- supersedes: story:node-endpoints-expose
+- decomposes: epic:container-runtime
 scope:
 - confidence: cited
   path: product/cloud/crates/weft-agent

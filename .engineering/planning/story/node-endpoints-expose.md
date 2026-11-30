@@ -2,13 +2,25 @@
 format: aep.planning-md/3
 id: story:node-endpoints-expose
 kind: story
-status: draft
+status: archived
 title: The node publishes and withdraws a workload's ports (the endpoints port)
 relations:
 - decomposes: epic:model-gateway
 - serves: vision:weft
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "archived", at: "2026-11-30T07:06:02Z", actor: "human:operator", revision: 3}
 ---
+## Superseded
+
+Superseded by `story:ports-node-endpoints-local` (2026-11-30, the revision of epic
+`container-runtime`): its outcome 1 (expose and withdraw a declared port on a host address) is the
+`expose` and `withdraw` of that story, which also carries `tunnel`, `local_endpoint`,
+`allow_egress` and the checks. The reach of a contract port between linked workloads, which this
+story did not promise, is `story:container-contract-ports`. Kept for its history; it is no longer
+an item of epic `container-runtime`.
+
+
 ## Found
 
 weft serves the `endpoints` runtime port only in part: the node observes that a workload's ports
