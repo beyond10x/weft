@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:container-image-on-node-spec
 kind: story
-status: draft
+status: active
 title: 'Spec: an image present on a node by digest (weft.node.NodeImage), before any runtime code'
 relations:
 - decomposes: epic:container-runtime
@@ -18,7 +18,10 @@ scope:
   path: product/cloud/crates/weft-impl/src/behaviours
 - confidence: cited
   path: quality/spec-diff-acknowledgements.json
-revision: 6
+revision: 9
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T07:08:12Z", actor: "human:operator", revision: 8}
+- {from: "proposed", to: "active", at: "2026-11-30T07:08:12Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Epic
 
@@ -80,16 +83,22 @@ cloudspec change.
 
 ## Acceptance
 
-1. `grep -c -E 'name: weft\.node\.(NodeImage|PrepareImage|RecordImagePresent|RecordImageFailed|ImagesOfNode)$' ess/5-runtime/node.yaml`
-   prints `5` (it prints `0` before this story), and `ess specify validate --path ess
-   --strict-requires` exits 0.
-2. `tools/synth-domain.sh node` prints a passing scenario for each outcome of `PrepareImage`,
-   `RecordImagePresent` and `RecordImageFailed` (among them `not-own-node` of each, and the second
-   prepare of a `Present` digest) and no failed scenario of the domain.
-3. The three commands appear in `ess/9-actors/actors.yaml` under `weft.actors.NodeAgent` and
-   under no other actor (`grep -n -E 'PrepareImage|RecordImagePresent|RecordImageFailed'
-   ess/9-actors/actors.yaml` prints three lines, each within the NodeAgent's `may:` list), and
-   `tools/check-domain.sh node` exits 0.
+1. `ess/5-runtime/node.yaml` declares `weft.node.NodeImage` with the fields `node_id`,
+   `artifact_digest`, `state` and `reason`, the state enum with exactly `Preparing`, `Present`
+   and `Failed`, the commands `weft.node.PrepareImage`, `weft.node.RecordImagePresent` and
+   `weft.node.RecordImageFailed`, and the view `weft.node.ImagesOfNode` keyed by node and state:
+   `grep -c -E 'name: weft\.node\.(NodeImage|PrepareImage|RecordImagePresent|RecordImageFailed|ImagesOfNode)$' ess/5-runtime/node.yaml`
+   prints `5` (`0` before this story), and the test of item 2 reads each field and state name
+   through the generated code, so a wrong name fails to compile.
+2. `tools/synth-domain.sh node` exits 0 with no failed scenario, and
+   `.check/synth-node/report.json` lists a passing scenario id for each outcome of the three
+   commands: the success of each, `not-own-node` of each, a second `PrepareImage` of a `Present`
+   digest that changes nothing, and `RecordImageFailed` with each of `DigestMismatch`,
+   `KindNotServed`, `NotFound` and `Unavailable`.
+3. The three commands appear in `ess/9-actors/actors.yaml` within the `may:` list of
+   `weft.actors.NodeAgent` and of no other actor (`grep -n -E 'PrepareImage|RecordImagePresent|RecordImageFailed' ess/9-actors/actors.yaml`
+   prints three lines, each inside that list), and `tools/check-overlay.sh` exits 0 (`weft.node`
+   relates to `weft.nodes.Assignment`, so `tools/check-domain.sh node` does not apply).
 4. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
 
 ## Rules for this work
