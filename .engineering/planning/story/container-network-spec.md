@@ -19,7 +19,7 @@ scope:
   path: product/cloud/crates
 - confidence: cited
   path: quality/spec-diff-acknowledgements.json
-revision: 5
+revision: 6
 ---
 ## Epic
 
@@ -44,10 +44,18 @@ decision.
   local-models.ports[0], pool.ports[0-1]) as `weft_network_unsupported` (cloudspec 27da731,
   `crates/cloudspec/src/generate/weft/runs.rs:150-157`).
 - weft pins cloudspec at 8d47f02 (`Taskfile.yml:4`).
-- cloudspec drafts the noun in its story `contract-port-addresses`. Its proposal, whose names may
-  change in its review: `cloud.shared.NetworkId`, one network per scope, the address of a contract
-  port is the label of its part plus a port number, and a linked caller gets
-  `<PORT>_ADDRESS=host:port` in its environment. weft vendors it as `weft.shared.NetworkId`.
+- cloudspec settled the design in its story `contract-port-addresses` (2026-11-30, in build): no
+  new network entity. The network is the formation's private network the architecture block
+  already declares (`Formation.internal_domain`, `Component.internal_name`
+  `<name>.<formation>.internal`). A contract port's address is the part's internal name and the
+  port's number (`tcp` or `published` on the contract in port; an `ess_system`'s in ports use
+  `ess_runtime.<part>.port`). One new field: `Link.from_port` (Optional, also on `AddLink` and
+  `LinkAdded`). A linked caller gets `<PORT>_ADDRESS=<host>:<n>` (PORT: the link's `from_port`
+  upper-cased, `-` to `_`); refusals `address_variable_form` and `contract_port_unnumbered`. An
+  out port linked to an external part is carried by that part's reach. Interior contract in
+  ports are reachable only by link peers; border parts stay open. weft's coverage keeps
+  CONTRACT_PORT refused and adds PORT_ADDRESS and EXTERNAL_PORT, all `weft_network_unsupported`
+  until weft serves them.
 
 ## Outcome
 
@@ -85,14 +93,16 @@ this story lands after it (`depends_on`).
 
 ## Acceptance
 
-1. `grep -c 'name: weft.shared.NetworkId$' ess/cloud/0-protocols/shared.yaml` prints `0` at the
-   current pin 8d47f02 and `1` after the bump, and the vendored workloads block names the address
-   of a contract port and the variable a linked caller reads (the names of the review of
-   cloudspec's `contract-port-addresses`; where they differ from the proposal, this body is
-   updated with them before the story is proposed).
-2. `tools/check-vendor-lock.sh` exits 0 with `CLOUDSPEC_REV` at that cloudspec commit, and
-   `ess specify validate --path ess --strict-requires` exits 0.
-3. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
+1. `grep -c 'name: from_port$' ess/cloud/9-composition/architecture.yaml` prints `0` at the
+   current pin 8d47f02 and at least `1` after the bump (the field on `weft.architecture.Link`,
+   and on `AddLink` and `LinkAdded`), and the weft goldens' coverage at the new pin has the rows
+   CONTRACT_PORT, PORT_ADDRESS and EXTERNAL_PORT (`grep -c` of each in
+   `tests/fixtures/cloudspec/` prints at least `1`).
+2. `tools/check-vendor-lock.sh` exits 0 with `CLOUDSPEC_REV` at the cloudspec commit that merges
+   `contract-port-addresses`, and `ess specify validate --path ess --strict-requires` exits 0.
+3. The goldens tests pass at the new pin; a golden whose coverage gained a refused row is updated
+   in the same change, and no part that was applied before is refused after.
+4. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
 
 ## Rules for this work
 
