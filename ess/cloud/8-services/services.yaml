@@ -14,27 +14,71 @@ naming:
 
 types:
 
+  # story:offering-knowledge-and-category: the group an offering is listed under, so a console or
+  # a control plane lists the AI offerings apart from the rest. It follows from the offering's
+  # kind (the attribute `category` of `weft.services.OfferingKind`); the publisher does not
+  # choose it.
+  # story:package-registries: development holds the registries a build fetches its dependencies
+  # from and publishes to.
+  - name: weft.services.OfferingCategory
+    kind: enum
+    variants: [ai, data, messaging, identity, operations, development]
+
+  # story:package-registries: the contracts of layer 1 an offering of the catalog serves, by the
+  # contract's block name; a kind names one with its attribute `contract`.
+  - name: weft.services.OfferingContract
+    kind: enum
+    variants: [container_registry, package_registry]
+
+  # story:package-registries: the package formats a package registry serves, one per registry:
+  # the values of the guarantee `format` of the contract `package_registry` (layer 1).
+  - name: weft.services.PackageFormat
+    kind: enum
+    variants: [go_module, maven, npm, helm, crate]
+
   # § 13 lines 514-526: the kinds of managed service.
+  # story:offering-knowledge-and-category: each kind names its category, the one map from kind to
+  # category. The attribute is required, so a kind without a category is refused when the block
+  # is read; PublishOffering stores it (its published outcomes, one per category).
   # weft@6798e7d:ess/7-services/catalog.yaml:50
+  # story:package-registries: a kind also names the contract it serves and, for a package
+  # registry, the one package format; both attributes are Optional, left out on a kind whose
+  # contract no attribute names yet.
   - name: weft.services.OfferingKind
     kind: enum
+    attributes:
+      - {name: category, type: weft.services.OfferingCategory}
+      - {name: contract, type: Optional<weft.services.OfferingContract>}
+      - {name: format, type: Optional<weft.services.PackageFormat>}
     variants:
-      - queue
-      - stream
-      - cache
-      - kv
-      - sql
+      - {name: queue, attributes: {category: messaging}}
+      - {name: stream, attributes: {category: messaging}}
+      - {name: cache, attributes: {category: data}}
+      - {name: kv, attributes: {category: data}}
+      - {name: sql, attributes: {category: data}}
       # Buckets stay in `weft.resources` (integration decision 2026-11-26); where the object-store
       # offering needs one, it names it by `weft.shared.BucketId`. No field here does yet.
-      - object-store
-      - search
-      - vector
-      - scheduler
-      - model-endpoint
+      - {name: object-store, attributes: {category: data}}
+      - {name: search, attributes: {category: data}}
+      - {name: vector, attributes: {category: ai}}
+      - {name: scheduler, attributes: {category: operations}}
+      - {name: model-endpoint, attributes: {category: ai}}
       # Single sign-on a customer configures for its own users (identity provider connections,
       # applications, user directory). Those are operations of the sso offering's own ESS system,
       # not of this domain.
-      - sso
+      - {name: sso, attributes: {category: identity}}
+      # story:offering-knowledge-and-category: a knowledge store, one store per service instance:
+      # documents put in and passages read back by meaning. What a store keeps and how it answers
+      # are operations of the offering's own API, not of this domain.
+      - {name: knowledge, attributes: {category: ai}}
+      # story:package-registries: a package registry per package format, and the container
+      # registry, each built in-house and named by its format; one registry per service instance.
+      - {name: go-proxy, attributes: {category: development, contract: package_registry, format: go_module}}
+      - {name: maven-repository, attributes: {category: development, contract: package_registry, format: maven}}
+      - {name: npm-registry, attributes: {category: development, contract: package_registry, format: npm}}
+      - {name: helm-repository, attributes: {category: development, contract: package_registry, format: helm}}
+      - {name: crate-registry, attributes: {category: development, contract: package_registry, format: crate}}
+      - {name: container-registry, attributes: {category: development, contract: container_registry}}
 
   # § 4 "Sleep and wake" (lines 274-301): a service instance or an installation may sleep when
   # idle. Only the policy is recorded here, as `weft.shared.SleepPolicy` (`idle_after`, `kind`:
@@ -83,6 +127,12 @@ entities:
       # it keeps the offering's API.
       - name: engine_id
         type: weft.shared.EngineId
+      # story:offering-knowledge-and-category. story:state-compatible-fields: Optional, so an
+      # offering stored before the field reads. Only PublishOffering sets it, from the kind; no
+      # command changes it.
+      - name: category
+        type: Optional<weft.services.OfferingCategory>
+        summary: The group the offering is listed under, set from its kind when it is published. Absent on an offering published before the field, read as not yet categorised.
     relations:
     # OPEN: what happens to live service instances when their offering is retired. Smallest
     # answer: they keep running; only new provisioning is refused.
@@ -379,6 +429,8 @@ events:
       - {name: offering_id, type: weft.shared.OfferingId}
       - {name: name, type: String}
       - {name: kind, type: weft.services.OfferingKind}
+      # story:offering-knowledge-and-category: the category PublishOffering set from the kind.
+      - {name: category, type: weft.services.OfferingCategory}
   # weft@6798e7d:ess/7-services/catalog.yaml:714
   - name: weft.services.OfferingEngineSwapped
     fields:
@@ -491,7 +543,13 @@ commands:
           where: name == input.name
           exists: true
         error: weft.services.OfferingNameTaken
-      - name: published
+      # story:offering-knowledge-and-category: one published outcome per category, each guarded on
+      # the category its kind names (`weft.services.OfferingKind`, attribute `category`), so the
+      # stored category is the kind's. The last, operations, is the default: ESS takes no proof
+      # that guards on the input cover every kind beside the row-set guard above, so one outcome
+      # stays unguarded. A scenario per category (services-publish-offering-*) reads it back.
+      - name: published-ai
+        when: kind.category == ai
         creates: weft.services.Offering
         instance: offering_id
         sets:
@@ -499,12 +557,99 @@ commands:
           kind: input.kind
           summary: input.summary
           engine_id: input.engine_id
+          category: ai
         emits: [weft.services.OfferingPublished]
         payload:
           weft.services.OfferingPublished:
             offering_id: {generated: true}
             name: input.name
             kind: input.kind
+            category: ai
+      - name: published-data
+        when: kind.category == data
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: data
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: data
+      - name: published-messaging
+        when: kind.category == messaging
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: messaging
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: messaging
+      - name: published-identity
+        when: kind.category == identity
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: identity
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: identity
+      # story:package-registries: the registries a build fetches from and publishes to.
+      - name: published-development
+        when: kind.category == development
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: development
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: development
+      - name: published-operations
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: operations
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: operations
 
   # § 13 lines 531-532: "An engine can be swapped without a change of the offering's API." New
   # service instances run on the new engine; live ones move through UpgradeServiceInstanceEngine.
@@ -1256,6 +1401,9 @@ views:
       - {name: name, type: String}
       - {name: kind, type: weft.services.OfferingKind}
       - {name: summary, type: String}
+      # story:offering-knowledge-and-category: the group a console lists the offering under;
+      # absent on an offering published before the field.
+      - {name: category, type: Optional<weft.services.OfferingCategory>}
 
   # story:providers-register: the offerings providers host of one contract, the rows a binding
   # picks from for a need on that contract.

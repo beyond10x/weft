@@ -29,7 +29,7 @@ a silent session. The agent dials plain HTTP.
 ## Build
 
 You need the Rust toolchain pinned in `rust-toolchain.toml` and `ess` at the version
-`ess/ess-inputs.yaml` requires (0.99.18). [Getting started](../getting-started.md#what-you-need)
+`ess/ess-inputs.yaml` requires (0.99.21). [Getting started](../getting-started.md#what-you-need)
 lists both. The control host's crates are generated from the specification, so generate them
 first:
 
@@ -62,7 +62,7 @@ listening 127.0.0.1:8080 callers=test-header
 | `--listen <address>` | `127.0.0.1` | The address to listen on. The test build refuses an address that is not loopback (exit 2). |
 | `--port <n>` | `0`, an ephemeral port | The port. |
 | `--tick-ms <n>` | `200` | The controllers run once every `n` milliseconds. |
-| `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](#providers)). A file the control host refuses stops the start (exit 2). |
+| `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](providers.md#the-providers-file)). A file the control host refuses stops the start (exit 2). |
 | `--secret-store <dir>` | none | The secret store: an encrypted file and its key of mode 0600 in `<dir>` ([Secrets](#secrets)). A store that does not open stops the start (exit 2). |
 
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
@@ -104,7 +104,7 @@ The routes, all on that one port:
 | `GET /docs` | The documentation of both surfaces. Each alone: `/docs/weft-api`, `/docs/weft-control`. Each domain page alone: `/docs/<domain>`, such as `/docs/weft-access`. A browser (`Accept: text/html`) gets HTML; any other request gets the Markdown as `text/markdown; charset=utf-8`. |
 | `POST /node/hello` | The node channel: the node agent opens its session. |
 | `POST /cloudspec/submissions?formation_id=<id>`, `POST /cloudspec/plans/<plan_id>/apply` | A cloudspec submission and its apply ([Submit a cloudspec architecture](cloudspec-submission.md)). |
-| `GET /weft/providers` | The registered providers with their state and reason, for the cluster operator ([Providers](#providers)). |
+| `GET /weft/providers` | The registered providers with their state and reason, for the cluster operator ([Providers](providers.md#list-the-providers)). |
 
 In the test build, a request carries its caller in the header
 `X-Weft-Caller: {"actor": "<qualified actor>", "caller": {...}}`. The caller attributes read are
@@ -113,65 +113,12 @@ counts as no caller.
 
 ## Providers
 
-A provider is an outside service that contributes `machines` (GPU instance types), `offerings`
-(hosted `model_endpoint` endpoints) or `credentials` (members of the credential pool). The adapters
-are `runpod` (`machines`, `offerings`) and `claude` (`credentials`, `offerings`); an entry that
-names another contribution is refused at start, and the message names it. The control host
-registers the providers listed in the file that `--providers` names:
-
-```yaml
-- name: runpod
-  adapter: runpod
-  contributes: [machines, offerings]
-  secret: runpod-api-key
-  settings:
-    base_url: https://api.runpod.io/graphql
-```
-
-```yaml
-- name: claude
-  adapter: claude
-  contributes: [credentials]
-  settings:
-    members:
-      - {secret: claude-token-a, models: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5], cap: 4}
-      - {secret: claude-token-b, model: claude-sonnet-5-5, cap: 4}
-```
-
-`secret` names the provider's key. It is never the key itself; Runpod needs one, Claude only with
-`offerings`. Each Claude member names its own secret, the model it serves (`model`) or the models
-(`models`: one member of the pool per model, named `<secret>.<model>`), and its cap. `settings`
-is optional for Runpod: `base_url`, `image` (the image a Runpod pod serves a model with, default
-`vllm/vllm-openai:v0.29.0`) and `cloud_type`, which takes only `SECURE`: the adapter starts Runpod
-pods on its secure cloud only, and no command of the control host starts one yet. A GPU type for
-which Runpod states no count or memory is listed with `null` for it. The control host reads the
-file again every second, and a provider removed from it is `Retired`.
-
-The control host calls a provider, and the model gateway the address its `--provider` names, over
-`http://` or `https://`. An `https://` server is verified against the host's root certificates
-(`SSL_CERT_FILE` and `SSL_CERT_DIR` when set, else the system's store). A certificate that does not
-verify is refused before the request, and its key, is sent: the provider is `Failing` with the
-reason `unreachable`, and the gateway answers `provider_failed`.
-
-A secret resolves only from the secret store, as a `Platform` secret of the open scope marked as
-the platform's: the scope the cluster operator opened with `weft.scope.OpenScope` and `platform:
-true` (cloudspec 7cc0c24, [Secrets](#secrets)). A second open scope with the mark is refused
-`PlatformScopeTaken`, and while no open scope has it, no provider secret resolves. While any of its secrets is missing, a provider stays `Registered` with the
-reason `secret-missing`, and the control host never calls it; each Claude member shows its own
-state. A value entered into the store makes the control host check its providers again. A provider becomes `Ready` only when
-its secret resolves and its check passes. It becomes `Failing` when the check fails.
-
-`GET /weft/providers` lists them for the caller `weft.actors.ClusterOperator`. Any other caller
-gets `403`:
-
-```shell-session
-$ curl -s -H 'X-Weft-Caller: {"actor": "weft.actors.ClusterOperator", "caller": {}}' \
-    http://127.0.0.1:8080/weft/providers
-{"rows":[{"adapter":"runpod","contributes":["machines","offerings"],"machines":[],"members":[],"name":"runpod","offerings":[],"reason":"secret-missing","secret":"runpod-api-key","state":"Registered"}]}
-```
-
-No answer contains a secret's value. The design, with every state and reason, is
-[`docs/provider-registry.md`](https://github.com/beyond10x/weft/blob/main/docs/provider-registry.md).
+A provider is an outside service that contributes `machines`, `offerings` or `credentials`: the
+adapters `runpod` and `claude`. The control host registers the providers listed in the file that
+`--providers` names, reads it again every second, and lists them with their state and reason at
+`GET /weft/providers`. [Providers](providers.md) has the rest: the providers file, the Claude
+members and the Claude Code CLI the gateway runs for them, the Runpod pods the gateway routes to and
+their `scale_down`, the command `weft runpod`, and the keys each provider and pod reads.
 
 ## Secrets
 
@@ -302,8 +249,12 @@ How an instance runs:
 | Instance | Runs |
 |---|---|
 | A Job, such as a cloudspec `snippet` | Through the daemon's confined exec: an empty workspace and no network. |
-| A `Service` replica | Through the confined exec. With host processes, as a host process, which takes only isolation `None`. |
+| A `Service` replica | Through the workloads adapter of its isolation level when the agent has one: with host processes, a replica of isolation `None` runs as a host process. Any other replica runs through the confined exec. |
 | A process workload (package kind `Process`, isolation `None`) | As a host process. Without host processes, its start is refused `not-served`. |
+| An image workload (package kind `Image`) | Through the workloads adapter of its isolation level, which gets the image by its artifact digest. The agent has no adapter for `Container` yet, so the start is refused `not-served` with the field `isolation`. It never runs as a confined exec or through the adapter of another level. |
+
+The agent holds one workloads adapter per isolation level it serves. Today that is only the host
+processes, for isolation `None`.
 
 Without `--host-processes`, the agent runs exec-only. With the flag, it also runs exec-only when
 it cannot find the daemon's user, or when the daemon does not serve host processes. It then says
@@ -318,6 +269,7 @@ ends:
 ```shell-session
 $ tools/local-weft.sh up
 $ tools/local-weft.sh status
+$ tools/local-weft.sh catalog
 $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
 $ tools/local-weft.sh down
 ```
@@ -348,9 +300,18 @@ $ tools/local-weft.sh down
    `Instance`. A node agent's `ReportDevice` for a GPU answers `unknown-class` until the class
    exists. `up` sends it every time, before the agent starts, and also when the units already
    run. The answer `exists` counts as done.
-6. Starts the node agent as the user unit `weft-local-agent`, as your user, with
+6. Seeds the catalog, every time like the class `gpu`: it registers the engine
+   [cortex](https://github.com/beyond10x/cortex) 0.9.1 for the offering kind `knowledge`
+   (`weft.catalog.RegisterEngine`) and publishes the offering `knowledge` on it
+   (`weft.services.PublishOffering`), both as the cluster operator. The control host files the
+   offering under the category of its kind, `ai`, and answers `published-ai`. An engine `cortex`
+   that is `Registered` and serves `knowledge`, and an offering named `knowledge`, are used again,
+   not sent twice. It then prints each offering of `GET /weft/views/OfferingCatalog` with its
+   kind, its category and its engine. `tools/local-weft.sh catalog` runs this step alone on a
+   running control host. Both need `jq`.
+7. Starts the node agent as the user unit `weft-local-agent`, as your user, with
    `--host-processes` on the daemon's cgroup root. It waits for the agent's first opened session.
-7. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8403`. It
+8. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8403`. It
    answers like the one endpoint of the Anthropic Messages API the gateway calls, and calls no
    model. It is no part of an architecture: cloudspec's `model-gateway-host` names the provider as
    an external part, and a binding gives the gateway its address. Port 8402 belongs to the part
@@ -498,54 +459,9 @@ No component accepts the commands of `weft.builds`, `weft.observability.OpenTrac
 `RetireTraceStream`, so the control host has no route for them and answers `404`.
 
 Pool and gateway read the control host's providers file (`--providers`, the same format and
-parser). A provider's id is its `name`. `AddMember` with a `provider_id` is accepted for a provider
-of the file that contributes `credentials`. It is refused `404 no_such_provider` for a name the
-file does not have, and `409 not_contributed` for a provider that contributes no credentials. The
-pool takes each provider of the file as `Ready`; it does not check its secrets. A member's row in
-`GET /views/Members` carries its `provider_id`, or `null`. The gateway calls a member of a
-`claude` provider by running the Claude Code CLI, the provider's `settings.cli` (by default
-`claude` on the gateway's `PATH`), not over HTTP:
-
-```sh
-claude -p --output-format json --model <model> --no-session-persistence --tools "" \
-  --strict-mcp-config --setting-sources "" --disable-slash-commands
-```
-
-The member's token, a Claude subscription's setup-token, goes in `CLAUDE_CODE_OAUTH_TOKEN`, and
-the prompt on standard input. The CLI runs in an empty directory of its own, which is also its
-`HOME`, and is removed after the call. It gets no other variable of the gateway than `PATH`, the
-locale, the time zone and proxy settings, so no `ANTHROPIC_API_KEY` and no other member's token
-reaches it. No tool, MCP server, settings file or system prompt of weft's own is added. The
-answer is the `result` of the CLI's JSON, the token counts its `usage.input_tokens` and
-`usage.output_tokens`. A CLI error after the API refused the token (`401`, `403`) makes the member
-`Rejected`, after a limit (`429`) it records the limit for 60 s, and anything else answers
-`502 provider_failed`. The log names the error's type, never the CLI's text or the token. A member
-without a provider goes to `--provider` over the Messages API (`POST /v1/messages`,
-`Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`), the stub provider on 8403. A
-provider's model id names no version, such as `claude-sonnet-5-5`. `GET /models` lists it with the
-version `latest`, and an invoke of that name with version `latest` reaches its members. A model
-that is `<name>@<version>` is listed as it is.
-
-A member of the pool is `Active`, `LoginRequired`, `Rejected` or `Retired`. When the provider answers `401` or `403`
-for a member's credential, the gateway records it at the pool (`RecordCredentialRejected`, reason
-`unauthorized`, or `expired` or `revoked` when the provider's message says so). The member is
-`Rejected` with the reason and the time and takes no new session, its session ends with
-`ended_reason` `credential_rejected`, and the gateway calls the provider again with another member.
-Once the member's secret is replaced, `ReinstateMember` makes it `Active` again; `RetireMember`
-removes it for good. `GET /views/Capacity` on the pool gives one row per model over its `Active`
-members, and the console's model gateway page shows it with each member's state and each session's
-`ended_reason`.
-
-The pool keeps the figures of cloudspec 7cc0c24 (`story:credential-pool-kpis`). A member carries
-`counted` (whether it counts in the usable capacity; `true` when a members file does not say),
-`in_flight_cap`, and, from `RecordLimit`, its limit `windows`, `weekly_used_percent` and
-`limited_until` (a report without `limited_until` lifts the limit). `RequireLogin` makes an
-`Active` member `LoginRequired` until `CompleteLogin`: it takes no session and counts in no
-`Capacity` row. A session carries `attempts`, `rebinds`, `queue_wait_ms`, `last_model`,
-`last_ttfb_ms` and `last_seen`, which `QueueRequest`, `StartRequest` and `RecordRequest` write;
-`RecordRequest` also gives the member its `last_outcome` and `last_model`. `Capacity` adds
-`usable_now`, `usable_with_weekly_room`, `usable_in_use` and `weekly_room_percent`. The gateway
-sends none of the request commands yet.
+parser). How the pool takes a provider's members, how the gateway calls a member of a `claude`
+provider through the Claude Code CLI, and the states and figures of a member are on
+[Providers](providers.md#claude-members-and-the-claude-code-cli).
 
 The ports on `127.0.0.1`:
 
@@ -655,7 +571,7 @@ weft:
 
 | Secret | Read by | Reaches it |
 |---|---|---|
-| `runpod-api-key` | the provider `runpod` of `providers.json` | at once |
+| `runpod-api-key` | the provider `runpod` of `providers.json`; the gateway as `RUNPOD_API_KEY` when that entry names `pods` (the apply adds the grant to the submission) | the provider at once; the gateway at the next `apply` |
 | `claude-token-a`, `claude-token-b` | the members of the provider `claude`; the gateway only through a grant an earlier build sent, kept by the state upgrade, as `CLAUDE_TOKEN_A`, `CLAUDE_TOKEN_B` | the members at once; the gateway at the next `apply` |
 | `model-credential-a`, `model-credential-b` | the gateway, as `MODEL_CREDENTIAL_A`, `MODEL_CREDENTIAL_B`, the grants of cloudspec's `fixtures/weft/model-gateway-host-secrets.yaml` | at the next `apply` |
 
@@ -719,7 +635,7 @@ mark `platform` and records as the account's scope.
    Before a value, a provider reads `Registered, secret-missing`, and so does each member without
    one. `claude` is `Ready` once both members' secrets resolve. `runpod` then reads `Failing,
    transport-unsupported`: its default address is `https://`, and the control host's client speaks
-   `http://` only ([Providers](#providers)).
+   `http://` only ([Providers](providers.md#addresses-and-keys)).
 4. Run the same `apply` again. It finds that a granted secret has a value it did not have at the
    last apply, applies the same file again, and the gateway starts with `MODEL_CREDENTIAL_A`. The
    invoke of `stub-model@1` then answers 200 through member `a`.
@@ -763,6 +679,7 @@ rules. The refusal is `NotServed` and names the field:
 | Field | Refused when |
 |---|---|
 | `isolation` | The isolation is not `None`. |
+| `image` | The workload names an image. A host process runs none. |
 | `run_as` | The user is not the daemon's user. substrate serves host processes only to a client of its own uid and runs them as that uid. The agent reads that user once, from the owner of the socket. |
 | `prestart.privileged` | A prestart step is privileged. |
 | `stop.kill` | The kill scope is `Main`: substrate's stop always ends every process of the cgroup. |

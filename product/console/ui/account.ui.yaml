@@ -897,27 +897,25 @@ pages:
     header:
       help: {text: "weft shows where a secret is and who may read it, never its value."}
       actions: [{name: create, opens: create, label: New secret}]
+      total: rows
     sections:
       - name: filters
         component: filter_bar
         binds: [state.search]
         search: {binds: state.search, placeholder: Search secrets}
-      - name: list
-        component: collection
-        reads: {view: weft.secrets.Secrets, key: secret_id, params: {scope_id: actor.scope_id}, filter: row contains state.search}
-        columns:
-          - {field: name, label: Secret}
-          - {field: scope, as: badge, tone: info}
-          - {field: path, label: Path}
-          - {field: backend_id, label: Backend, label_from: {view: weft.secrets.SecretBackends, field: name, key: backend_id}}
-          - {field: state, as: badge, tone_by: lifecycle}
-        expand:
-          component: collection
-          reads: {view: weft.secrets.SecretGrants, key: grant_id, params: {secret_id: row.secret_id}}
-          columns: [{field: identity, label: Workload identity}, {field: mode, as: badge, tone: neutral}, {field: target}, {field: pin, as: badge, tone: info}, {field: state, as: badge, tone_by: lifecycle}]
-        row_actions:
-          - {name: version, opens: version, label: New version}
-          - {name: grant, opens: grant, label: Grant}
+      # story:claude-member-secrets: a secret a provider manages (claude-<account> of a claude
+      # member named by account) is hidden until "Show managed secrets" is on, and names its
+      # provider. The provider is the row's managed_by (story:cloudspec-pin-5535eb3, cloudspec
+      # 5535eb3), but ess-ui/1 has no switch that turns a row filter on and off and no count of the
+      # rows a filter hides, so the list is a host slot: SecretList (src/hosts/secrets.tsx) draws
+      # the rows as the collection it stands in for: name, scope, path, backend and state plus
+      # Managed by, the grants of a secret on expand, and the row actions version and grant.
+      - {name: list, remove: true}
+      - name: rows
+        host: SecretList
+        reason: "ess-ui/1 has no switch that turns a row filter on and off, nor a count of the rows it hides; a secret whose managed_by names a provider is hidden until the operator shows it"
+        stands_in_for: collection
+        reads: {view: weft.secrets.Secrets, key: secret_id, params: {scope_id: actor.scope_id}}
     overlays:
       create:
         kind: drawer

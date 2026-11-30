@@ -384,6 +384,29 @@ export function textGlance(args: { text: string; navigation: string[] }): number
 }
 
 /**
+ * Waits in the page, at most `ms`, until it shows the page of its URL: until the document's title is
+ * the title the server gives for the URL's path. A click on a link of the site changes the URL at
+ * once and shows the next page only once that page's scripts have arrived; until then the page
+ * before is shown under the new URL. Answers '' when the page is shown, else what it shows. A
+ * document the server gives no title for (a fixture written into the page, the stub of a page off
+ * the site that cannot be fetched) is taken as shown. Every page of the sitemap has a title of its
+ * own (`ux/harness.spec.ts`).
+ */
+export async function showsItsUrl(ms: number): Promise<string> {
+  if (!/^https?:$/.test(location.protocol)) return '';
+  let want = '';
+  try {
+    const answer = await fetch(location.pathname, { cache: 'no-store' });
+    want = new DOMParser().parseFromString(await answer.text(), 'text/html').title;
+  } catch {
+    return '';
+  }
+  if (!want) return '';
+  for (let waited = 0; document.title !== want && waited < ms; waited += 40) await new Promise((done) => setTimeout(done, 40));
+  return document.title === want ? '' : `the page of ${location.pathname} is "${want}", the page shows "${document.title}"`;
+}
+
+/**
  * A signature of what is rendered and where the page stands, to wait until it has settled. It
  * counts the Tab stops too: a box that becomes focusable once it measures its own overflow (a wide
  * table) changes the keyboard path after the text has settled.

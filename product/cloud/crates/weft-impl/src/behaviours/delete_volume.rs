@@ -10,9 +10,11 @@
 //! 5. `claimed`: a claim that is not `Released` names the volume;
 //! 6. `read-by-a-binding`: an `Active` binding names the volume (a read-only binding leaves it
 //!    `Available`);
-//! 7. `deleted`: an `Available` or `Failed` volume moves to `Deleted` (`delete`), and
+//! 7. `cancelled` (cloudspec 3f39b49): a `Provisioning` volume moves to `Deleted` (`cancel`), and
+//!    `VolumeDeleted`; a late report of its provisioner is refused `deleted-before-report`;
+//! 8. `deleted`: an `Available` or `Failed` volume moves to `Deleted` (`delete`), and
 //!    `VolumeDeleted`;
-//! 8. `wrong-state` otherwise: a volume `Provisioning` or already `Deleted`.
+//! 9. `wrong-state` otherwise: a volume already `Deleted`.
 
 use crate::behaviour::{BindingStorage, ClaimStorage, Context, VolumeStorage};
 use weft_types::claims::obligations::DeleteVolumeBehavior;
@@ -51,6 +53,15 @@ impl DeleteVolumeBehavior for Ports {
             binding.data.volume_id.as_ref() == named && binding.state == BindingState::Active
         }) {
             return Ok(DeleteVolumeOutcome::ReadByABinding { error: UnitInUse });
+        }
+        if volume.state == VolumeState::Provisioning {
+            volume.state = VolumeState::Deleted;
+            VolumeStorage::put(self, volume);
+            return Ok(DeleteVolumeOutcome::Cancelled {
+                volume_deleted: VolumeDeleted {
+                    volume_id: input.volume_id,
+                },
+            });
         }
         if !matches!(volume.state, VolumeState::Available | VolumeState::Failed) {
             return Ok(DeleteVolumeOutcome::WrongState {

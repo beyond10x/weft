@@ -119,6 +119,7 @@ impl CreateSecretBehavior for Ports {
                     path: input.path,
                     name: input.name.clone(),
                     backend_id: input.backend_id,
+                    managed_by: input.managed_by,
                 },
             },
         );

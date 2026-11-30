@@ -179,6 +179,16 @@
         "tolerance": 0
       }
     },
+    "page.docs-run-providers": {
+      "axe.minor": {
+        "value": 1,
+        "tolerance": 0
+      },
+      "axe.moderate": {
+        "value": 0,
+        "tolerance": 0
+      }
+    },
     "page.docs-simulator-install": {
       "axe.minor": {
         "value": 1,

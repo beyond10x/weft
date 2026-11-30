@@ -65,7 +65,12 @@ leftovers() { ls -d "$cache".tmp.* "$cache".old.* "$cache".lock 2>/dev/null; }
 rm -rf "$work"
 mkdir -p "$work"
 cp -R "$fixture" "$spec"
-cp -R "$fixture" "$work/spec.orig"
+# The fixture requires the release ess/ess-inputs.yaml requires, the one place it is named, so the
+# self-test runs on the ess the gate runs.
+want="$(sed -n 's/^requires:[[:space:]]*//p' ess/ess-inputs.yaml | head -n 1)"
+[ -n "$want" ] || { echo "test-generated: ess/ess-inputs.yaml requires no ess release" >&2; exit 2; }
+sed "s/^requires:.*/requires: $want/" "$fixture/ess-inputs.yaml" > "$spec/ess-inputs.yaml"
+cp -R "$spec" "$work/spec.orig"
 release=$(sed -n 's/^requires:[[:space:]]*ess[[:space:]]*\([^[:space:]]*\).*/\1/p' "$spec/ess-inputs.yaml")
 
 # An ess that must not be called, and one that writes part of its output, then fails or hangs.
@@ -320,7 +325,9 @@ jq -s -r --argjson lines "$one_time_lines" '
    "telemetry-close-log-streams-on-exit", "telemetry-close-log-streams-on-eviction",
    "telemetry-retire-series-on-exit", "telemetry-retire-series-on-eviction", "edge-backend-ready",
    "edge-backend-restore", "edge-backend-restarting", "edge-backend-exited",
-   "node-stop-processes-on-release", "node-close-endpoint-on-release"] as $removed
+   "node-stop-processes-on-release", "node-close-endpoint-on-release",
+   "node-stop-processes-on-end", "node-close-endpoint-on-end",
+   "r2-end-assignment-on-failure", "r2-end-assignment-on-exit"] as $removed
   | def otr: [.. | objects | select(has("one_time_response"))] | length;
     def drop_otr: walk(if type == "object" then del(.one_time_response) else . end);
     def expected($file):

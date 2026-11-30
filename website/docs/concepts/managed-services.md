@@ -1,6 +1,6 @@
 ---
 title: Managed services
-description: The planned catalog of weft - managed services by name (queues, streams, caches, databases, object stores, search, single sign-on), their plans, service instances and bindings, and ready-made products.
+description: The planned catalog of weft - managed services by name (queues, streams, caches, databases, object stores, search, single sign-on, model endpoints, vector indexes, knowledge stores, package and container registries) in six categories, their plans, service instances and bindings, and ready-made products.
 status: planned
 ---
 
@@ -33,23 +33,49 @@ installs. No engine runs behind any kind below; the catalog exists as specificat
 An **offering** is a kind of managed service weft provides by name, with a simplified API of its
 own. Each kind's API is meant to become an ESS system of its own, with SDKs generated from it.
 
-| Kind | What it is for |
-|---|---|
-| `queue` | Messages with acknowledgement, retry and a dead letter. |
-| `stream` | An ordered, replayable event log with consumers. |
-| `cache` | Key-value with expiry and no durability promise. |
-| `kv` | Durable key-value with versions. |
-| `sql` | A relational database. |
-| `object-store` | Buckets of objects. |
-| `search` | A text index. |
-| `vector` | A vector index. |
-| `scheduler` | Timed delivery of messages. |
-| `model-endpoint` | An inference endpoint for a model package. |
-| `sso` | Single sign-on a customer configures for its own users: identity provider connections, applications, a user directory. |
+| Kind | What it is for | Category |
+|---|---|---|
+| `queue` | Messages with acknowledgement, retry and a dead letter. | `messaging` |
+| `stream` | An ordered, replayable event log with consumers. | `messaging` |
+| `cache` | Key-value with expiry and no durability promise. | `data` |
+| `kv` | Durable key-value with versions. | `data` |
+| `sql` | A relational database. | `data` |
+| `object-store` | Buckets of objects. | `data` |
+| `search` | A text index. | `data` |
+| `vector` | A vector index. | `ai` |
+| `scheduler` | Timed delivery of messages. | `operations` |
+| `model-endpoint` | An inference endpoint for a model package. | `ai` |
+| `sso` | Single sign-on a customer configures for its own users: identity provider connections, applications, a user directory. | `identity` |
+| `knowledge` | A knowledge store: each instance is one store of facts, each citing the document it came from, fed on a schedule by the sources its spec connects. | `ai` |
+| `go-proxy` | A Go module proxy: a package registry of the format `go_module`. | `development` |
+| `maven-repository` | A Maven repository: a package registry of the format `maven`. | `development` |
+| `npm-registry` | An npm registry: a package registry of the format `npm`. | `development` |
+| `helm-repository` | A Helm chart repository: a package registry of the format `helm`. | `development` |
+| `crate-registry` | A Cargo crate registry: a package registry of the format `crate`. | `development` |
+| `container-registry` | A container image registry. | `development` |
+
+The **category** is the group a console lists an offering under: `ai`, `data`, `messaging`,
+`identity`, `operations` or `development`. The kind decides it, as the table shows; the publisher does not choose
+it. An offering published before the category existed has none: its row reads the category as
+absent.
 
 An **engine** is the versioned implementation behind one or more kinds. It is internal: a tenant
 sees the offering's API, never the engine's, so an engine can be swapped without a change of that
 API.
+
+The engine behind `knowledge` is [cortex](https://github.com/beyond10x/cortex): each instance is
+one EKR store, in SQLite or PostgreSQL. The local weft (`tools/local-weft.sh up`, or `catalog` on
+a running one) registers cortex and publishes the offering `knowledge` on it, so its offering
+views list `knowledge` under `ai`. No instance of it is provisioned yet.
+
+The kinds of `development` are the registries a build fetches its dependencies from and publishes
+to, one registry per service instance. Five serve cloudspec's contract `package_registry` in one
+package format each (`go_module`, `maven`, `npm`, `helm`, `crate`): a published version is never
+revised, a withdrawn one stays fetchable by its exact version, access is default deny. The sixth,
+`container-registry`, serves the contract `container_registry`. A need on `package_registry` names
+its format; weft refuses a submission whose need names none
+([`NeedFormat`](../run/cloudspec-submission.md#what-weft-refuses)). Each registry is to be built
+in-house; no engine exists for any of them yet, so the local weft registers none.
 
 ## Plans
 

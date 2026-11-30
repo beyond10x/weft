@@ -115,14 +115,22 @@ none is written before the specification of what it implements.
   (2026-11-26: a synthesis held 22 GB and the host ran out of memory). Start each run under
   `systemd-run --user --scope -p MemoryMax=12G timeout 900 tools/synth-domain.sh <name>`, one at a
   time (2026-11-29: a run of the scheduling subset on ess 0.99.19 held 7.3 GB after 58 minutes
-  and the host fell to 2 GB available, which stopped another repository's gate).
+  and the host fell to 2 GB available, which stopped another repository's gate). The scope bounds
+  only a run outside the pool: a synthesis the script starts through `slot` runs in the pool's
+  service, which the scope's MemoryMax does not reach (2026-11-30: the node subset grew to 13.7 GB
+  under `slot --here` inside a 12G scope). The remote build node's `ess` differs from the pinned
+  one and the script's PATH does not reach it, so a node run there fails at once.
 - `docs/domain-sketch.md`: the design every specification file follows.
 - `website/`: the public documentation site (Docusaurus 3.10.2, `@beyond10x/docs-system`, setup
   copied from spindle), published at `https://beyond10x.github.io/weft/` by
   `.github/workflows/pages.yml` (builds on pull requests and `main`, uploads on `main`) and
   `b10x-docs-site.yml` (deploys). Build and check it as the forge's job "Build documentation"
-  does: `slot --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the Playwright
-  browser, the build, the ux run of `website/ux/` with its baseline ratchet, the typecheck).
+  does: `slot --tokens 7 --timeout 15m task docs-site` (`tools/docs-site.sh`: npm ci, the
+  Playwright browser, the build, the ux run of `website/ux/` with its baseline ratchet, the
+  typecheck). Outside CI the ux run starts 6 workers (`UX_WORKERS`, read by
+  `website/playwright.config.ts`; the forge's job keeps 2), so the job holds 7 slots: one per
+  worker, one for the build, the server and the browser (§ Rules for the specification, the gate
+  command).
   Its install lives in the target directory, and `tools/docs-site.sh` writes
   `website/node_modules` as a link to it: a slot build node keeps the job's target directory
   between jobs and removes the other ignored paths of the checkout, so npm ci runs only when its
@@ -182,6 +190,43 @@ none is written before the specification of what it implements.
 - `ess specify validate --path ess --strict-requires` is the gate, run as `slot task check` (the
   slot hook refuses a bare `task check`). `tools/check-domain.sh` calls `ess` directly and runs
   without `slot`.
+- A change under `website/` or to `tools/docs-site.sh` makes the gate run the docs site
+  (`tools/check.d/45-docs-site.sh`), whose ux run starts 6 Playwright workers and Chromium. Run
+  that gate as `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6;
+  tools/test-setup.d/10-generated.sh && task check'`. The step cannot claim the slots itself: a `slot` call inside a running slot job starts
+  no job and claims no slot, it runs on the outer job's slots (`SLOT_JOB` unchanged, measured on
+  slot 0.45.0). A job's slot count bounds no CPU on a build node (no cgroup limit per job); the
+  workers are what made the run fast. Measured 2026-11-29 on a build node at load 47 of 32 CPUs:
+  2 workers took 96 s with `--tokens 1` and 104 s with `--tokens 4` (over the run's 105 s
+  limit), 4 workers 67 to 73 s, 6 workers 51 to 52 s. `--tokens 7` tells the pool what the run
+  uses: one slot per worker, one for the build, the server and the browser.
+  `tools/check.d/46-docs-site-tokens.sh` fails when a documented `--tokens` differs from the
+  workers plus one. CI has no slot: `pages.yml` runs the ux run with the config's 2 workers.
+- A red step of the local gate is investigated before any rerun: read its failing lines and name
+  the cause first (story screen-only-ratchet-flake: a docs-site ratchet failure that passed on a
+  rerun of the same tree hid a harness wait that ended on time instead of on the page's state).
+- The root workspace's tests wait more than they compute (2026-11-30: about 33 s of CPU in about
+  125 s of summed test time on a quiet build node, 280 to 365 s summed on a loaded host). slot
+  sets their width (`NEXTEST_TEST_THREADS`), 1 on a loaded node, and at 1 they ran one after
+  another and the step stopped at 120 s. `tools/test-step.sh` keeps that width; only a caller that
+  holds the slots names another with `TEST_STEP_THREADS`: the gate command above sets 6 beside
+  `--tokens 7`, and `46-docs-site-tokens.sh` fails when the two differ. A bare `slot task test`
+  runs on the width slot gave. The step prints the summed test time beside the wall time and
+  their quotient: a quotient near 1 is a
+  run held to one thread, not a slow test. The control hosts of the tests tick every
+  `weft_testkit::TICK_MS` (50 ms, the binary's default is 200 ms) and an in-process node agent
+  passes every 20 ms (`weft_agent::agent::Options::pass`); a case that needs the binary's timing
+  names `--tick-ms` itself. The other product timers the tests wait on are lowered by the harness
+  in the test build only, with the product default unchanged (story test-step-timer-waits): the
+  control host's providers reload (`--provider-reload-ms`, taken only with feature
+  `test-callers`; `weft_testkit::PROVIDER_RELOAD_MS`), the `weft-agent` binary's pass and redial
+  delay (`WEFT_AGENT_TEST_PASS_MS`, `WEFT_AGENT_TEST_REDIAL_MS`, read only with debug assertions;
+  `weft_testkit::node_agent`), and the model gateway's second of `idle_seconds` and
+  `resume_seconds` and its pod tick (`WEFT_GATEWAY_TEST_SECOND_MS`,
+  `WEFT_GATEWAY_TEST_POD_TICK_MS`, same rule). A case that waits on a product value no harness
+  can lower (substrate's least lease of 1 s, a workload's least delay or period of 1 s) says so
+  in its comment. The substrate daemon of the tests keeps its state file on the tmpfs beside its
+  socket: substrate commits with `synchronous=FULL`.
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks

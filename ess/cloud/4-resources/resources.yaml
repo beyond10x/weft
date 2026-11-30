@@ -40,6 +40,13 @@ types:
     variants: [Ready, Failed]
 
 entities:
+  # story:groups-and-storage-gaps: a Volume, Filesystem or Bucket is deleted from Provisioning too,
+  # by the same delete command, to the same Deleted state and with the same event as from
+  # Available or Failed: that cancels it, so a unit whose provisioner never reports does not stay
+  # Provisioning. The move is a transition of its own (`cancel`), since a stored row's `delete`
+  # keeps its route (scripts/check-state.sh). A provisioner that reports on a unit deleted before
+  # its report is refused by name (`deleted-before-report`, UnitDeleted) and removes what it made;
+  # the unit stays Deleted.
   # Brief (Volume) and section 6 line 401 `volume`: persistent, bound to a zone or to one node,
   # one writer at a time. Lifetime independent (section 6 line 393): it outlives instances.
   # OPEN: what provisions a zone volume (a storage backend of the cluster, or the node agent of
@@ -107,6 +114,7 @@ entities:
         - {name: attach, from: [Available], to: Attached}
         - {name: detach, from: [Attached], to: Available}
         - {name: delete, from: [Available, Failed], to: Deleted}
+        - {name: cancel, from: [Provisioning], to: Deleted}
 
   # Brief (VolumeSnapshot) and section 6 line 401 `snapshot`: a point-in-time copy of a volume, in
   # the volume's account and zone; a new volume can be restored from it.
@@ -199,6 +207,7 @@ entities:
         - {name: provisioned, from: [Provisioning], to: Available}
         - {name: fail, from: [Provisioning], to: Failed}
         - {name: delete, from: [Available, Failed], to: Deleted}
+        - {name: cancel, from: [Provisioning], to: Deleted}
 
   # Brief (Bucket) and section 6 line 401 `bucket`: an object store bucket of one account,
   # reachable from the whole cluster.
@@ -210,6 +219,8 @@ entities:
   # (2026-11-26, caller's decision): buckets stay here; the catalog's object-store offering refers
   # to a bucket by weft.shared.BucketId.
   # weft@6798e7d:ess/3-resources/resources.yaml:204
+  # story:groups-and-storage-gaps: a cluster-wide bucket is on no node, so its provisioner is a
+  # cluster-scope actor (weft.actors.ControlPlane reports it provisioned and its object count).
   - name: weft.resources.Bucket
     naming:
       summary: An object storage bucket of one scope, reachable from the whole cluster.
@@ -219,8 +230,16 @@ entities:
     fields:
       - name: scope_id
         type: weft.shared.ScopeId
+      # story:groups-and-storage-gaps: CreateBucket admits 1 to 63 characters of lower-case
+      # letters, digits, `-` and `.` (`name-not-admitted`). A row stored before keeps its name.
       - name: name
         type: String
+      # story:groups-and-storage-gaps: the number of objects the bucket held when its provisioner
+      # last reported: 0 when it reported the bucket provisioned (ReportBucketProvisioned), then
+      # each count it reports (ReportBucketObjects). weft.claims.DeleteBucket reads it.
+      - name: object_count
+        type: Optional<Integer>
+        summary: The number of objects the bucket held at its provisioner's last report, 0 once provisioned. Absent on a bucket stored before the field and on one not yet provisioned; DeleteBucket refuses an Available bucket without a count until its provisioner reports one.
     relations:
       - name: scope
         kind: references
@@ -239,6 +258,7 @@ entities:
         - {name: provisioned, from: [Provisioning], to: Available}
         - {name: fail, from: [Provisioning], to: Failed}
         - {name: delete, from: [Available, Failed], to: Deleted}
+        - {name: cancel, from: [Provisioning], to: Deleted}
 
 errors:
   # hardening pass 1 D3: also answers when the request names an account other than the caller's,
@@ -270,6 +290,11 @@ errors:
   # weft@6798e7d:ess/3-resources/resources.yaml:256
   - name: weft.resources.BucketNameTaken
     summary: A bucket of this name exists in the cluster.
+  # story:groups-and-storage-gaps
+  - name: weft.resources.BucketNameNotAdmitted
+    summary: The bucket name is empty, longer than 63 characters, or holds a character other than a lower-case letter, a digit, '-' or '.', and no bucket was created.
+  - name: weft.resources.UnitDeleted
+    summary: The unit was deleted before its provisioner reported, and it stays Deleted; the provisioner removes what it made.
 
 events:
   # weft@6798e7d:ess/3-resources/resources.yaml:262
@@ -379,6 +404,12 @@ events:
   - name: weft.resources.BucketDeleted
     fields:
       - {name: bucket_id, type: weft.shared.BucketId}
+
+  # story:groups-and-storage-gaps
+  - name: weft.resources.BucketObjectsReported
+    fields:
+      - {name: bucket_id, type: weft.shared.BucketId}
+      - {name: object_count, type: Integer}
 
 commands:
   # Brief (Volume) and section 6 line 401 `volume`: create an empty volume.
@@ -504,6 +535,10 @@ commands:
       - name: no-such-volume
         unknown_instance: true
         error: weft.resources.NotFound
+      # story:groups-and-storage-gaps: a volume deleted while Provisioning (above, Volume).
+      - name: deleted-before-report
+        when_subject: {predicate: state == Deleted}
+        error: weft.resources.UnitDeleted
       - name: failed
         when: result == Failed
         moves: weft.resources.Volume.fail
@@ -679,6 +714,10 @@ commands:
       - name: no-such-filesystem
         unknown_instance: true
         error: weft.resources.NotFound
+      # story:groups-and-storage-gaps: a filesystem deleted while Provisioning (above, Volume).
+      - name: deleted-before-report
+        when_subject: {predicate: state == Deleted}
+        error: weft.resources.UnitDeleted
       - name: failed
         when: result == Failed
         moves: weft.resources.Filesystem.fail
@@ -712,6 +751,109 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.resources.NotFound
+      # story:groups-and-storage-gaps: a bucket name is 1 to 63 characters of lower-case letters,
+      # digits, `-` and `.`. ESS has no pattern predicate, so the character set is the refusal of
+      # every other character: one past ASCII makes the byte length differ from the character
+      # count, and each other ASCII character is one `contains` (the 33 control characters, then
+      # the printable ones, upper-case letters among them). The name stays a String, not a newtype
+      # with an alphabet, so a stored name keeps its type and a scenario can send a refused name.
+      - name: name-not-admitted
+        when:
+          any:
+            - name.count < 1
+            - name.count > 63
+            - "name.utf8_bytes != name.count"
+            - {name: {contains: "\x00"}}
+            - {name: {contains: "\x01"}}
+            - {name: {contains: "\x02"}}
+            - {name: {contains: "\x03"}}
+            - {name: {contains: "\x04"}}
+            - {name: {contains: "\x05"}}
+            - {name: {contains: "\x06"}}
+            - {name: {contains: "\x07"}}
+            - {name: {contains: "\x08"}}
+            - {name: {contains: "\x09"}}
+            - {name: {contains: "\x0a"}}
+            - {name: {contains: "\x0b"}}
+            - {name: {contains: "\x0c"}}
+            - {name: {contains: "\x0d"}}
+            - {name: {contains: "\x0e"}}
+            - {name: {contains: "\x0f"}}
+            - {name: {contains: "\x10"}}
+            - {name: {contains: "\x11"}}
+            - {name: {contains: "\x12"}}
+            - {name: {contains: "\x13"}}
+            - {name: {contains: "\x14"}}
+            - {name: {contains: "\x15"}}
+            - {name: {contains: "\x16"}}
+            - {name: {contains: "\x17"}}
+            - {name: {contains: "\x18"}}
+            - {name: {contains: "\x19"}}
+            - {name: {contains: "\x1a"}}
+            - {name: {contains: "\x1b"}}
+            - {name: {contains: "\x1c"}}
+            - {name: {contains: "\x1d"}}
+            - {name: {contains: "\x1e"}}
+            - {name: {contains: "\x1f"}}
+            - {name: {contains: " "}}
+            - {name: {contains: "!"}}
+            - {name: {contains: "\""}}
+            - {name: {contains: "#"}}
+            - {name: {contains: "$"}}
+            - {name: {contains: "%"}}
+            - {name: {contains: "&"}}
+            - {name: {contains: "'"}}
+            - {name: {contains: "("}}
+            - {name: {contains: ")"}}
+            - {name: {contains: "*"}}
+            - {name: {contains: "+"}}
+            - {name: {contains: ","}}
+            - {name: {contains: "/"}}
+            - {name: {contains: ":"}}
+            - {name: {contains: ";"}}
+            - {name: {contains: "<"}}
+            - {name: {contains: "="}}
+            - {name: {contains: ">"}}
+            - {name: {contains: "?"}}
+            - {name: {contains: "@"}}
+            - {name: {contains: "A"}}
+            - {name: {contains: "B"}}
+            - {name: {contains: "C"}}
+            - {name: {contains: "D"}}
+            - {name: {contains: "E"}}
+            - {name: {contains: "F"}}
+            - {name: {contains: "G"}}
+            - {name: {contains: "H"}}
+            - {name: {contains: "I"}}
+            - {name: {contains: "J"}}
+            - {name: {contains: "K"}}
+            - {name: {contains: "L"}}
+            - {name: {contains: "M"}}
+            - {name: {contains: "N"}}
+            - {name: {contains: "O"}}
+            - {name: {contains: "P"}}
+            - {name: {contains: "Q"}}
+            - {name: {contains: "R"}}
+            - {name: {contains: "S"}}
+            - {name: {contains: "T"}}
+            - {name: {contains: "U"}}
+            - {name: {contains: "V"}}
+            - {name: {contains: "W"}}
+            - {name: {contains: "X"}}
+            - {name: {contains: "Y"}}
+            - {name: {contains: "Z"}}
+            - {name: {contains: "["}}
+            - {name: {contains: "\\"}}
+            - {name: {contains: "]"}}
+            - {name: {contains: "^"}}
+            - {name: {contains: "_"}}
+            - {name: {contains: "`"}}
+            - {name: {contains: "{"}}
+            - {name: {contains: "|"}}
+            - {name: {contains: "}"}}
+            - {name: {contains: "~"}}
+            - {name: {contains: "\x7f"}}
+        error: weft.resources.BucketNameNotAdmitted
       # OPEN (hardening pass 1, disclosure): bucket names are unique in the cluster (see Bucket),
       # so this refusal tells any caller that some account holds the name. Kept: an address must
       # never name two accounts' buckets. Owner to confirm.
@@ -743,6 +885,8 @@ commands:
             name: input.name
 
   # Brief (Bucket). Reported by the provisioner, as for volumes.
+  # story:groups-and-storage-gaps: the provisioner of a cluster-wide bucket is a cluster-scope
+  # actor (see Bucket); a bucket it reports provisioned holds no object yet (`object_count` 0).
   # weft@6798e7d:ess/3-resources/resources.yaml:775
   - name: weft.resources.ReportBucketProvisioned
     naming:
@@ -755,6 +899,10 @@ commands:
       - name: no-such-bucket
         unknown_instance: true
         error: weft.resources.NotFound
+      # story:groups-and-storage-gaps: a bucket deleted while Provisioning (above, Volume).
+      - name: deleted-before-report
+        when_subject: {predicate: state == Deleted}
+        error: weft.resources.UnitDeleted
       - name: failed
         when: result == Failed
         moves: weft.resources.Bucket.fail
@@ -767,6 +915,8 @@ commands:
       - name: provisioned
         moves: weft.resources.Bucket.provisioned
         instance: bucket_id
+        sets:
+          object_count: 0
         emits: [weft.resources.BucketProvisioned]
         payload:
           weft.resources.BucketProvisioned:
@@ -774,6 +924,39 @@ commands:
       - name: wrong-state
         wrong_state: true
         error: weft.resources.StateConflict
+
+  # story:groups-and-storage-gaps: the provisioner reports how many objects an Available bucket
+  # holds, so weft.claims.DeleteBucket reads a figure an actor of the system reports rather than
+  # an object store no component describes. The bucket keeps the last count.
+  # OPEN: the count is as of the last report; an object written between that report and a delete
+  # is not seen by the guard. Taken: the provisioner reports after each change it observes, and
+  # removing a bucket's objects stays the provisioner's (the delete does not remove them).
+  - name: weft.resources.ReportBucketObjects
+    naming:
+      display: Report the objects of a bucket
+    input:
+      - {name: bucket_id, type: weft.shared.BucketId}
+      - {name: object_count, type: Integer}
+    outcomes:
+      - name: invalid-count
+        when: object_count < 0
+        error: weft.resources.InvalidAmount
+      - name: no-such-bucket
+        unknown_instance: true
+        error: weft.resources.NotFound
+      - name: not-available
+        when_subject: {predicate: state != Available}
+        error: weft.resources.StateConflict
+      - name: recorded
+        updates: weft.resources.Bucket
+        instance: bucket_id
+        sets:
+          object_count: input.object_count
+        emits: [weft.resources.BucketObjectsReported]
+        payload:
+          weft.resources.BucketObjectsReported:
+            bucket_id: input.bucket_id
+            object_count: input.object_count
 
 views:
   # Brief (Volume): the volumes of an account.
@@ -836,4 +1019,5 @@ views:
       - {name: bucket_id, type: weft.shared.BucketId}
       - {name: scope_id, type: weft.shared.ScopeId}
       - {name: name, type: String}
+      - {name: object_count, type: Optional<Integer>}
       - {name: state, type: weft.resources.Bucket.State}

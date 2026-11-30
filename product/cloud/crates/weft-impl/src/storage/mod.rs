@@ -79,6 +79,7 @@ impl Store {
             &JOIN_TOKENS,
             &crate::documents::TABLE,
             &crate::links::TABLE,
+            &crate::member_grants::TABLE,
             &crate::placement::PARITY_REFUSALS,
         ]) {
             schema.push_str(&format!(

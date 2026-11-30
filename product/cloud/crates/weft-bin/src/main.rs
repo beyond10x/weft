@@ -5,6 +5,7 @@
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
 //!      [--secret-store <dir>]
 //! weft secret set <name> --control <url> --scope <scope_id>
+//! weft runpod pods|start|stop|terminate …
 //! ```
 //!
 //! Serves the generated HTTP surfaces of `weft-api` and `weft-control` on loopback (default
@@ -41,8 +42,15 @@
 //! the open scope marked as the platform's (`weft.scope.Scope.platform`, opened by the cluster
 //! operator with `OpenScope {platform: true}`, cloudspec 7cc0c24; [`StoreSecrets`]); otherwise,
 //! and while no open scope is marked, every provider stays Registered with `secret-missing` and
-//! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
-//! again every second.
+//! none is called. `GET /weft/providers` lists them for the cluster operator, and `POST
+//! /weft/providers/<name>/start` starts a Runpod preset the entry offers. The file is read
+//! again every second; the test build (`test-callers`) also takes `--provider-reload-ms <n>`, a
+//! shorter reload for the tests, which the usage does not name and any other build refuses.
+//!
+//! The member secrets of the providers' claude members are granted to the platform's part
+//! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
+//! named by account is made ([`weft_bin::member_grants`], `story:claude-member-secrets`); `GET
+//! /weft/managed-secrets` lists the secrets a provider manages, by their `managed_by`.
 //!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
@@ -52,6 +60,10 @@
 //! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
 //! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
 //! version only.
+//!
+//! `weft runpod pods|start|stop|terminate` lists, starts, stops and removes a pod on Runpod's
+//! secure cloud whose vLLM server takes an API key ([`weft_bin::runpod`]); the Runpod key comes
+//! from `--key-file` or standard input, never from an argument.
 
 mod cloudspec;
 mod cloudspec_apply;
@@ -66,6 +78,7 @@ use std::time::Duration;
 
 use std::sync::OnceLock;
 
+use weft_bin::member_grants;
 use weft_bin::providers::{self, Providers};
 use weft_bin::secrets::StoreSecrets;
 use weft_bin::site::Site;
@@ -103,6 +116,9 @@ struct Options {
     listen: String,
     port: u16,
     tick: Duration,
+    /// How often the providers file is read again: [`PROVIDER_RELOAD`], or the test build's
+    /// `--provider-reload-ms`.
+    provider_reload: Duration,
     docs: Option<PathBuf>,
     providers: Option<PathBuf>,
     secret_store: Option<PathBuf>,
@@ -115,6 +131,7 @@ fn options() -> Result<Options, String> {
     let mut listen = "127.0.0.1".to_owned();
     let mut port = 0;
     let mut tick_ms = 200;
+    let mut provider_reload = PROVIDER_RELOAD;
     let mut docs = None;
     let mut providers = None;
     let mut secret_store = None;
@@ -150,6 +167,19 @@ fn options() -> Result<Options, String> {
                     .filter(|ms| *ms > 0)
                     .ok_or_else(|| format!("--tick-ms {text} is not a positive number"))?;
             }
+            // The test build only (story:test-step-timer-waits): the tests wait on a lowered
+            // reload; the usage names no such flag and a build without the feature refuses it.
+            "--provider-reload-ms" if TRUST_CALLERS => {
+                let text = value("--provider-reload-ms")?;
+                provider_reload = text
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|ms| *ms > 0)
+                    .map(Duration::from_millis)
+                    .ok_or_else(|| {
+                        format!("--provider-reload-ms {text} is not a positive number")
+                    })?;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -167,6 +197,7 @@ fn options() -> Result<Options, String> {
         listen,
         port,
         tick: Duration::from_millis(tick_ms),
+        provider_reload,
         docs,
         providers,
         secret_store,
@@ -175,6 +206,22 @@ fn options() -> Result<Options, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("runpod") {
+        return match weft_bin::runpod::cli(&args[1..]) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(error @ weft_bin::runpod::CliError::Usage(_)) => {
+                eprintln!("weft runpod: {error}\n{}", weft_bin::runpod::USAGE);
+                ExitCode::from(error.code())
+            }
+            Err(error) => {
+                eprintln!("weft runpod: {error}");
+                ExitCode::from(error.code())
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some("secret") {
         return match weft_bin::secrets::cli(&args[1..]) {
             Ok(line) => {
@@ -190,7 +237,9 @@ fn main() -> ExitCode {
     let options = match options() {
         Ok(options) => options,
         Err(error) => {
-            eprintln!("weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>");
+            eprintln!(
+                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
+            );
             return ExitCode::from(2);
         }
     };
@@ -270,6 +319,8 @@ fn main() -> ExitCode {
     {
         return ExitCode::FAILURE;
     }
+    host.members()
+        .set(member_grants::member_secrets(&providers.statuses()));
     let host = &host;
     let providers = &providers;
     std::thread::scope(|scope| {
@@ -282,13 +333,17 @@ fn main() -> ExitCode {
             providers.refresh();
             let mut generation = late.generation();
             loop {
-                std::thread::sleep(PROVIDER_RELOAD);
+                std::thread::sleep(options.provider_reload);
                 let now = late.generation();
                 match providers.reload() {
                     Err(error) => eprintln!("weft: {error}"),
                     // A value added to the store: the providers are checked again.
                     Ok(false) if now != generation => providers.refresh(),
-                    Ok(_) => {}
+                    Ok(false) => {}
+                    // Changed bytes: the members the next tick grants.
+                    Ok(true) => host
+                        .members()
+                        .set(member_grants::member_secrets(&providers.statuses())),
                 }
                 generation = now;
             }
@@ -296,7 +351,13 @@ fn main() -> ExitCode {
         weft_bin::serve(&listener, |request| -> Reply {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
-            } else if request.path == providers::PATH {
+            } else if request.path == member_grants::PATH {
+                let answer = member_grants::answer(host.ports(), request, TRUST_CALLERS);
+                let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
+                let actor = caller.as_ref().map(|caller| caller.actor.name());
+                host.log().request(None, actor, answer.status);
+                answer.into()
+            } else if providers::serves(&request.path) {
                 let answer = providers.answer(request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
                 let actor = caller.as_ref().map(|caller| caller.actor.name());

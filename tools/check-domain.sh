@@ -71,7 +71,10 @@ awk '/^[a-z_]+:/ { on = ($1 == "conversions:") } on' "$root/ess/components.yaml"
 
 printf 'format: ess/37\nsystem: weft\nversion: v1\nsummary: Check of %s with weft.shared and the vendored files.\ndomains:%s\n' \
   "$name" "$domains" > "$dir/system.yaml"
-printf 'format: ess-inputs/2\nrequires: ess 0.99.18\nspecification:\n  - system.yaml%s\nscenarios: []\n' \
-  "$listed" > "$dir/ess-inputs.yaml"
+# The release ess/ess-inputs.yaml requires, the one place it is named.
+requires="$(sed -n 's/^requires:[[:space:]]*//p' "$inputs" | head -n 1)"
+[ -n "$requires" ] || { echo "check-domain: $inputs requires no ess release" >&2; exit 2; }
+printf 'format: ess-inputs/2\nrequires: %s\nspecification:\n  - system.yaml%s\nscenarios: []\n' \
+  "$requires" "$listed" > "$dir/ess-inputs.yaml"
 
 ess specify validate --path "$dir" --strict-requires

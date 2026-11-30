@@ -569,6 +569,7 @@ components:
         - weft.nodes.Detach
         - weft.nodes.Drain
         - weft.nodes.EndAssignment
+        - weft.nodes.EndInstanceAssignment
         - weft.nodes.ExecEnded
         - weft.nodes.Heartbeat
         - weft.nodes.InstanceObserved
@@ -588,6 +589,9 @@ components:
         - weft.node.CloseAssignmentEndpointSessions
         - weft.node.MarkRestartDue
         - weft.node.OpenLocalEndpointSession
+        - weft.node.PrepareImage
+        - weft.node.RecordImageFailed
+        - weft.node.RecordImagePresent
         - weft.node.RequestIdentityDocument
         - weft.node.RequestSecret
         - weft.node.RestartProcess
@@ -629,6 +633,7 @@ components:
         - weft.resources.RestoreVolume
         - weft.resources.DeleteVolumeSnapshot
         - weft.resources.ReportBucketProvisioned
+        - weft.resources.ReportBucketObjects
         - weft.resources.ReportFilesystemProvisioned
         - weft.resources.ReportVolumeProvisioned
         - weft.resources.ReportVolumeSnapshotTaken
@@ -957,6 +962,9 @@ components:
         - weft.nodes.UsageReportRecorded
         # events of weft.node
         - weft.node.IdentityDocumentRequested
+        - weft.node.ImageFailed
+        - weft.node.ImagePreparing
+        - weft.node.ImagePresent
         - weft.node.LocalEndpointSessionClosed
         - weft.node.LocalEndpointSessionOpened
         - weft.node.LocalProcessStarted
@@ -995,6 +1003,7 @@ components:
         - weft.resources.BucketCreated
         - weft.resources.BucketDeleted
         - weft.resources.BucketFailed
+        - weft.resources.BucketObjectsReported
         - weft.resources.BucketProvisioned
         - weft.resources.FilesystemCreated
         - weft.resources.FilesystemDeleted
@@ -1297,11 +1306,20 @@ bindings:
   # weft owns weft.credentials, and the part `pool` of model-gateway-host runs no level step. weft
   # writes its record at start (cloudspec-step-refusal/1, reason step_loop_deferred, cloudspec
   # a910c53; weft-testkit credential_pool, REFUSED_STEPS). cloudspec 6be94bc adds two level steps
-  # of that component as ControlPlane every PT5S (credentials.UngrantedDeliveries ->
-  # secrets.GrantPlatformSecret, credentials.RetiredGrants -> secrets.RevokePlatformGrant).
-  # weft-control accepts both commands, but the views read credentials.MemberDelivery, which no
-  # component of weft holds: the pool writes their records too, reason
-  # member_deliveries_not_served.
+  # of that component as ControlPlane every PT5S; since story:claude-member-secrets (the owner,
+  # 2026-11-29, option A: weft-control owns the member-secret delivery) they are weft-control's:
+  #   (members) credentials.UngrantedDeliveries -> secrets.GrantPlatformSecret -> ControlPlane
+  #   (members) credentials.RetiredGrants        -> secrets.RevokePlatformGrant -> ControlPlane
+  #             (weft-bin member_grants, on each tick of the control host. The views read
+  #             credentials.MemberDelivery, which no component of weft holds, so the rows are the
+  #             members of the control host's providers file: each member secret of a claude
+  #             provider is granted to the platform's part `gateway` as EnvVar at the variable of
+  #             its name, and the grant a removed member's secret holds is revoked. The control
+  #             host writes weft-not-run/1 for MemberDelivery. A member named by account gets its
+  #             Platform secret claude-<account> by secrets.CreateSecret as ControlPlane.)
+  # OPEN (cloudspec): weft.secrets.Secret has no field that names the provider managing a secret;
+  # the control host derives it from its providers file and stores it nowhere. The story asks
+  # cloudspec for an Optional field (managed_by) on Secret, CreateSecret and the Secrets view.
   #
   # Stamped time (hardening pass 5, tools/check-stamped-time.sh): an input of type
   # weft.shared.StampedAt is weft-control's clock. A step above stamps it from the actor's clock;
@@ -1730,12 +1748,53 @@ bindings:
       assignment_id: event.assignment_id
     delivery: at_least_once
     on_failure:
-      # not-active: harmless; the assignment already ended (a repeated observation) or was released
-      # when its lease ended (R3), and either move freed it.
+      # not-active: harmless; the assignment already ended (a repeated delivery, or its instance's
+      # recorded end between the observation and this delivery: InstanceObserved refuses a Stopped
+      # of an ended assignment, `already-ended`) or was released when its lease ended (R3), and
+      # either move freed it.
       drop: [not-active]
       # no-such-assignment and stop-not-observed cannot follow from this event (InstanceObserved
       # checked the assignment; the event is the stop observation); a transport failure is retried.
       retry: {except: [not-active]}
+
+  # Edge 1 without the node (story:terminal-instance-ends-assignment): the node recorded the
+  # instance's end (InstanceFailed, InstanceExited; cloudspec publishes both and binds them to the
+  # service's live count, workloads.yaml r2-replica-ended-on-*). An instance in Exited or Failed
+  # runs nowhere, so its Active assignment ends without waiting for the node's Stopped
+  # observation: a node that records the end and never comes back no longer keeps the placement
+  # Bound until its lease ends. Keyed by instance_id, the one key the events carry
+  # (nodes.yaml EndInstanceAssignment); its AssignmentEnded runs edge 2 as EndAssignment's does,
+  # and a later Stopped of the instance is refused as already ended. The node agent's own Stopped
+  # report (weft-agent follow/stopped.rs) stays as the repair of a state recorded before these
+  # bindings existed: the event of such an end was delivered then and is not delivered again.
+  - id: r2-end-assignment-on-failure
+    summary: End the assignment of an instance its node recorded failed.
+    when:
+      event: weft.workloads.InstanceFailed
+    invoke:
+      command: weft.nodes.EndInstanceAssignment
+    mapping:
+      instance_id: event.instance_id
+    delivery: at_least_once
+    on_failure: &end-instance-assignment-failure
+      # not-active: harmless; the instance has no Active assignment: its node observed it stopped
+      # first (r2-end-assignment-on-stopped), a repeated delivery ended it, its lease ended (R3),
+      # or it failed before any node took it (workloads.RecordArtifactRejected of a Scheduled
+      # instance whose assignment ended or was released).
+      drop: [not-active]
+      # A transport failure is retried.
+      retry: {except: [not-active]}
+
+  - id: r2-end-assignment-on-exit
+    summary: End the assignment of an instance its node recorded exited.
+    when:
+      event: weft.workloads.InstanceExited
+    invoke:
+      command: weft.nodes.EndInstanceAssignment
+    mapping:
+      instance_id: event.instance_id
+    delivery: at_least_once
+    on_failure: *end-instance-assignment-failure
 
   # Edge 2: the ended assignment frees its placement's units (scheduling.yaml ReleasePlacement).
   - id: r2-release-placement-on-end

@@ -31,19 +31,28 @@
 # workload a replacing apply retired. Then, with the curl stub answering from fixture files
 # (story local-weft-secret-delivery): status prints each provider and member with state, reason
 # and secret name; apply on a prepared state directory sends CreateTrustDomain once, adds the
-# credentials members of the providers file (claude-token-a/b, and claude-token-c once for each of
-# its two models as claude-token-c.<model>, provider_id claude) to the copied members file once,
-# and, for each secret the submission grants (model-credential-a/b to gateway, cloudspec 7cc0c24),
-# sends CreateSecret of kind Platform once and no GrantSecret (the apply grants them), writing each
-# identity to tenant.env, and names each member's secret no grant names once (claude-token-a/b/c);
+# credentials members of the providers file (claude-token-a/b, claude-token-c once for each of
+# its two models as claude-token-c.<model>, and claude-acct0 of a member named by account,
+# provider_id claude) to the copied members file once, and, for each secret the submission grants
+# (model-credential-a/b to gateway, cloudspec 7cc0c24), sends CreateSecret of kind Platform once
+# and no GrantSecret (the apply grants them), writing each identity to tenant.env, and names each
+# member's secret once, as granted with the Active grant it holds or as not granted yet: the
+# control host grants it (story claude-member-secrets), and this script sends no grant of it;
 # a second apply sends none of them and adds no member again; an Enabled
 # version entered since applies the same file again, and one already applied does not; an
-# existing environment file of gateway refuses the apply. No apply starts or stops a unit (the
+# existing environment file of gateway refuses the apply. A providers file whose runpod entry
+# names a pod adds the grant of runpod-api-key to gateway as RUNPOD_API_KEY to the submission,
+# makes that secret once and applies the changed submission; one with no pod adds none (story
+# runpod-key-to-gateway). A pod that names key_secret adds the grant of that secret as its
+# variable (pod-a-vllm-key as POD_A_VLLM_KEY) the same way, and a key_secret that is no DNS label
+# refuses the apply before it plans (story runpod-pod-command). No apply starts or stops a unit (the
 # control host has no --secret-scope since cloudspec 7cc0c24); a part of the applied release whose
-# instance failed applies the same file again (story state-upgrade-and-restart). probe sends the
-# gateway's POST /probe for each listed model or the one given, prints status, route, member and
-# duration, and exits 1 on a probe that is not 2xx or a gateway that does not answer. No network, a
-# few seconds.
+# instance failed applies the same file again (story state-upgrade-and-restart). Like the control
+# host, the stub refuses a submission whose digests.architecture or digests.binding is not that
+# member's digest, and a submission changed with its digest left as it was fails the apply
+# (story selftest-stub-checks-digests). probe sends the gateway's POST /probe for each listed model
+# or the one given, prints status, route, member and duration, and exits 1 on a probe that is not
+# 2xx or a gateway that does not answer. No network, a few seconds.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -58,12 +67,15 @@ cases=0
 rm -rf "$fx"
 mkdir -p "$fx/bin" "$fx/models" "$fx/bare"
 # The providers file of every case but the choice of the file: Runpod, and Claude with two members
-# of one model each and one member of two models.
+# of one model each, one member of two models and one member named by account (its secret
+# claude-acct0; the label is made up).
 printf '%s\n' '[{"name": "runpod", "adapter": "runpod", "contributes": ["machines", "offerings"], "secret": "runpod-api-key"},
  {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "settings": {"members": [
   {"secret": "claude-token-a", "model": "claude-sonnet-5-5", "cap": 4},
   {"secret": "claude-token-b", "model": "claude-sonnet-5-5", "cap": 4},
-  {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2}]}}]' > "$fx/providers.json"
+  {"secret": "claude-token-c", "models": ["claude-opus-5-5", "claude-haiku-5-5"], "cap": 2},
+  {"account": "acct0", "model": "claude-sonnet-5-5", "cap": 1}]}}]' > "$fx/providers.json"
+local_providers=$fx/providers.json
 # A PATH with no ollama: the tools the script runs before step 0 of apply, and nothing else.
 for tool in dirname basename id grep cat sed; do
   ln -s "$(command -v "$tool")" "$fx/bare/$tool"
@@ -71,7 +83,9 @@ done
 # curl answers a URL whose path (and query), with each / ? = & as _, names a file in answers/: its
 # bytes, and with -w the status of <file>.status (else 200) on a line of its own; any other URL
 # exits 7, as with nothing listening. systemctl answers the unit state in unit-state (else
-# inactive), git the revision in rev for rev-parse.
+# inactive), git the revision in rev for rev-parse. POST /cloudspec/submissions answers 422
+# {"refusal":"DigestMismatch"} when digests.architecture or digests.binding of the body is not
+# "sha256:" and the SHA-256 of that member's canonical JSON (jq -S -c), as the control host does.
 mkdir -p "$fx/answers"
 for tool in systemctl systemd-run slot cargo curl ss git ollama; do
   cat > "$fx/bin/$tool" << EOF
@@ -81,10 +95,25 @@ case "$tool \$*" in
   "systemctl --user show"*) cat '$fx/unit-state' 2> /dev/null || echo inactive ;;
   "git "*rev-parse*) cat '$fx/rev' ;;
   curl*)
+    body=
     for word in "\$@"; do
-      case \$word in http://*) key=\$(printf '/%s' "\${word#http://*/}" | tr '/?=&' '____') ;; esac
+      case \$word in
+        http://*) key=\$(printf '/%s' "\${word#http://*/}" | tr '/?=&' '____') ;;
+        @*) body=\${word#@} ;;
+      esac
     done
     [ -f "$fx/answers/\$key" ] || exit 7
+    case \$key in
+      _cloudspec_submissions*)
+        for member in architecture binding; do
+          want=sha256:\$(jq -S -c -j ".\$member" "\$body" | sha256sum | cut -d' ' -f1)
+          [ "\$(jq -r ".digests.\$member" "\$body")" = "\$want" ] && continue
+          printf '{"refusal":"DigestMismatch"}'
+          case "\$*" in *http_code*) printf '\n422' ;; esac
+          exit 0
+        done
+        ;;
+    esac
     cat "$fx/answers/\$key"
     case "\$*" in *http_code*) printf '\n%s' "\$(cat "$fx/answers/\$key.status" 2> /dev/null || echo 200)" ;; esac
     ;;
@@ -102,7 +131,7 @@ run() {
   shift 2
   cases=$((cases + 1))
   (cd "$root" && PATH="$path" WEFT_LOCAL_DIR="$fx/state" WEFT_LOCAL_PORT="$port" \
-    WEFT_LOCAL_PROVIDERS="$fx/providers.json" \
+    WEFT_LOCAL_PROVIDERS="$local_providers" \
     OLLAMA_MODELS="$store" "$script" "$@") > "$fx/out" 2> "$fx/err"
   code=$?
   out=$(cat "$fx/out")
@@ -265,8 +294,14 @@ mkdir -p "$state/cloudspec/src/.git" "$state/cloudspec/src/architectures" "$stat
 printf 'cloud_id=c-1\nnode_pool_id=np-1\nnode_id=n-1\njoin_token=t\n' > "$state/node.env"
 printf '%s\n' cluster_id=k-1 tenant_id=t-1 account_id=a-1 scope_id=s-1 quota_id=q-1 principal_id=pr-1 \
   formation_id=f-1 pinned=k-1 environment_id=e-1 artifact=sha256:x runtime_id=rt-1 egress_class=egress > "$state/tenant.env"
-submission='{"architecture": {"architecture": "model-gateway-host", "parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}], "grants": [{"secret": "model-credential-a", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest"}, {"secret": "model-credential-b", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_B", "pin": "Latest"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "coverage": {"steps": []}}'
+submission='{"format": "cloudspec-weft-submission/1", "architecture": {"architecture": "model-gateway-host", "parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}], "grants": [{"secret": "model-credential-a", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest"}, {"secret": "model-credential-b", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_B", "pin": "Latest"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "binding": null, "coverage": {"steps": []}}'
+# The digests cloudspec writes: "sha256:" and the SHA-256 of each member's canonical JSON (keys
+# sorted, no white space: jq -S -c), as in its goldens under tests/fixtures/cloudspec/.
+member_digest() { printf 'sha256:%s' "$(jq -S -c -j ".$1" "$2" | sha256sum | cut -d' ' -f1)"; }
 printf '%s' "$submission" > "$fx/submission.json"
+jq -c --arg a "$(member_digest architecture "$fx/submission.json")" --arg b "$(member_digest binding "$fx/submission.json")" \
+  '.digests = {architecture: $a, binding: $b}' "$fx/submission.json" > "$fx/submission.new" &&
+  mv -f "$fx/submission.new" "$fx/submission.json"
 cat > "$state/cloudspec/$rev/cloudspec" << EOF
 #!/bin/sh
 while [ \$# -gt 0 ]; do [ "\$1" = --out ] && cp '$fx/submission.json' "\$2"; shift; done
@@ -308,21 +343,25 @@ run "apply makes the granted secrets" 0 apply "$architecture" "$binding" && {
   # the submission names their secrets.
   for t in a b; do
     has "apply adds the providers' members" "provider claude: member claude-token-$t (model claude-sonnet-5-5, cap 4) added to the members of the pool" "$out"
-    has "apply adds the providers' members" "member secret claude-token-$t: no grant names it, so gateway does not get it" "$out"
+    has "apply adds the providers' members" "member secret claude-token-$t: not granted yet: the control host grants it to gateway" "$out"
   done
   # A member of two models: one member of the pool per model, its secret named once.
   for m in opus haiku; do
     has "apply adds a member of two models" "provider claude: member claude-token-c.claude-$m-5-5 (model claude-$m-5-5, cap 2) added to the members of the pool" "$out"
   done
-  [ "$(printf '%s\n' "$out" | grep -c 'member secret claude-token-c: no grant names it')" = 1 ] ||
+  [ "$(printf '%s\n' "$out" | grep -c 'member secret claude-token-c: not granted yet')" = 1 ] ||
     { echo "FAIL: apply adds a member of two models: claude-token-c is not named once: $out"; fail=1; }
+  # A member named by account: its secret is claude-<account>, which the control host makes and
+  # grants; this script makes no secret and sends no grant of it.
+  has "apply adds a member named by account" "provider claude: member claude-acct0 (model claude-sonnet-5-5, cap 1) added to the members of the pool" "$out"
+  has "apply adds a member named by account" "member secret claude-acct0: not granted yet" "$out"
 }
 # provider_members <case>: the copied members file holds the two members of the file and the four
 # of the provider claude (claude-token-c once per model), each once, with its provider_id.
 provider_members() {
   cases=$((cases + 1))
   pm=$(jq -c '[.[] | [.member_id, .secret, .model, .cap, .provider_id]]' "$state/apply/model-gateway-host.members.json" 2> /dev/null)
-  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"],["claude-token-c.claude-opus-5-5","claude-token-c","claude-opus-5-5",2,"claude"],["claude-token-c.claude-haiku-5-5","claude-token-c","claude-haiku-5-5",2,"claude"]]' ] ||
+  [ "$pm" = '[["a","model-credential-a","stub-model@1",100000,null],["b","model-credential-b","stub-model@1",100000,null],["claude-token-a","claude-token-a","claude-sonnet-5-5",4,"claude"],["claude-token-b","claude-token-b","claude-sonnet-5-5",4,"claude"],["claude-token-c.claude-opus-5-5","claude-token-c","claude-opus-5-5",2,"claude"],["claude-token-c.claude-haiku-5-5","claude-token-c","claude-haiku-5-5",2,"claude"],["claude-acct0","claude-acct0","claude-sonnet-5-5",1,"claude"]]' ] ||
     { echo "FAIL: $1: the copied members file holds $pm"; fail=1; }
 }
 provider_members "the first apply"
@@ -335,6 +374,11 @@ for want in '"scope": "Platform"' '"name": "model-credential-a"' '"name": "model
   has "the secrets" "$want" "$made"
 done
 lacks "the secrets" "claude-token" "$made"
+lacks "the secrets" "claude-acct0" "$made"
+# The runpod entry names no pod: no grant of its key (story runpod-key-to-gateway).
+lacks "the secrets" "runpod-api-key" "$made"
+lacks "the first apply" "runpod-api-key" "$out"
+lacks "the first apply" "RUNPOD_API_KEY" "$(cat "$state/apply/model-gateway-host.submission.json")"
 has "the trust domain" '"cloud_id": "c-1"' "$(grep '/weft/commands/CreateTrustDomain ' "$fx/calls")"
 for want in trust_domain_id=td-1 secret_model_credential_a=sec-1 secret_model_credential_b=sec-1; do
   grep -qx "$want" "$state/tenant.env" || { echo "FAIL: tenant.env has no line $want"; fail=1; }
@@ -382,21 +426,111 @@ run "an apply with the same value" 0 apply "$architecture" "$binding" && has "an
 
 # A state upgraded from before the platform mark (weft-impl storage::upgrade): claude-token-a is a
 # Platform secret with the grant an earlier local-weft.sh sent to the gateway, kept; claude-token-b
-# has none. The kept grant is named and its secret's versions are read like a granted one's; the
-# other is named as not granted. No grant is sent.
+# has none. The Active grant is named (whoever wrote it: an earlier build, or the control host
+# since story claude-member-secrets) and its secret's versions are read like a granted one's; the
+# other is named as not granted yet. No grant is sent.
 answer /weft/views/Secrets?scope_id=s-1 '{"rows": [{"secret_id": "sec-ca", "name": "claude-token-a", "scope": "Platform", "state": "Active"}]}'
 answer /weft/views/SecretGrants?secret_id=sec-ca '{"rows": [{"grant_id": "g-ca", "secret_id": "sec-ca", "identity": "w/f/e/gateway", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Active"}, {"grant_id": "g-old", "secret_id": "sec-ca", "identity": "w/f/e/old", "mode": "EnvVar", "target": "CLAUDE_TOKEN_A", "state": "Revoked"}]}'
 answer /weft/views/SecretVersions?secret_id=sec-ca '{"rows": []}'
 : > "$fx/calls"
 run "an apply on an upgraded state" 0 apply "$architecture" "$binding" && {
-  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A, a grant kept from an earlier build" "$out"
-  has "an apply on an upgraded state" "member secret claude-token-b: no grant names it, so gateway does not get it" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-a: granted to w/f/e/gateway as CLAUDE_TOKEN_A" "$out"
+  lacks "an apply on an upgraded state" "earlier build" "$out"
+  has "an apply on an upgraded state" "member secret claude-token-b: not granted yet" "$out"
   lacks "an apply on an upgraded state" "w/f/e/old" "$out"
   has "an apply on an upgraded state" "not submitted again" "$out"
 }
 [ "$(sent GrantSecret)" = 0 ] || { echo "FAIL: the apply on an upgraded state sent GrantSecret"; fail=1; }
 has "an apply on an upgraded state" "SecretVersions?secret_id=sec-ca" "$(cat "$fx/calls")"
 answer /weft/views/Secrets?scope_id=s-1 '{"rows": []}'
+
+# story runpod-key-to-gateway: a providers file whose runpod entry names a pod gives the gateway
+# the grant of the entry's secret runpod-api-key as RUNPOD_API_KEY in the submission it applies,
+# beside the grants cloudspec wrote; the secret is made once as a Platform secret and no grant is
+# sent (the apply grants it), and the changed submission is applied, so the gateway starts again
+# with it. One whose runpod entry names no pod (pods empty) gives none. Names only, never a value.
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1"}], "scale_down": {"enabled": true, "idle_seconds": 900}}}' \
+  "$fx/providers.json" > "$fx/providers-pods.json"
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": []}}' \
+  "$fx/providers.json" > "$fx/providers-no-pods.json"
+local_providers=$fx/providers-pods.json
+: > "$fx/calls"
+run "an apply with a pod named" 0 apply "$architecture" "$binding" && {
+  has "an apply with a pod named" "secret runpod-api-key: the submission grants it to gateway as RUNPOD_API_KEY" "$out"
+  has "an apply with a pod named" "secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A" "$out"
+  has "an apply with a pod named" "applied: release r-2" "$out"
+  lacks "an apply with a pod named" "not submitted again" "$out"
+}
+pod_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("MODEL"))]' \
+  "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
+[ "$pod_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"model-credential-a","target":"MODEL_CREDENTIAL_A"},{"mode":"EnvVar","pin":"Latest","secret":"model-credential-b","target":"MODEL_CREDENTIAL_B"},{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"}]' ] ||
+  { echo "FAIL: an apply with a pod named: the gateway's grants are $pod_grants"; fail=1; }
+for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod named sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+has "an apply with a pod named" '"name": "runpod-api-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
+grep -qx secret_runpod_api_key=sec-1 "$state/tenant.env" || { echo "FAIL: tenant.env has no line secret_runpod_api_key=sec-1"; fail=1; }
+has "an apply with a pod named" "--data-binary @$state/apply/model-gateway-host.submission.json" "$(grep '/cloudspec/submissions' "$fx/calls")"
+# story runpod-pod-command: a pod that names key_secret (its vLLM server's key) gives the gateway
+# the grant of that secret as its variable (pod-a-vllm-key as POD_A_VLLM_KEY) beside the entry's
+# runpod-api-key, which it holds already; the secret is made once and the changed submission is
+# applied. Names only, never a value.
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "pod-a-vllm-key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-key.json"
+local_providers=$fx/providers-pod-key.json
+: > "$fx/calls"
+run "an apply with a pod naming key_secret" 0 apply "$architecture" "$binding" && {
+  has "an apply with a pod naming key_secret" "provider runpod: pod pod-a names its key's secret pod-a-vllm-key: the gateway reads it as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "secret pod-a-vllm-key: the submission grants it to gateway as POD_A_VLLM_KEY" "$out"
+  has "an apply with a pod naming key_secret" "applied: release r-2" "$out"
+}
+key_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("POD"))]' \
+  "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
+[ "$key_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"},{"mode":"EnvVar","pin":"Latest","secret":"pod-a-vllm-key","target":"POD_A_VLLM_KEY"}]' ] ||
+  { echo "FAIL: an apply with a pod naming key_secret: the gateway's grants are $key_grants"; fail=1; }
+# The control host checks digests.architecture against the architecture's canonical JSON; a grant
+# added after cloudspec wrote the submission writes the digest again (a live apply was refused
+# with DigestMismatch before).
+want_digest=sha256:$(jq -S -c -j '.architecture' "$state/apply/model-gateway-host.submission.json" | sha256sum | cut -d' ' -f1)
+got_digest=$(jq -r '.digests.architecture' "$state/apply/model-gateway-host.submission.json")
+[ "$got_digest" = "$want_digest" ] ||
+  { echo "FAIL: an apply with a pod naming key_secret: digests.architecture is $got_digest, the architecture's is $want_digest"; fail=1; }
+for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: the apply with a pod naming key_secret sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+has "an apply with a pod naming key_secret" '"name": "pod-a-vllm-key"' "$(grep '/weft/commands/CreateSecret ' "$fx/calls")"
+jq -c '(.[] | select(.adapter == "runpod")) += {"settings": {"pods": [{"id": "pod-a", "model": "m@1", "key_secret": "Pod_Key"}]}}' \
+  "$fx/providers.json" > "$fx/providers-pod-bad-key.json"
+local_providers=$fx/providers-pod-bad-key.json
+: > "$fx/calls"
+run "an apply with a pod whose key_secret is no DNS label" 1 apply "$architecture" "$binding" &&
+  has "an apply with a pod whose key_secret is no DNS label" "pod pod-a names the secret 'Pod_Key' as key_secret, and it is not a DNS label" "$err"
+[ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply refused for a key_secret planned"; fail=1; }
+local_providers=$fx/providers-no-pods.json
+: > "$fx/calls"
+run "an apply with no pod named" 0 apply "$architecture" "$binding" && lacks "an apply with no pod named" "runpod-api-key" "$out"
+lacks "an apply with no pod named" "RUNPOD_API_KEY" "$(cat "$state/apply/model-gateway-host.submission.json")"
+[ "$(sent CreateSecret)" = 0 ] || { echo "FAIL: the apply with no pod named sent CreateSecret"; fail=1; }
+local_providers=$fx/providers.json
+
+# story selftest-stub-checks-digests: the control host refuses a submission whose
+# digests.architecture or digests.binding is not that member's digest, 422 DigestMismatch, and so
+# does the stub. A member changed after cloudspec wrote the submission, its digest left as it was,
+# is refused and the apply exits 1 before it plans.
+cp "$fx/submission.json" "$fx/submission.good.json"
+for change in architecture:'.architecture.parts.workstation.note = "changed"' binding:'.binding = {"changed": true}'; do
+  member=${change%%:*}
+  jq -c "${change#*:}" "$fx/submission.good.json" > "$fx/submission.json"
+  : > "$fx/calls"
+  run "an apply whose $member digest is stale" 1 apply "$architecture" "$binding" && {
+    has "an apply whose $member digest is stale" "the submission was refused, 422" "$err"
+    has "an apply whose $member digest is stale" "DigestMismatch" "$err"
+  }
+  [ "$(sent PlanFromSource)" = 0 ] || { echo "FAIL: an apply whose $member digest is stale planned"; fail=1; }
+done
+cp "$fx/submission.good.json" "$fx/submission.json"
 
 mkdir -p "$fx/home/.config/model-gateway"
 : > "$fx/home/.config/model-gateway/credentials.env"
@@ -412,6 +546,11 @@ export HOME
 # active, so up copies it and goes on to the gpu class and the status. A copy of the script in a
 # fixture tree, without WEFT_LOCAL_PROVIDERS, so no file of this checkout is read or written.
 answer /weft/commands/DefineResourceClass '{"outcome": "exists"}'
+# The catalog these ups find: cortex and knowledge from an earlier up (story managed-catalog-ai).
+answer /weft/views/EngineList '{"rows": [{"engine_id": "eng-0", "name": "cortex", "version": "0.9.1", "kinds": ["knowledge"], "state": "Registered"}]}'
+answer /weft/views/OfferingEngines '{"rows": [{"offering_id": "off-0", "name": "knowledge", "kind": "knowledge", "engine_id": "eng-0", "state": "Published"}]}'
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-0", "name": "knowledge", "kind": "knowledge", "summary": "s", "category": "ai"}]}'
+: > "$fx/calls"
 tree=$fx/tree
 mkdir -p "$tree/tools" "$tree/deploy/local"
 cp "$script" "$tree/tools/local-weft.sh"
@@ -433,6 +572,61 @@ has "up with a local providers file" "the-local-file" "$copied"
 has "up with a local providers file" "providers: $tree/deploy/local/providers.local.json" "$(cat "$fx/out")"
 grep -qx '/deploy/local/providers.local.json' "$root/.gitignore" ||
   { echo "FAIL: .gitignore does not name /deploy/local/providers.local.json"; fail=1; }
+# Those two ups found the catalog seeded (the answers above the up cases): neither registered nor
+# published anything.
+for command in RegisterEngine PublishOffering; do
+  [ "$(sent "$command")" = 0 ] || { echo "FAIL: an up on a seeded catalog sent $command"; fail=1; }
+done
+
+# The catalog of the local weft (story managed-catalog-ai): up, and catalog on a running control
+# host, register the engine cortex for the kind knowledge and publish the offering knowledge on
+# it, which the control host files under the category ai (outcome published-ai, cloudspec
+# 9b2cd64); on a catalog that holds both they send neither. catalog with no control host
+# answering exits 1 and says to run up first. The end-to-end run against a control host is the
+# test catalog_seed of weft-testkit.
+answer /weft/views/EngineList '{"rows": []}'
+answer /weft/views/OfferingEngines '{"rows": []}'
+answer /weft/commands/RegisterEngine '{"outcome": "registered", "published": [{"payload": {"engine_id": "eng-1"}}]}'
+answer /weft/commands/PublishOffering '{"outcome": "published-ai", "published": [{"payload": {"offering_id": "off-1", "category": "ai"}}]}'
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "summary": "s", "category": "ai"}]}'
+: > "$fx/calls"
+up_tree "up seeds the catalog"
+has "up seeds the catalog" "RegisterEngine: registered" "$(cat "$fx/out")"
+has "up seeds the catalog" "PublishOffering: published-ai" "$(cat "$fx/out")"
+for command in RegisterEngine:1 PublishOffering:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: up seeds the catalog: sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+engine_call=$(grep '/weft/commands/RegisterEngine ' "$fx/calls")
+for want in '"name": "cortex"' '"kinds": ["knowledge"]' 'weft.actors.ClusterOperator'; do
+  has "up registers cortex" "$want" "$engine_call"
+done
+offering_call=$(grep '/weft/commands/PublishOffering ' "$fx/calls")
+for want in '"name": "knowledge"' '"kind": "knowledge"' '"engine_id": "eng-1"' 'weft.actors.ClusterOperator'; do
+  has "up publishes knowledge" "$want" "$offering_call"
+done
+# The view is read after the seed: knowledge is listed with its category.
+answer /weft/views/EngineList '{"rows": [{"engine_id": "eng-1", "name": "cortex", "version": "0.9.1", "kinds": ["knowledge"], "state": "Registered"}]}'
+answer /weft/views/OfferingEngines '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "engine_id": "eng-1", "state": "Published"}]}'
+: > "$fx/calls"
+run "catalog on a seeded control host" 0 catalog && {
+  has "catalog on a seeded control host" "engine cortex: registered before (eng-1)" "$out"
+  has "catalog on a seeded control host" "offering knowledge: published before" "$out"
+  has "catalog on a seeded control host" "offering knowledge (kind knowledge): category ai, engine cortex 0.9.1" "$out"
+}
+for command in RegisterEngine PublishOffering; do
+  [ "$(sent "$command")" = 0 ] || { echo "FAIL: catalog on a seeded control host sent $command"; fail=1; }
+done
+grep -q '^systemd-run \|^systemctl --user stop\|^slot \|^cargo ' "$fx/calls" &&
+  { echo "FAIL: catalog started, stopped or built something: $(grep '^systemd-run \|^systemctl --user stop\|^slot \|^cargo ' "$fx/calls" | head -n 1)"; fail=1; }
+# An offering knowledge published before cloudspec 9b2cd64 has no category: named so.
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "summary": "s"}]}'
+run "catalog with an offering of no category" 0 catalog &&
+  has "catalog with an offering of no category" "offering knowledge (kind knowledge): category none" "$out"
+rm -f "$fx/answers/_openapi.json"
+run "catalog with no control host" 1 catalog && has "catalog with no control host" "tools/local-weft.sh up" "$err"
+run "catalog with an argument" 2 catalog extra && has "catalog with an argument" "usage:" "$err"
+answer /openapi.json "{}"
 rm -rf "$state" "$fx/unit-state"
 
 # probe (story gateway-probe-and-counters): POST /probe of the gateway on 127.0.0.1:8400 for each

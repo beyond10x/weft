@@ -3,12 +3,13 @@
 # model provider, each a transient unit of the user's systemd manager, so they outlive the shell
 # that started them; and the apply of a cloudspec architecture with a binding onto it.
 #
-# Usage: tools/local-weft.sh up|down|status
+# Usage: tools/local-weft.sh up|down|status|catalog
 #        tools/local-weft.sh apply <architecture> <binding>
 #        tools/local-weft.sh secret <name>
 #        tools/local-weft.sh probe [<name>@<version>]
 #
-#   up      1. Exits 0 when the four units already run, after the gpu class of step 6.
+#   up      1. Exits 0 when the four units already run, after the gpu class and the catalog of
+#              step 6.
 #           2. Stops what is left of an earlier run and fails when anything else listens on the
 #              port.
 #           3. Builds the test build of the control host (weft-bin, feature test-callers), the
@@ -41,6 +42,7 @@
 #              (Compute, Count, not divisible, Exclusive, NodeLocal, lifetime Instance; inputs of
 #              the vendored inventory domain), so the agent's ReportDevice of a host GPU finds
 #              its class; exists, from an earlier up, counts as done.
+#              Then the catalog seed of catalog below, on every up too.
 #           7. The node agent as unit weft-local-agent with that node and token, the daemon's
 #              socket and --host-processes on the daemon's cgroup root, as this user. A restart on
 #              a node that joined before answers token-used and goes on. Ready at its first
@@ -49,6 +51,15 @@
 #              127.0.0.1:$provider_port, the provider a binding of the local weft names. No part
 #              of an architecture: cloudspec's model-gateway-host names the provider as external.
 #              Port 8402 is left to the part local-models, which an apply starts.
+#   catalog Seeds the catalog on the running control host (also a step of up, 6): the engine
+#           cortex (github.com/beyond10x/cortex, release $cortex_version) registered for the
+#           offering kind knowledge (RegisterEngine as ClusterOperator), unless EngineList holds a
+#           Registered cortex that serves knowledge; the offering knowledge published on it
+#           (PublishOffering; the control host files it under the category ai of its kind and
+#           answers published-ai, cloudspec 9b2cd64), unless OfferingEngines holds an offering of
+#           that name (name-taken counts as done). Then prints each offering of OfferingCatalog
+#           with its kind, its category (none on an offering published before 9b2cd64) and its
+#           engine. Needs jq; exits 1 when the control host does not answer.
 #   down    Stops the four units and keeps the state directory. The parts an apply started are
 #           host processes of the substrate daemon and end with it; after the next up the node
 #           agent records their instances failed when its session opens, and the next apply of
@@ -100,20 +111,28 @@
 #              --providers), and each member of a provider there that contributes credentials
 #              is added to the copied members file, once per model it serves, with its
 #              provider_id (the provider's name), member_id (its secret; with models,
-#              <secret>.<model> for each), secret, model and cap, and printed; the pool
-#              adds the file's members at its start (AddMember). Then each secret the submission
+#              <secret>.<model> for each), secret (claude-<account> for a member named by
+#              account), model and cap, and printed; the pool
+#              adds the file's members at its start (AddMember). When the providers file names a
+#              pod in a runpod entry's settings.pods, the entry's secret is added to the
+#              submission as a grant to $secret_reader as the variable the gateway reads it from
+#              (runpod-api-key as RUNPOD_API_KEY), unless that part has a grant of it already,
+#              and so is each pod's key_secret, the key of its vLLM server (pod-a-vllm-key as
+#              POD_A_VLLM_KEY); with no pod named the submission stays as generated. Then each secret the submission
 #              grants (cloudspec 7cc0c24: generate weft writes a variable of a host process from a
 #              secret as a grant on its part, such as model-credential-a as MODEL_CREDENTIAL_A of
 #              gateway in cloudspec's fixtures/weft/model-gateway-host-secrets.yaml), a DNS label,
 #              is made in the platform's scope without a value as a Platform secret when the scope
 #              has none of that name (CreateSecret, backend cluster-store); its identity is
 #              written to tenant.env (secret_<name>, - as _) and not sent again. The apply grants
-#              it from the submission: this script sends no GrantSecret. A member's secret that no
-#              grant of the submission names is printed with the Active grant it holds (one an
-#              earlier build sent, kept by the state upgrade of the control host), whose new
-#              value starts the part again like a granted secret's, or as not granted:
-#              $secret_reader does not get it (cloudspec 6be94bc grants it through
-#              DeliverMemberSecret, which weft does not accept yet). Then the first environment
+#              it from the submission: this script sends no GrantSecret. A member's secret is
+#              granted by the control host itself (story claude-member-secrets: weft-control's
+#              GrantPlatformSecret to the part $secret_reader once the platform's scope holds the
+#              secret, which it makes for a member named by account): it is printed with the
+#              Active grant it holds, whose new value starts the part again like a granted
+#              secret's, or as not granted yet (the control host grants it once the secret exists
+#              and $secret_reader is defined; the next apply starts $secret_reader with it).
+#              This script sends no grant of it. Then the first environment
 #              file of each granted part (the architecture's, with ${home} as $HOME) must not
 #              exist: weft writes the granted values into a file it makes, mode 0600, for each
 #              start, and removes it after; an existing file is refused (exit 1) and named.
@@ -165,7 +184,7 @@ LC_ALL=C
 export LC_ALL
 
 usage() {
-  echo "usage: tools/local-weft.sh up|down|status"
+  echo "usage: tools/local-weft.sh up|down|status|catalog"
   echo "       tools/local-weft.sh apply <architecture> <binding>"
   echo "       tools/local-weft.sh secret <name>"
   echo "       tools/local-weft.sh probe [<name>@<version>]"
@@ -173,6 +192,8 @@ usage() {
   echo "          model provider as user units"
   echo "  down    stop the units, keep the state"
   echo "  status  print the units, the control host's address and its nodes"
+  echo "  catalog register the engine cortex and publish the offering knowledge (category ai) on"
+  echo "          the running control host, once; print the offerings with category and engine"
   echo "  apply   generate the submission of <architecture> (a path in cloudspec's tree at the"
   echo "          pinned CLOUDSPEC_REV) with <binding>, submit, plan and apply it, print each part"
   echo "          as started or refused"
@@ -194,7 +215,7 @@ fail() {
 
 [ $# -ge 1 ] || bad "expected an argument, got none"
 case $1 in
-  up | down | status)
+  up | down | status | catalog)
     [ $# -eq 1 ] || bad "$1 takes no argument, got $(($# - 1))"
     action=$1
     ;;
@@ -271,6 +292,9 @@ asset=substrate-daemon-$version-x86_64-unknown-linux-musl
 sha256=163b214aba056950c2be1519eb947371497916997b53de6e8363fcaa1ac95bd4
 release_url=https://github.com/beyond10x/substrate/releases/download/$version/$asset.tar.gz
 wait_limit=30
+# The engine of the offering knowledge (seed_catalog): a release of cortex.
+cortex_version=0.9.1
+knowledge_summary="A knowledge store: one EKR store per instance, fed on a schedule by the sources its spec connects."
 
 unit_state() {
   s=$(systemctl --user show -p ActiveState --value "$1.service" 2> /dev/null) || s=unknown
@@ -521,8 +545,10 @@ start_control() {
 # (--providers) and reads again every second: names of secrets only, never a value. It is
 # $WEFT_LOCAL_PROVIDERS when set, else deploy/local/providers.local.json when it exists (not
 # committed: the operator's own members, so their account names stay out of the repository), else
-# the committed example deploy/local/providers.json.
+# the committed example deploy/local/providers.json. Copied once for each run of this script.
 providers_file() {
+  [ -z "${providers_copied:-}" ] || return 0
+  providers_copied=1
   if [ -n "${WEFT_LOCAL_PROVIDERS:-}" ]; then
     source_file=$WEFT_LOCAL_PROVIDERS
   elif [ -f "$root/deploy/local/providers.local.json" ]; then
@@ -612,11 +638,65 @@ start_provider() {
   say "the stub provider listens on 127.0.0.1:$provider_port"
 }
 
+# The catalog of the local weft (story managed-catalog-ai): the engine cortex
+# (https://github.com/beyond10x/cortex, release $cortex_version: knowledge instances, each one EKR
+# store) for the offering kind knowledge, and the offering knowledge on it. The control host files
+# it under the category of its kind, ai (PublishOffering answers published-ai, cloudspec 9b2cd64).
+# Sent on every up after the operator steps and by catalog. An engine cortex that is Registered and
+# serves knowledge (EngineList) is used again; an offering named knowledge (OfferingEngines) is not
+# published again, and name-taken counts as done. Then each offering of OfferingCatalog is
+# printed with its category (none on an offering published before cloudspec 9b2cd64) and engine.
+seed_catalog() {
+  command -v jq > /dev/null 2>&1 || fail "jq is missing: the catalog seed reads the views with it"
+  engines=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/EngineList" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/EngineList: $engines"
+  engine_id=$(json '[.rows[] | select(.name == "cortex" and .state == "Registered"
+    and ((.kinds // []) | index("knowledge")))][0].engine_id // empty' "$engines")
+  if [ -n "$engine_id" ]; then
+    say "engine cortex: registered before ($engine_id)"
+  else
+    command_as_operator RegisterEngine \
+      "{\"name\": \"cortex\", \"version\": \"$cortex_version\", \"kinds\": [\"knowledge\"]}" registered
+    engine_id=$(published engine_id "$answer")
+    [ -n "$engine_id" ] || fail "RegisterEngine answered no engine_id: $answer"
+    say "engine cortex: registered ($engine_id)"
+  fi
+  offerings=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingEngines" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/OfferingEngines: $offerings"
+  if [ -n "$(json '[.rows[] | select(.name == "knowledge")][0].offering_id // empty' "$offerings")" ]; then
+    say "offering knowledge: published before"
+  else
+    command_as_operator PublishOffering \
+      "{\"name\": \"knowledge\", \"kind\": \"knowledge\", \"summary\": \"$knowledge_summary\", \"engine_id\": \"$engine_id\"}" \
+      'published-ai|name-taken'
+    offerings=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingEngines" 2>&1) ||
+      fail "the control host does not answer GET $url/weft/views/OfferingEngines: $offerings"
+  fi
+  engines=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/EngineList" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/EngineList: $engines"
+  catalog=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingCatalog" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/OfferingCatalog: $catalog"
+  listed=$(jq -rn --argjson c "$catalog" --argjson o "$offerings" --argjson e "$engines" '
+    ($e.rows | map({key: .engine_id, value: "\(.name) \(.version)"}) | from_entries) as $engine
+    | ($o.rows | map({key: .offering_id, value: .engine_id}) | from_entries) as $on
+    | $c.rows[] | "offering \(.name) (kind \(.kind)): category \(.category // "none"), engine \($engine[$on[.offering_id] // ""] // "unknown")"
+  ' 2>&1) || fail "the views of the catalog do not read: $listed"
+  printf '%s\n' "$listed" | while IFS= read -r line; do [ -z "$line" ] || say "$line"; done
+}
+
+# catalog: the seed on a control host that answers, the units' state aside.
+catalog() {
+  curl -fsS --max-time 5 -o /dev/null "$url/openapi.json" 2> /dev/null ||
+    fail "the control host does not answer on $url: run tools/local-weft.sh up first"
+  seed_catalog
+}
+
 up() {
   if all_active; then
     say "already running at $url"
     providers_file
     define_gpu_class
+    seed_catalog
     status
     exit 0
   fi
@@ -624,7 +704,7 @@ up() {
   if listens "$port"; then
     fail "something listens on port $port already: set WEFT_LOCAL_PORT to a free port"
   fi
-  for tool in systemd-run systemctl curl ss sha256sum /usr/bin/bwrap /usr/bin/socat; do
+  for tool in systemd-run systemctl curl jq ss sha256sum /usr/bin/bwrap /usr/bin/socat; do
     command -v "$tool" > /dev/null 2>&1 || fail "$tool is missing"
   done
   mkdir -p "$dir"
@@ -634,6 +714,7 @@ up() {
   start_control
   operator_steps
   define_gpu_class
+  seed_catalog
   start_agent
   start_provider
   status
@@ -818,7 +899,8 @@ trust_domain_step() {
 # member_id the member's secret (with models, <secret>.<model> for each), secret the member's
 # secret, the model and cap, provider_id the provider's name, unless the file names that member
 # already. The pool adds the members of that file at its start (AddMember), with their
-# provider_id, so a pool that starts again holds them again; grant_steps grants their secrets.
+# provider_id, so a pool that starts again holds them again; the control host grants their
+# secrets.
 provider_members() {
   members=$work/$stem.members.json
   [ -f "$members" ] || return 0
@@ -826,10 +908,11 @@ provider_members() {
   added=$(jq -c --slurpfile p "$dir/providers.json" '(map(.member_id)) as $ids
     | [$p[0][] | select(any(.contributes[]?; . == "credentials")) | .name as $id
       | (.settings.members // [])[] | . as $m
-      | (if has("models") then .models[] | {member_id: "\($m.secret).\(.)", model: .}
-         else {member_id: .secret, model} end)
+      | ($m.secret // "claude-\($m.account)") as $secret
+      | (if has("models") then .models[] | {member_id: "\($secret).\(.)", model: .}
+         else {member_id: $secret, model} end)
       | select(.member_id as $s | $ids | index($s) | not)
-      | {member_id, secret: $m.secret, model, cap: $m.cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
+      | {member_id, secret: $secret, model, cap: $m.cap, remaining: 100000000, resets_at: 0, provider_id: $id}]' \
     "$members" 2> /dev/null) || fail "$members or $dir/providers.json is no JSON list"
   [ "$added" != '[]' ] || return 0
   jq -c --argjson a "$added" '. + $a' "$members" > "$members.new" && mv -f "$members.new" "$members" ||
@@ -838,14 +921,68 @@ provider_members() {
     while IFS= read -r line; do say "$line"; done
 }
 
+# Step 7 of apply, then (story runpod-key-to-gateway): when the submission has the process part
+# $secret_reader and the providers file (providers_file) names a pod in a runpod entry's
+# settings.pods, the entry's secret is added to that part's grants in the submission as the
+# variable the gateway reads it from, its name in capitals with - as _ (runpod-api-key as
+# RUNPOD_API_KEY): {secret, mode EnvVar, target, pin Latest}, the grant cloudspec writes for a
+# variable of a host process from a secret. A part that has a grant of that secret already keeps
+# it. With no pod named the submission stays as cloudspec wrote it. Each pod that names key_secret
+# (story runpod-pod-command: the secret of its vLLM server's API key, which the gateway sends to
+# the pod) gives that secret the same way (pod-a-vllm-key as POD_A_VLLM_KEY). Names only:
+# grant_steps makes the secret, the apply grants it (an Active grant of the same secret, identity
+# and variable from an earlier build is kept), and its value stays in the secret store.
+pod_grants() {
+  [ "$(json ".architecture.parts[\"$secret_reader\"].kind // empty" "$submitted")" = process ] || return 0
+  providers_file
+  # One line per secret, tab-separated, the secret last: <provider> entry <pods> <secret> for the
+  # entry's own, <provider> pod <pod id> <key_secret> for each pod's key.
+  pods=$(jq -r '.[] | select(.adapter == "runpod" and ((.settings.pods // []) | length) > 0) | .name as $n
+    | (if (.secret | type) == "string" then "\($n)\tentry\t\(.settings.pods | length)\t\(.secret)" else empty end),
+      (.settings.pods[] | select(has("key_secret") and .key_secret != null) | "\($n)\tpod\t\(.id)\t\(.key_secret)")' \
+    "$dir/providers.json" 2> /dev/null) ||
+    fail "$dir/providers.json is no JSON list"
+  tab=$(printf '\t')
+  while IFS=$tab read -r provider kind detail secret; do
+    [ -n "$secret" ] || continue
+    case $kind:$secret in
+      pod:-* | pod:*- | pod:*[!a-z0-9-]*) fail "the runpod provider $provider: pod $detail names the secret '$secret' as key_secret, and it is not a DNS label (a-z, 0-9, - inside)" ;;
+      *:-* | *:*- | *:*[!a-z0-9-]*) fail "the runpod provider $provider names the secret '$secret', and it is not a DNS label (a-z, 0-9, - inside)" ;;
+    esac
+    target=$(printf '%s' "$secret" | tr 'a-z-' 'A-Z_')
+    if [ "$kind" = pod ]; then
+      say "provider $provider: pod $detail names its key's secret $secret: the gateway reads it as $target"
+    else
+      say "provider $provider names $detail pod(s): the gateway reads its secret $secret as $target"
+    fi
+    [ "$(json "any((.architecture.parts[\"$secret_reader\"].grants // [])[]; .secret == \"$secret\")" "$submitted")" = false ] ||
+      continue
+    jq -c --arg p "$secret_reader" --arg s "$secret" --arg t "$target" \
+      '.architecture.parts[$p].grants = ((.architecture.parts[$p].grants // []) + [{secret: $s, mode: "EnvVar", target: $t, pin: "Latest"}])' \
+      "$submission" > "$submission.new" && mv -f "$submission.new" "$submission" ||
+      fail "could not add the grant of $secret to $secret_reader to $submission"
+    # The control host refuses a submission whose digests.architecture is not the SHA-256 of the
+    # architecture's canonical JSON (keys sorted, no white space: jq -S -c), so the added grant
+    # writes the digest again.
+    arch_digest=sha256:$(jq -S -c -j '.architecture' "$submission" | sha256sum | cut -d' ' -f1)
+    jq -c --arg d "$arch_digest" '.digests.architecture = $d' "$submission" > "$submission.new" &&
+      mv -f "$submission.new" "$submission" ||
+      fail "could not write the architecture digest of $submission"
+    submitted=$(cat "$submission")
+  done <<EOF
+$pods
+EOF
+}
+
 # Step 7 of apply: the secrets the submission grants (cloudspec 7cc0c24: generate weft writes a
 # variable of a host process from a secret as a grant on its part, {secret, mode, target, pin}),
 # each made once without a value as a Platform secret of the platform's scope (tenant.env); the
 # apply grants them (weft-bin's cloudspec_apply), so this script sends no GrantSecret. Then the
 # first environment file of each granted part must not exist. A member's secret of the members
-# file that no part is granted is named with the Active grant it holds from an earlier build, and
-# counts as granted, or as not granted: the gateway does not get it. The secrets in $granted, the
-# granted parts in $granted_parts.
+# file that no part of the submission is granted is the control host's to grant (weft-control's
+# GrantPlatformSecret, story claude-member-secrets): named with the Active grant it holds, and
+# counted as granted, or as not granted yet. The secrets in $granted, the granted parts in
+# $granted_parts.
 grant_steps() {
   granted= granted_parts=
   grants=$(json '.architecture.parts | to_entries[] | .key as $part | (.value.grants // [])[] | "\($part) \(.secret) \(.target)"' "$submitted")
@@ -899,9 +1036,9 @@ EOF
         key=$(printf '%s' "$secret" | tr '-' '_')
         [ "$(have "secret_$key")" = "$secret_id" ] || keep "secret_$key" "$secret_id"
         granted="$granted $secret"
-        say "member secret $secret: granted to $kept, a grant kept from an earlier build"
+        say "member secret $secret: granted to $kept"
       else
-        say "member secret $secret: no grant names it, so $secret_reader does not get it (cloudspec 6be94bc names that grant with weft.credentials.DeliverMemberSecret, which no component of weft accepts yet)"
+        say "member secret $secret: not granted yet: the control host grants it to $secret_reader once the platform's scope holds it and $secret_reader is defined, and the next apply starts $secret_reader with it"
       fi
     done
   fi
@@ -1027,6 +1164,7 @@ apply() {
   tenant_steps
   trust_domain_step
   provider_members
+  pod_grants
   grant_steps
   digest=sha256:$(sha256sum "$submission" | cut -d' ' -f1)
   versions=$(secret_versions) || exit 1
@@ -1245,4 +1383,5 @@ case $action in
   apply) apply ;;
   secret) secret ;;
   probe) probe ;;
+  catalog) catalog ;;
 esac

@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/6be94bcf5ad7fdd903188fbfb5e052f13a867a9f/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/8d47f020bae584f446e989fba0661da7a2401ba7/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -54,7 +54,11 @@ cloudspec binary. It runs these checks in this order and answers the first refus
 1. the shape: JSON, an object, the five members and no other, `digests` with two strings;
 2. the format;
 3. the architecture digest, then the binding digest;
-4. when there is a binding: the architecture it names, then its roles.
+4. when there is a binding: the architecture it names, then its roles;
+5. the format of each need on a contract that lists formats, today `package_registry`: a
+   `needs` entry or a port of kind `need` names one of `go_module`, `maven`, `npm`, `helm` and
+   `crate`. cloudspec's check refuses the same need (rule `need_format`), and `cloudspec
+   generate weft` writes no file for an architecture that breaks it.
 
 The reader does not judge the coverage. A file whose coverage refuses objects is accepted. The
 apply route skips the parts it refuses ([how a submission runs](#how-a-submission-runs)).
@@ -71,6 +75,7 @@ with the body `{"refusal": "<name>"}` and writes nothing.
 | `DigestMismatch` | declares a digest in `digests` that differs from the digest of the member's canonical JSON |
 | `BindingForOtherArchitecture` | has a binding whose `architecture` is not the architecture's `architecture` |
 | `BindingRoleNamesNoPart` | has a binding with a key of `roles` that no part names as `package.runtime.role` |
+| `NeedFormat` | has a need on `package_registry` that names no `format`, or one the contract does not list |
 
 ## What weft runs
 
@@ -98,7 +103,7 @@ binding names its player in `needs.<contract>.<name>.engine`, a built-in service
 refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/6be94bcf5ad7fdd903188fbfb5e052f13a867a9f/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/8d47f020bae584f446e989fba0661da7a2401ba7/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -108,7 +113,7 @@ exits 1 and still writes the file.
 holds seven submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `6be94bc`, which writes `cloudspec-architecture/2`. That commit
+`CLOUDSPEC_REV` are at cloudspec `8d47f02`, which writes `cloudspec-architecture/2`. That commit
 also writes `managed.submission.json`, a gateway part that needs the credential pool as the managed
 offering `weft.credential-pool`; weft does not copy it yet.
 

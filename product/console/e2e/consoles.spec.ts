@@ -205,3 +205,19 @@ test('theme: the theme chosen in the account menu survives a reload', async ({ p
   await settled(page);
   expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
 });
+
+test('secrets: a secret a provider manages is hidden until Show managed secrets is on, and names its provider', async ({ page }) => {
+  await page.goto('/account/?latency=0#/secrets');
+  await settled(page);
+  const table = page.getByRole('table').first();
+  await expect(table.getByRole('rowheader', { name: /^registry-pull/ })).toBeVisible();
+  await expect(table.getByRole('rowheader', { name: /^claude-acct0/ })).toHaveCount(0);
+  await expect(page.getByText('1 secret managed by a provider is hidden.')).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Show managed secrets' }).check();
+  const managed = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name: /^claude-acct0/ }) });
+  await expect(managed).toHaveCount(1);
+  await expect(managed.getByRole('cell', { name: 'claude', exact: true })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: 'Managed by' })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Show managed secrets' }).uncheck();
+  await expect(table.getByRole('rowheader', { name: /^claude-acct0/ })).toHaveCount(0);
+});

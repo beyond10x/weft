@@ -647,6 +647,11 @@ pub struct WorkloadSpec {
     /// named. An adapter that runs only some levels refuses any other, and one not named,
     /// `NotServed` with the field `isolation` (default deny).
     pub isolation: Option<IsolationLevel>,
+    /// The image the workload runs from, named by its artifact digest (`sha256:<hex>`): set for a
+    /// workload of package kind `Image` from its instance's `artifact_digest`
+    /// (`story:node-workloads-by-isolation`); absent for any other package kind. An adapter that
+    /// runs no image refuses a spec that names one `NotServed` with the field `image`.
+    pub image: Option<String>,
     /// Absent: the place's default.
     pub working_dir: Option<PathBuf>,
     /// The host user the command runs as (`weft.workloads.RunAs`); absent: the place's own.
@@ -673,6 +678,7 @@ impl WorkloadSpec {
             argv: argv.into_iter().map(Into::into).collect(),
             env: BTreeMap::new(),
             isolation: None,
+            image: None,
             working_dir: None,
             run_as: None,
             volumes: Vec::new(),
@@ -705,6 +711,12 @@ impl WorkloadSpec {
 
     pub const fn isolation(mut self, level: IsolationLevel) -> Self {
         self.isolation = Some(level);
+        self
+    }
+
+    /// The spec with its image named by `digest`, the artifact digest of the image.
+    pub fn image(mut self, digest: impl Into<String>) -> Self {
+        self.image = Some(digest.into());
         self
     }
 

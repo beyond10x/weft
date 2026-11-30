@@ -1,7 +1,8 @@
 // The host components of the two consoles: what the documents' host slots (`host: <Name>`) stand
 // in for, because ess-ui/1 has no node for them. Meters draw a value against its limit; LogTail
 // draws the lines of an instance's log streams (fixture mode: recorded lines); AlertRuleName names
-// an alert rule (a label_from with a param). The sections of the model gateway page are in gateway.tsx.
+// an alert rule (a label_from with a param). The sections of the model gateway page are in gateway.tsx;
+// the secrets list, which hides the secrets a provider manages, in secrets.tsx.
 
 import { useMemo, useState } from 'react';
 import { useLabelMap } from '../renderer/runtime.tsx';
@@ -11,6 +12,8 @@ import { Icon } from '../ui/Icon.tsx';
 import * as fmt from '../renderer/format.ts';
 import type { Json } from '../renderer/types.ts';
 import { gatewayHosts } from './gateway.tsx';
+import { presetHosts } from './presets.tsx';
+import { secretHosts } from './secrets.tsx';
 
 const n = (v: Json) => (typeof v === 'number' ? v : Number(v ?? 0));
 
@@ -127,6 +130,7 @@ export const operatorHosts: Record<string, HostComponent> = {
   TenantQuotaMeter: QuotaMeter,
   QuotaMeter,
   ...gatewayHosts,
+  ...presetHosts,
 };
 
 export const accountHosts: Record<string, HostComponent> = {
@@ -137,4 +141,5 @@ export const accountHosts: Record<string, HostComponent> = {
   BudgetMeter,
   LogTail,
   AlertRuleName,
+  ...secretHosts,
 };

@@ -1,17 +1,21 @@
 //! The one integration-test binary of weft-testkit.
 
 mod architecture_groups;
+mod catalog_seed;
 mod claude_cli;
 mod cloudspec_apply;
 mod cloudspec_apply_args;
 mod cloudspec_goldens;
 mod cloudspec_snippet;
 mod cloudspec_submit;
+mod failed_instance_release;
 mod formation_edit;
+mod gateway_reloads_pods;
 mod host_paths;
 mod https;
 mod job_run;
 mod machine_failure;
+mod member_grants;
 mod model_gateway_host;
 mod network;
 mod node_devices;
@@ -23,11 +27,15 @@ mod plan_apply;
 mod plan_from_source;
 mod provider_members;
 mod providers;
+mod providers_chunked;
 mod providers_claude;
 mod ratchet;
 mod release_later_steps;
 mod release_live;
 mod release_steps;
+mod runpod_pod_command;
+mod runpod_presets;
+mod runpod_scale_down;
 mod secret_store;
 mod short_dir;
 mod single_rules;
@@ -35,7 +43,9 @@ mod state_upgrade;
 mod step_refusal;
 mod storage_unit_deletes;
 mod substrate_restart;
+mod terminal_instance_end;
 mod workload_inputs;
+mod workloads_by_isolation;
 
 mod trivial {
     #[test]

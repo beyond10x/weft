@@ -11,6 +11,8 @@
 //!   generated storage port keeps them (`story:slot-node-host-paths`).
 //! - [`log`]: the control host log, one JSON line per answered request, published event and
 //!   binding answer.
+//! - [`member_grants`]: the grants the control host wrote for its providers' member secrets, a
+//!   table kept by hand (`story:claude-member-secrets`).
 //! - [`bindings`]: the bindings of the path delivered by hand, with their per-refusal policies.
 //! - [`quota`]: the `over-quota` decision of the outcome group `quota`.
 //! - [`conversions`]: the conversions of `ess/components.yaml` the path needs.
@@ -25,6 +27,7 @@ pub mod conversions;
 pub mod documents;
 pub mod links;
 pub mod log;
+pub mod member_grants;
 pub mod placement;
 pub mod quota;
 pub mod storage;

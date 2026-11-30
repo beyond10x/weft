@@ -24,6 +24,11 @@
 //!    (`weft.workloads.RecordInstanceFailed`, [`Follower::resume`],
 //!    `story:state-upgrade-and-restart`), so they no longer read `Running`.
 //!
+//! In each pass over its work list, every instance of its `Active` assignments that reads
+//! `Exited` or `Failed` is reported observed `Stopped` on the session it opened
+//! (`weft.nodes.InstanceObserved`, `story:failed-instance-releases-placement`): the assignment
+//! ends and its placement is released.
+//!
 //! Then it follows its work list until it is stopped ([`crate::follow`]): it starts the instances
 //! assigned to its node through its `Exec` port and records them running. Heartbeats and lease
 //! renewal come with later stories.
@@ -37,9 +42,11 @@ use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 use weft_client::{Addresses, Answer, Client};
-use weft_platform::node::{Capacity, Deployer, Device, Exec, Isolation, NodeFacts, Workloads};
+use weft_platform::node::{
+    Capacity, Deployer, Device, Exec, Isolation, IsolationLevel, NodeFacts, Workloads,
+};
 
-use crate::follow::Follower;
+use crate::follow::{Follower, PASS, RETRY_AFTER};
 use crate::records::ControlRecords;
 use crate::report::Report;
 
@@ -51,6 +58,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The redial delay of the protocol model (`protocols/node-channel.yaml`, `redial`).
 pub const REDIAL: Duration = Duration::from_millis(3000);
+
+/// The variable a test build of the binary reads its pass from, in whole milliseconds
+/// ([`Options::test_timers`]); a release build never reads it.
+pub const PASS_VARIABLE: &str = "WEFT_AGENT_TEST_PASS_MS";
+
+/// The variable a test build of the binary reads its redial delay from, in whole milliseconds
+/// ([`Options::test_timers`]); a release build never reads it.
+pub const REDIAL_VARIABLE: &str = "WEFT_AGENT_TEST_REDIAL_MS";
 
 /// What the agent is started with.
 #[derive(Debug, Clone)]
@@ -73,6 +88,12 @@ pub struct Options {
     /// The node's fact file (`--facts`, `story:slot-node-single-rules`): given, its named facts
     /// are read when the agent says `hello` and sent in the frame ([`crate::facts`]).
     pub facts: Option<PathBuf>,
+    /// The time between two passes over the work list ([`PASS`] unless a caller of
+    /// [`run_with`] in the same process sets another; the binary takes no flag for it).
+    pub pass: Duration,
+    /// The wait before a `hello` whose connection was lost is sent again ([`REDIAL`] unless a
+    /// caller of [`run_with`] or the test timers set another; the binary takes no flag for it).
+    pub redial: Duration,
 }
 
 /// The usage line.
@@ -113,7 +134,40 @@ impl Options {
             report: report.ok_or_else(|| missing("--report"))?,
             host_processes,
             facts,
+            pass: PASS,
+            redial: REDIAL,
         })
+    }
+
+    /// These options with the test timers `lookup` names (`story:test-step-timer-waits`): the
+    /// pass from [`PASS_VARIABLE`] and the redial delay from [`REDIAL_VARIABLE`], each in whole
+    /// milliseconds; a timer `lookup` does not name keeps its value. The binary calls it with its
+    /// environment only in a build with debug assertions, the build of the tests, so the tests
+    /// wait on lowered timers and a release build keeps the product's.
+    ///
+    /// # Errors
+    ///
+    /// A named value that is not a whole number of milliseconds.
+    pub fn test_timers(mut self, lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let millis = |name: &str| -> Result<Option<Duration>, String> {
+            lookup(name)
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .map(Duration::from_millis)
+                        .map_err(|_| {
+                            format!("{name}={value:?} is not a whole number of milliseconds")
+                        })
+                })
+                .transpose()
+        };
+        if let Some(pass) = millis(PASS_VARIABLE)? {
+            self.pass = pass;
+        }
+        if let Some(redial) = millis(REDIAL_VARIABLE)? {
+            self.redial = redial;
+        }
+        Ok(self)
     }
 }
 
@@ -149,12 +203,8 @@ pub fn run(
     run_with(options, exec, node, None)
 }
 
-/// As [`run`], with the `workloads` port when the node has one: the processes of a `Service`
-/// replica start through it (`story:workload-environment-and-args`, [`Follower::workloads`]),
-/// and those of a process workload (`story:slot-node-process`), every other process through
-/// `exec`. The node's own records (`weft.node`: `StartProcess`, `RestartProcess` and
-/// `StopProcess` of a process workload's processes) go to the control host through
-/// [`ControlRecords`] ([`Follower::records`], `story:node-records-on-control-host`).
+/// As [`run`], with the `workloads` port when the node has one, as its adapter of isolation
+/// `None` (the host-process one): [`run_by_isolation`] with that one adapter.
 ///
 /// # Errors
 ///
@@ -164,6 +214,33 @@ pub fn run_with(
     exec: &(dyn Exec + Sync),
     node: &dyn NodeFacts,
     workloads: Option<&(dyn Workloads + Sync)>,
+) -> Result<(), String> {
+    let adapters: Vec<_> = workloads
+        .map(|workloads| (IsolationLevel::None, workloads))
+        .into_iter()
+        .collect();
+    run_by_isolation(options, exec, node, &adapters)
+}
+
+/// As [`run`], with one adapter of the `workloads` port per isolation level the node serves
+/// (`story:node-workloads-by-isolation`, [`Follower::workloads_at`]): the processes of a
+/// `Service` replica (`story:workload-environment-and-args`), of a process workload
+/// (`story:slot-node-process`) and of an image workload start through the adapter of their
+/// instance's `minimum_isolation`. An image or process workload of a level with no adapter is
+/// refused `not-served`, never started through another adapter or the `exec` port; a `Service`
+/// replica of another package kind, and every other process, runs through `exec`. The node's
+/// own records (`weft.node`: `StartProcess`, `RestartProcess` and `StopProcess` of a process
+/// workload's processes) go to the control host through [`ControlRecords`]
+/// ([`Follower::records`], `story:node-records-on-control-host`).
+///
+/// # Errors
+///
+/// As [`run`].
+pub fn run_by_isolation(
+    options: &Options,
+    exec: &(dyn Exec + Sync),
+    node: &dyn NodeFacts,
+    adapters: &[(IsolationLevel, &(dyn Workloads + Sync))],
 ) -> Result<(), String> {
     let facts = node
         .observe()
@@ -212,14 +289,14 @@ pub fn run_with(
         "deployer": facts.deployer.as_ref().map(deployer),
         "facts": named_facts(options.facts.as_deref()),
     });
-    loop {
+    let session_id = loop {
         match client.post("/node/hello", &hello) {
             Ok(answer) if answer.status == 200 => {
                 write(
                     &mut report,
                     &json!({"hello": "opened", "session_id": answer.body["session_id"]}),
                 )?;
-                break;
+                break answer.body["session_id"].as_str().map(str::to_owned);
             }
             Ok(answer) => {
                 write(
@@ -229,16 +306,26 @@ pub fn run_with(
                 return Err(format!("hello refused: {} {}", answer.status, answer.body));
             }
             Err(error) => {
-                eprintln!("weft-agent: hello: the connection was lost, dialing again in {REDIAL:?}: {error}");
-                std::thread::sleep(REDIAL);
+                eprintln!(
+                    "weft-agent: hello: the connection was lost, dialing again in {:?}: {error}",
+                    options.redial
+                );
+                std::thread::sleep(options.redial);
             }
         }
-    }
+    };
     let report = Mutex::new(report);
     let records = ControlRecords::new(&client);
-    let follower = Follower::new(&client, &options.node_id, exec, &report).records(&records);
-    let follower = match workloads {
-        Some(workloads) => follower.workloads(workloads),
+    let follower = Follower::new(&client, &options.node_id, exec, &report)
+        .records(&records)
+        .pacing(options.pass, RETRY_AFTER);
+    let follower = adapters
+        .iter()
+        .fold(follower, |follower, (level, workloads)| {
+            follower.workloads_at(*level, *workloads)
+        });
+    let follower = match session_id.as_deref() {
+        Some(session_id) => follower.session(session_id),
         None => follower,
     };
     follower.resume()?;
@@ -267,7 +354,8 @@ fn expect(answer: &Answer, command: &str, outcomes: &[&str]) -> Result<(), Strin
     }
 }
 
-fn now() -> String {
+/// Now on the node's clock, in RFC 3339.
+pub(crate) fn now() -> String {
     OffsetDateTime::now_utc()
         .format(&Rfc3339)
         .expect("an instant formats in RFC 3339")

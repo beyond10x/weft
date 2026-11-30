@@ -1,0 +1,36 @@
+{
+  "format": "weft-runpod-presets/1",
+  "presets": [
+    {
+      "id": "qwen3.8-27b-fp8",
+      "approved": "2026-11-29",
+      "model": "Qwen/Qwen3.8-27B-FP8",
+      "served_model": "Qwen/Qwen3.8-27B-FP8@fp8",
+      "gpu_types": ["NVIDIA L40S", "NVIDIA A40"],
+      "gpu_count": 1,
+      "min_gpu_memory_gb": 48,
+      "image": "vllm/vllm-openai:v0.27.1",
+      "max_model_len": 32768,
+      "max_num_seqs": 8,
+      "gpu_memory_utilization": 0.9,
+      "vllm_args": [
+        "--default-chat-template-kwargs", "{\"enable_thinking\":false}",
+        "--override-generation-config", "{\"temperature\":0.7,\"top_p\":0.8,\"top_k\":20,\"presence_penalty\":1.5}",
+        "--language-model-only",
+        "--max-num-batched-tokens", "1536",
+        "--kv-cache-dtype", "fp8",
+        "--mamba-ssm-cache-dtype", "float16",
+        "--mamba-cache-dtype", "float16",
+        "--enable-prefix-caching",
+        "--mamba-cache-mode", "align",
+        "--reasoning-parser", "qwen3",
+        "--enable-auto-tool-choice",
+        "--tool-call-parser", "qwen3_coder"
+      ],
+      "volume_gb": 80,
+      "container_disk_gb": 30,
+      "max_price_per_hr_usd": 2.0,
+      "notes": "The 48 GB profile of llm-gateway, docs/model-profiles.md, \"Default: broad availability, 32k context\": 32k context, 8 sequences, thinking off (enable_thinking false) with the model card's non-thinking sampling, the model on the 80 GB volume."
+    }
+  ]
+}

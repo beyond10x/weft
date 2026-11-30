@@ -108,6 +108,9 @@ export const SEARCH: Control = { role: 'searchbox', name: 'Search' };
 /** A selector present until the page is interactive (hydrated). */
 export const NOT_READY = '[class*="toggleButtonDisabled"]';
 
+/** What the search shows once it has answered a typed word: its results or its "No results". While its index loads it shows neither. */
+export const SEARCH_ANSWER = '[role=option], [class*="noResults"]';
+
 export const SCENARIOS: Scenario[] = [
   {
     id: 'validate',

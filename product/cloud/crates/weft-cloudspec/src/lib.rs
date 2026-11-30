@@ -5,7 +5,8 @@
 //! canonical JSON of its member, `null` included ([`canonical`]). [`Submission::read`] takes the
 //! bytes of such a file and answers the accepted submission or the first [`Refusal`] of these
 //! checks, in this order: the shape, the format, the architecture digest, the binding digest, the
-//! binding's architecture, the binding's roles. It reads no network, starts no process and needs
+//! binding's architecture, the binding's roles, the format of each need on a contract that lists
+//! formats ([`CONTRACT_FORMATS`]). It reads no network, starts no process and needs
 //! no cloudspec binary.
 
 use std::collections::BTreeSet;
@@ -32,6 +33,22 @@ pub const WORKLOAD_KINDS: [&str; 6] = [
 
 /// The kind of a scope part.
 pub const SCOPE_KIND: &str = "scope";
+
+/// The contracts of layer 1 whose guarantee `format` lists the formats a need on them names one
+/// of, with those formats (cloudspec 8d47f02, `contracts/core/package_registry.yaml`, rule
+/// `need_format`): one player serves one format, so a need names the one it fetches.
+pub const CONTRACT_FORMATS: [(&str, &[&str]); 1] = [(
+    "package_registry",
+    &["go_module", "maven", "npm", "helm", "crate"],
+)];
+
+/// The formats `contract` lists in [`CONTRACT_FORMATS`]; empty for a contract that lists none.
+fn formats_of(contract: &str) -> &'static [&'static str] {
+    CONTRACT_FORMATS
+        .iter()
+        .find(|(name, _)| *name == contract)
+        .map_or(&[], |(_, formats)| *formats)
+}
 
 /// The `kind` of `part`, a part of an architecture. `cloudspec-architecture/2` names one kind per
 /// part and refuses `block`; weft reads no `block` (`story:cloudspec-goldens-kind-only`).
@@ -103,6 +120,17 @@ pub enum Refusal {
         /// The role.
         role: String,
     },
+    /// A need (a `needs` entry of a part, or a port of kind `need`) on a contract of
+    /// [`CONTRACT_FORMATS`] that names no `format`, or one the contract does not list (cloudspec
+    /// rule `need_format`).
+    NeedFormat {
+        /// Where the need is: `parts.<part>.needs[<i>]` or `parts.<part>.ports[<i>]`.
+        need: String,
+        /// The need's `contract`.
+        contract: String,
+        /// The need's `format`; `None` when it names none.
+        format: Option<Value>,
+    },
 }
 
 impl Refusal {
@@ -114,6 +142,7 @@ impl Refusal {
             Refusal::DigestMismatch { .. } => "DigestMismatch",
             Refusal::BindingForOtherArchitecture { .. } => "BindingForOtherArchitecture",
             Refusal::BindingRoleNamesNoPart { .. } => "BindingRoleNamesNoPart",
+            Refusal::NeedFormat { .. } => "NeedFormat",
         }
     }
 }
@@ -152,6 +181,26 @@ impl fmt::Display for Refusal {
                 f,
                 "BindingRoleNamesNoPart: the binding's role {role} is named by no part \
                  (package.runtime.role)"
+            ),
+            Refusal::NeedFormat {
+                need,
+                contract,
+                format: None,
+            } => write!(
+                f,
+                "NeedFormat: {need}: a need on contract {contract} names no format; it names one \
+                 of {}",
+                formats_of(contract).join(", ")
+            ),
+            Refusal::NeedFormat {
+                need,
+                contract,
+                format: Some(format),
+            } => write!(
+                f,
+                "NeedFormat: {need}.format: {format} is no format of contract {contract} (its \
+                 formats: {})",
+                formats_of(contract).join(", ")
             ),
         }
     }
@@ -253,6 +302,55 @@ fn named_roles(architecture: &Value) -> BTreeSet<&str> {
         .collect()
 }
 
+/// The first need of `architecture`, in the order of its part keys, then its `needs`, then its
+/// ports of kind `need`, that is on a contract of [`CONTRACT_FORMATS`] and names no format or one
+/// the contract does not list. A need on another contract is not judged here: cloudspec's check
+/// refuses a `format` on a contract that lists none before `generate weft` writes a file.
+fn need_without_its_format(architecture: &Value) -> Option<Refusal> {
+    let parts = architecture.get("parts").and_then(Value::as_object)?;
+    let mut names: Vec<&String> = parts.keys().collect();
+    names.sort();
+    for name in names {
+        let part = &parts[name.as_str()];
+        let list = |key: &str| {
+            part.get(key)
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+        };
+        let needs = list("needs")
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (format!("parts.{name}.needs[{i}]"), x));
+        let ports = list("ports")
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.get("kind").and_then(Value::as_str) == Some("need"))
+            .map(|(i, x)| (format!("parts.{name}.ports[{i}]"), x));
+        for (need, x) in needs.chain(ports) {
+            let Some(contract) = x.get("contract").and_then(Value::as_str) else {
+                continue;
+            };
+            let formats = formats_of(contract);
+            if formats.is_empty() {
+                continue;
+            }
+            let format = x.get("format");
+            if !format
+                .and_then(Value::as_str)
+                .is_some_and(|f| formats.contains(&f))
+            {
+                return Some(Refusal::NeedFormat {
+                    need,
+                    contract: contract.to_owned(),
+                    format: format.cloned(),
+                });
+            }
+        }
+    }
+    None
+}
+
 impl Submission {
     /// Reads a submission from the bytes of its file: the accepted submission, or the first
     /// refusal of the checks in the order of [`Refusal`]'s variants.
@@ -323,6 +421,10 @@ impl Submission {
             if let Some(role) = roles.into_iter().find(|r| !parts_name.contains(r.as_str())) {
                 return Err(Refusal::BindingRoleNamesNoPart { role: role.clone() });
             }
+        }
+
+        if let Some(refusal) = need_without_its_format(&architecture) {
+            return Err(refusal);
         }
 
         Ok(Submission {

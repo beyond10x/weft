@@ -4,7 +4,8 @@
 # only while its command line names the daemon's socket, so a PID the kernel gave to another
 # process since is left alone. Its transient systemd unit ends with it, and the execs in its
 # cgroup with the unit. The daemon's log stays at target/substrate/daemon.log. Then it removes the
-# socket, its directory outside the checkout and the link the tests are told
+# socket, the daemon's state file beside it, their directory outside the checkout and the link the
+# tests are told
 # ($WEFT_SUBSTRATE_SOCKET, else target/substrate/sock), also when no daemon was left to stop.
 # Succeeds when there is nothing to stop.
 set -eu
@@ -43,11 +44,13 @@ if [ -n "$socket" ] && [ -f "$pidfile" ]; then
 fi
 rm -f "$pidfile"
 if [ -n "$socket" ]; then
-  # The setup hook names the socket sock in a directory weft-<key> of its own.
+  # The setup hook names the socket sock in a directory weft-<key> of its own, beside the
+  # daemon's state file state.db.
   case $socket in
     */weft-*/sock)
-      rm -f "$socket"
-      rmdir "$(dirname "$socket")" 2>/dev/null || true
+      short=$(dirname "$socket")
+      rm -f "$socket" "$short/state.db" "$short/state.db-wal" "$short/state.db-shm"
+      rmdir "$short" 2>/dev/null || true
       ;;
   esac
 fi

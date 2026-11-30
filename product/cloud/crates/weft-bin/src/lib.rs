@@ -17,8 +17,10 @@
 
 pub mod contract;
 pub mod docs;
+pub mod member_grants;
 pub mod not_run;
 pub mod providers;
+pub mod runpod;
 pub mod secrets;
 pub mod site;
 
@@ -69,6 +71,9 @@ pub struct Host {
     /// The environment files a secret delivery wrote, by instance, until its start is over
     /// ([`secrets::remove_after_start`]).
     delivered: Mutex<Vec<(String, std::path::PathBuf)>>,
+    /// The member secrets of the providers file, which each tick grants to the gateway
+    /// ([`member_grants::run`]); none until the providers set them.
+    members: member_grants::Members,
 }
 
 impl Host {
@@ -110,6 +115,7 @@ impl Host {
             contract: Contract::new(),
             notes,
             delivered: Mutex::new(Vec::new()),
+            members: member_grants::Members::default(),
         })
     }
 
@@ -298,7 +304,9 @@ impl Host {
     /// attempted again ([`Runner::retry`]), then every step of [`weft_controllers::tick`] sends
     /// its commands, given the events still held and the host's ports (its clock, and the state
     /// file where the steps keep their waits in this unit's transaction), each logged as a
-    /// request line, and what they published goes to the bindings.
+    /// request line, and what they published goes to the bindings. Then the member secrets of
+    /// the providers file are granted to the gateway, and the grants of removed members revoked
+    /// ([`member_grants::run`]), in the same unit.
     pub fn tick(&self) {
         self.unit(|unit| {
             unit.retry();
@@ -311,6 +319,9 @@ impl Host {
                 unit.run(Some(sent.operation), Some(sent.actor.name()), |_| {
                     (sent.answer, sent.events)
                 });
+            }
+            if let Some(members) = self.members.get() {
+                member_grants::run(unit, &self.ports, &members);
             }
         });
         let mut delivered = self
@@ -338,6 +349,11 @@ impl Host {
     /// The ports of the system.
     pub fn ports(&self) -> &Ports {
         &self.ports
+    }
+
+    /// The member secrets of the providers file this host grants ([`member_grants`]).
+    pub fn members(&self) -> &member_grants::Members {
+        &self.members
     }
 
     /// Serves `listener` one connection at a time, until the listener fails for good: each

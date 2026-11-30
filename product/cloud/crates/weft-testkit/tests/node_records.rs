@@ -209,7 +209,9 @@ fn of<'a>(log: &'a [Value], kind: &str, member: &str, value: &str) -> Vec<&'a Va
 /// r9-record-process-restarted records it on the instance in the same request
 /// (`weft.workloads.RecordProcessRestarted`): `RestartProcess` answers 2xx, and the instance's row
 /// reads one restart, one in the window and health `Starting`. The agent's report holds no
-/// refused record and no `404`, and the control host answered no request `404`.
+/// refused record and no `404`, and the control host answered no request `404`. The case waits
+/// the delay of 1 s: a workload states `restart.delay` in whole seconds, so 1 s is the least it
+/// can state and the case needs that value (`story:test-step-timer-waits`).
 #[test]
 fn the_control_host_records_the_restart_the_node_agent_makes() {
     let mut host = ControlHost::start();
@@ -251,7 +253,7 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
     let seq = host.last_seq();
 
     let report = report_path("restart");
-    let options = weft_agent::agent::Options::parse([
+    let mut options = weft_agent::agent::Options::parse([
         "--control".to_owned(),
         format!("http://{}", host.address()),
         "--node-id".to_owned(),
@@ -264,6 +266,7 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
         report.to_string_lossy().into_owned(),
     ])
     .expect("the arguments parse");
+    options.pass = crate::host_paths::PASS;
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     let workloads: &'static (dyn Workloads + Sync) = stub;
     std::thread::spawn(move || {

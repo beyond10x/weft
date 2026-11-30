@@ -105,6 +105,17 @@ pub fn control_host_binary() -> PathBuf {
     path
 }
 
+/// The controller tick of every control host of the tests (`--tick-ms`; the binary's default is
+/// 200): a step that waits on the controller loop waits half a tick on average, and a test of
+/// several such steps pays it each time. An argument a test gives (`start_with`) comes after it
+/// and wins.
+pub const TICK_MS: u64 = 50;
+
+/// How often every control host of the tests reads its providers file again, in milliseconds
+/// (`--provider-reload-ms`, which only the test build of `weft-bin` takes; the binary's is 1000):
+/// a step that waits on a changed providers file waits half of it on average.
+pub const PROVIDER_RELOAD_MS: u64 = TICK_MS;
+
 /// How long a start may take before the control host counts as failed.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
@@ -167,6 +178,10 @@ impl ControlHost {
             .arg(log_path(&dir))
             .arg("--port")
             .arg("0")
+            .arg("--tick-ms")
+            .arg(TICK_MS.to_string())
+            .arg("--provider-reload-ms")
+            .arg(PROVIDER_RELOAD_MS.to_string())
             .args(&expanded)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

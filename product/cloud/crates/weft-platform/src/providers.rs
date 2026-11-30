@@ -215,11 +215,77 @@ pub struct Offering {
     pub id: String,
     /// Its name.
     pub name: String,
+    /// What starting it costs, for an offering started on demand (a Runpod preset,
+    /// `story:runpod-model-presets`); `None` for an endpoint that runs already.
+    pub price: Option<OfferingPrice>,
 }
 
 impl Offering {
     fn to_json(&self) -> Value {
-        json!({"contract": self.contract, "id": self.id, "name": self.name})
+        let mut row = json!({"contract": self.contract, "id": self.id, "name": self.name});
+        if let Some(price) = &self.price {
+            row["price"] = price.to_json();
+        }
+        row
+    }
+}
+
+/// An amount of US dollars, held in millionths so that a price compares exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Usd(u64);
+
+impl Usd {
+    /// The amount `dollars`; `None` for a negative or non-finite number, or one too large.
+    pub fn from_dollars(dollars: f64) -> Option<Self> {
+        let micros = (dollars * 1_000_000.0).round();
+        (dollars.is_finite() && dollars >= 0.0 && micros < 1e15).then_some(Self(micros as u64))
+    }
+
+    /// The amount in dollars.
+    pub fn dollars(self) -> f64 {
+        self.0 as f64 / 1_000_000.0
+    }
+
+    /// The amount `count` times.
+    pub fn times(self, count: u64) -> Self {
+        Self(self.0.saturating_mul(count))
+    }
+}
+
+impl fmt::Display for Usd {
+    /// Two decimals when the amount is whole cents (`1.09`, `2.00`), else every decimal it has.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_multiple_of(10_000) {
+            write!(f, "{:.2}", self.dollars())
+        } else {
+            write!(f, "{}", self.dollars())
+        }
+    }
+}
+
+/// What an offering started on demand costs: the model it serves, the machine type it would start
+/// on, that type's price per hour and the most the offering may cost per hour. No machine type
+/// (`machine: None`) when none is free at or under the ceiling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferingPrice {
+    /// The model the offering serves (a Hugging Face repository for a Runpod preset).
+    pub model: String,
+    /// The machine type it would start on now, when one is free at or under the ceiling.
+    pub machine: Option<String>,
+    /// That machine type's price per hour, in US dollars.
+    pub per_hr: Option<Usd>,
+    /// The most it may cost per hour, in US dollars.
+    pub ceiling_per_hr: Usd,
+}
+
+impl OfferingPrice {
+    fn to_json(&self) -> Value {
+        json!({
+            "model": self.model,
+            "machine": self.machine,
+            "per_hr_usd": self.per_hr.map(Usd::dollars),
+            "ceiling_per_hr_usd": self.ceiling_per_hr.dollars(),
+        })
     }
 }
 
@@ -284,6 +350,10 @@ pub struct MemberConfig {
     pub model: String,
     /// The live sessions the member takes at most.
     pub cap: u64,
+    /// The account the member names instead of a secret (Claude's `account`,
+    /// `story:claude-member-secrets`): its secret is `claude-<account>`, which the control host
+    /// makes with `managed_by` the provider; `None` for a member that names its secret.
+    pub account: Option<String>,
 }
 
 /// What the registry holds of one member: its config, and its state and reason, which follow its
@@ -303,6 +373,7 @@ impl MemberStatus {
             "secret": self.member.secret,
             "model": self.member.model,
             "cap": self.member.cap,
+            "account": self.member.account,
             "state": self.state.name(),
             "reason": self.reason,
         })
@@ -746,6 +817,24 @@ impl Registry {
                 }
             }
         }
+    }
+
+    /// The config of the provider `name` that is not Retired, when the registry holds one.
+    pub fn config(&self, name: &str) -> Option<ProviderConfig> {
+        self.entries
+            .iter()
+            .find(|entry| entry.config.name == name && entry.status.state != State::Retired)
+            .map(|entry| entry.config.clone())
+    }
+
+    /// The secret named `name`, through the registry's secret source.
+    pub fn resolve(&self, name: &str) -> Option<Secret> {
+        self.secrets.resolve(name)
+    }
+
+    /// The HTTP client the registry calls providers through.
+    pub fn http(&self) -> Arc<dyn HttpClient> {
+        Arc::clone(&self.http)
     }
 
     /// Every provider held, the configured ones in the config's order, then the Retired ones.

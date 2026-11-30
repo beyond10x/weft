@@ -62,10 +62,17 @@
 //!   [`r4_record_placement_assigned`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
 //!   (E2);
-//! - [`node_stop_processes_on_release`] and [`node_close_endpoint_on_release`], ESS
+//! - [`node_stop_processes_on_release`], [`node_close_endpoint_on_release`] and, since
+//!   `story:failed-instance-releases-placement` put `AssignmentEnded` on the path,
+//!   [`node_stop_processes_on_end`] and [`node_close_endpoint_on_end`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
 //!   (E2); each also reads the assignment's rows ([`attempt_ports`]) to invoke nothing for an
 //!   assignment with no running process or no open session;
+//! - [`r2_end_assignment_on_failure`] and [`r2_end_assignment_on_exit`]
+//!   (`story:terminal-instance-ends-assignment`: the recorded end of an instance ends its
+//!   assignment without the node), ESS
+//!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
+//!   (E2);
 //! - [`edge_backend_ready`], [`edge_backend_restore`], [`edge_backend_restarting`] and
 //!   [`edge_backend_exited`], ESS
 //!   `story:the-rust-dispatch-selects-a-binding-failure-policy-per-refusal-of-the-invoked-command-and-counts-attempts`
@@ -96,12 +103,16 @@ pub mod job_instance_scheduling_request;
 pub mod job_start_on_submit;
 pub mod job_task_instances;
 pub mod job_task_succeeded_on_exit;
+pub mod node_close_endpoint_on_end;
 pub mod node_close_endpoint_on_release;
+pub mod node_stop_processes_on_end;
 pub mod node_stop_processes_on_release;
 pub mod r1_create_replica;
 pub mod r1_rollout_submit_job;
 pub mod r1_set_workload_replicas;
 pub mod r1_submit_scheduling_request;
+pub mod r2_end_assignment_on_exit;
+pub mod r2_end_assignment_on_failure;
 pub mod r4_assign;
 pub mod r4_bind_placement;
 pub mod r4_record_placement_assigned;
@@ -156,11 +167,15 @@ pub const ENTRIES: &[&Entry] = &[
     &r4_assign::ENTRY,
     &r4_schedule_instance::ENTRY,
     &r4_record_placement_assigned::ENTRY,
+    &r2_end_assignment_on_failure::ENTRY,
+    &r2_end_assignment_on_exit::ENTRY,
     &telemetry_close_log_streams_on_exit::ENTRY,
     &telemetry_close_log_streams_on_eviction::ENTRY,
     &telemetry_retire_series_on_exit::ENTRY,
     &telemetry_retire_series_on_eviction::ENTRY,
+    &node_stop_processes_on_end::ENTRY,
     &node_stop_processes_on_release::ENTRY,
+    &node_close_endpoint_on_end::ENTRY,
     &node_close_endpoint_on_release::ENTRY,
     &edge_backend_ready::ENTRY,
     &edge_backend_restore::ENTRY,
@@ -343,8 +358,8 @@ thread_local! {
 /// `job-instance-scheduling-request`: the Job's `gang`; `job-task-succeeded-on-exit`: the
 /// instance's Job and task index), or where it invokes nothing for an event with no row to
 /// change (`telemetry-close-log-streams-on-exit` and `-on-eviction`,
-/// `telemetry-retire-series-on-exit` and `-on-eviction`, `node-stop-processes-on-release`,
-/// `node-close-endpoint-on-release`). ESS maps a binding only from its event (the OPEN (ESS) of
+/// `telemetry-retire-series-on-exit` and `-on-eviction`, `node-stop-processes-on-release` and
+/// `-on-end`, `node-close-endpoint-on-release` and `-on-end`). ESS maps a binding only from its event (the OPEN (ESS) of
 /// the block "R1 for a Job workload" in `ess/components.yaml`), and
 /// [`Entry::invoke`] is given the system alone. `None` outside an attempt.
 pub(crate) fn attempt_ports() -> Option<Ports> {

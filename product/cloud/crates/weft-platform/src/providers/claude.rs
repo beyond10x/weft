@@ -4,7 +4,11 @@
 //! - `credentials`: each entry of `settings.members` (`{secret, model, cap}` or `{secret, models,
 //!   cap}`) is a member of the credential pool for each model it names: with `model` one member
 //!   named by its secret, with `models` (a non-empty list) one member per model, named
-//!   `<secret>.<model>` (`story:claude-provider-via-cli`). Its state follows its own secret only
+//!   `<secret>.<model>` (`story:claude-provider-via-cli`). A member may name an account instead of
+//!   a secret (`{account, models, cap}`, `story:claude-member-secrets`): its secret is
+//!   `claude-<account>`, which the control host makes, with no value and `managed_by` the provider,
+//!   when the platform has none of that name; the account is a DNS label of at most
+//!   [`ACCOUNT_MAX`] characters. Its state follows its own secret only
 //!   (the registry, [`super::Registry::refresh`]); no call checks a member's credential. The model
 //!   gateway calls a member by running the Claude Code CLI, `settings.cli`.
 //! - `offerings`: the hosted API's models, each a `model_endpoint` offering the gateway may route
@@ -65,9 +69,10 @@ impl Settings {
     ///
     /// A key other than `base_url`, `cli` and `members`; a `base_url` that is not an `http://` or
     /// `https://` URL; a `cli` that is not a non-empty string; `members` missing or empty with
-    /// `credentials`, or given without it; a member that is not an object of a non-empty
-    /// `secret`, either a non-empty `model` or a non-empty list `models` of distinct non-empty
-    /// models, and a positive `cap`, has another key, or names a secret an earlier member names.
+    /// `credentials`, or given without it; a member that is not an object of either a non-empty
+    /// `secret` or an `account` ([`is_account_label`]), either a non-empty `model` or a non-empty
+    /// list `models` of distinct non-empty models, and a positive `cap`, has another key, or names a
+    /// secret an earlier member names.
     pub fn read(
         entry: usize,
         settings: &Map<String, Value>,
@@ -158,12 +163,12 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
         })?;
         if let Some(key) = object
             .keys()
-            .find(|key| !["secret", "model", "models", "cap"].contains(&key.as_str()))
+            .find(|key| !["secret", "account", "model", "models", "cap"].contains(&key.as_str()))
         {
             return Err(ConfigError::field(
                 entry,
                 field(key),
-                "not a field of a member (secret, model, models, cap)",
+                "not a field of a member (secret, account, model, models, cap)",
             ));
         }
         let text = |name: &str| {
@@ -176,7 +181,7 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
                     ConfigError::field(entry, field(name), "required, a non-empty string")
                 })
         };
-        let secret = text("secret")?;
+        let (secret, account) = secret_of(entry, at, object)?;
         // `model`: one member named by its secret; `models`: one member per model, named
         // `<secret>.<model>`.
         let served: Vec<(String, String)> = match (object.get("model"), object.get("models")) {
@@ -240,10 +245,71 @@ fn read_members(entry: usize, value: &Value) -> Result<Vec<MemberConfig>, Config
                 secret: secret.clone(),
                 model,
                 cap,
+                account: account.clone(),
             });
         }
     }
     Ok(members)
+}
+
+/// The longest account label: its secret `claude-<label>` is a secret name of at most 63
+/// characters.
+pub const ACCOUNT_MAX: usize = 63 - ACCOUNT_PREFIX.len();
+
+/// The prefix of the secret of a member named by account.
+pub const ACCOUNT_PREFIX: &str = "claude-";
+
+/// The secret a member names, and its account when it names one (`story:claude-member-secrets`):
+/// `secret`, or `account` as the secret `claude-<account>`; exactly one of the two.
+fn secret_of(
+    entry: usize,
+    at: usize,
+    object: &Map<String, Value>,
+) -> Result<(String, Option<String>), ConfigError> {
+    let field = |name: &str| format!("settings.members[{at}].{name}");
+    match (object.get("secret"), object.get("account")) {
+        (Some(_), Some(_)) => Err(ConfigError::field(
+            entry,
+            field("account"),
+            "either secret or account, not both",
+        )),
+        (None, None) => Err(ConfigError::field(
+            entry,
+            field("secret"),
+            "required: either secret or account, a non-empty string",
+        )),
+        (Some(secret), None) => secret
+            .as_str()
+            .filter(|secret| !secret.is_empty())
+            .map(|secret| (secret.to_owned(), None))
+            .ok_or_else(|| {
+                ConfigError::field(entry, field("secret"), "required, a non-empty string")
+            }),
+        (None, Some(account)) => {
+            let label = account
+                .as_str()
+                .filter(|label| is_account_label(label))
+                .ok_or_else(|| {
+                    ConfigError::field(
+                        entry,
+                        field("account"),
+                        format!("a DNS label of 1 to {ACCOUNT_MAX} characters (a-z, 0-9, - inside): its secret is {ACCOUNT_PREFIX}<account>"),
+                    )
+                })?;
+            Ok((format!("{ACCOUNT_PREFIX}{label}"), Some(label.to_owned())))
+        }
+    }
+}
+
+/// Whether `label` is a DNS label short enough for the secret `claude-<label>`: 1 to
+/// [`ACCOUNT_MAX`] of `a-z`, `0-9` and `-`, with no `-` at either end.
+pub fn is_account_label(label: &str) -> bool {
+    (1..=ACCOUNT_MAX).contains(&label.len())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !label.starts_with('-')
+        && !label.ends_with('-')
 }
 
 /// The Claude adapter over an HTTP client.
@@ -292,6 +358,7 @@ impl Claude {
                     contract: MODEL_ENDPOINT,
                     id: id.to_owned(),
                     name: model["display_name"].as_str().unwrap_or(id).to_owned(),
+                    price: None,
                 })
             })
             .collect()

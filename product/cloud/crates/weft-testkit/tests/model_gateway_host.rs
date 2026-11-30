@@ -1998,8 +1998,8 @@ fn the_pool_ends_a_bound_session_and_refuses_not_bound_and_not_idle() {
 /// stays `Pending` until a caller sends `BindSession`. cloudspec 6be94bc
 /// (`story:member-secret-grants`) adds two level steps as `weft.actors.ControlPlane` every `PT5S`,
 /// `UngrantedDeliveries` -> `weft.secrets.GrantPlatformSecret` and `RetiredGrants` ->
-/// `weft.secrets.RevokePlatformGrant`: no component of weft serves the member deliveries they
-/// read, so each has its record too, reason `member_deliveries_not_served`.
+/// `weft.secrets.RevokePlatformGrant`. Since `story:claude-member-secrets` weft-control runs both
+/// (the control host, `tests/member_grants.rs`), so the pool writes no record of them.
 #[test]
 fn the_pool_writes_the_record_of_its_refused_level_step() {
     let dir = TempDir::new();
@@ -2016,7 +2016,7 @@ fn the_pool_writes_the_record_of_its_refused_level_step() {
         .filter(|line| line.starts_with('{'))
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{line}: {e}")))
         .collect();
-    assert_eq!(records.len(), 3, "one record per refused step in {text:?}");
+    assert_eq!(records.len(), 1, "one record per refused step in {text:?}");
     let schema = crate::step_refusal::schema();
     for record in &records {
         assert_eq!(
@@ -2025,25 +2025,9 @@ fn the_pool_writes_the_record_of_its_refused_level_step() {
             "{record}"
         );
     }
-    let grant_step = |view: &str, command: &str| {
-        json!({
-            "format": "cloudspec-step-refusal/1", "component": "credential-pool",
-            "view": view, "command": command, "actor": "weft.actors.ControlPlane",
-            "every": "PT5S", "reason": "member_deliveries_not_served",
-        })
-    };
-    assert_eq!(
-        records[1..],
-        [
-            grant_step(
-                "weft.credentials.UngrantedDeliveries",
-                "weft.secrets.GrantPlatformSecret"
-            ),
-            grant_step(
-                "weft.credentials.RetiredGrants",
-                "weft.secrets.RevokePlatformGrant"
-            ),
-        ]
+    assert!(
+        !text.contains("member_deliveries_not_served"),
+        "the grant steps are weft-control's: {text:?}"
     );
     assert_eq!(
         records[0],

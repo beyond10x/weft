@@ -2,7 +2,9 @@
 //! pages read (`story:formation-edit-commands`; `ess/cloud/9-composition/architecture.yaml`):
 //! `RemoveComponent`, `RemoveLink` and `RemoveFromBorder` with each refusal in the declaration
 //! order of the specification, and the views `FormationLinks`, `FormationBorder` and
-//! `FormationWorkloads`.
+//! `FormationWorkloads`. Since cloudspec 6f71abf (`story:cloudspec-pin-6f71abf`) every command
+//! whose subject is a row of a formation answers an unknown subject with its `unknown-<x>`, and a
+//! subject of another formation from its own row.
 //!
 //! A control host in this process; its storage port arranges what no command of weft reaches
 //! (a retired formation, a config mount, a scale setting). The `routed` refusals of
@@ -13,19 +15,25 @@
 use serde_json::{json, Value};
 use weft_client::{Client, Expect};
 use weft_impl::behaviour::{
-    ComponentStorage, ConfigMountStorage, FormationStorage, ScaleSettingStorage,
+    ComponentStorage, ConfigMountStorage, ConfigOverrideStorage, ConfigStorage, FormationStorage,
+    Generated, RouteStorage, ScaleSettingStorage, TierStorage,
 };
-use weft_impl::context::mint;
+use weft_impl::context::{mint, CallerAttributes};
 use weft_impl::Ports;
 use weft_testkit::steps::{self, Definitions, Path, DEPLOYER};
 use weft_testkit::InProcess;
 use weft_types::architecture::{
-    ConfigMountData, ConfigMountSnapshot, ConfigMountState, FormationState, MountKind,
-    ScaleSettingData, ScaleSettingSnapshot, ScaleSettingState,
+    ConfigData, ConfigMountData, ConfigMountSnapshot, ConfigMountState, ConfigName,
+    ConfigOverrideData, ConfigOverrideSnapshot, ConfigOverrideState, ConfigSnapshot, ConfigState,
+    FormationState, MountKind, RouteData, RouteSnapshot, RouteState, ScaleSettingData,
+    ScaleSettingSnapshot, ScaleSettingState, TierData, TierName, TierSnapshot, TierState,
 };
+use weft_types::edge::obligations::RemoveEndpointBehavior;
+use weft_types::edge::{Port, RemoveEndpoint, RemoveEndpointOutcome};
 use weft_types::primitives::Uuid;
 use weft_types::shared::{
-    ComponentId, ConfigId, ConfigMountId, EnvironmentId, FormationId, ScaleSettingId,
+    ComponentId, ConfigId, ConfigMountId, ConfigOverrideId, EndpointId, EnvironmentId, FormationId,
+    RouteId, ScaleSettingId, ScopeId, TierId,
 };
 
 const ADD_COMPONENT: &str = "weft.architecture.AddComponent";
@@ -36,6 +44,13 @@ const ADD_TO_BORDER: &str = "weft.architecture.AddToBorder";
 const REMOVE_FROM_BORDER: &str = "weft.architecture.RemoveFromBorder";
 const ADD_ROUTE: &str = "weft.architecture.AddRoute";
 const CREATE_FORMATION: &str = "weft.architecture.CreateFormation";
+const REMOVE_ROUTE: &str = "weft.architecture.RemoveRoute";
+const CHANGE_CONFIG: &str = "weft.architecture.ChangeConfig";
+const UNMOUNT_CONFIG: &str = "weft.architecture.UnmountConfig";
+const CHANGE_CONFIG_OVERRIDE: &str = "weft.architecture.ChangeConfigOverride";
+const REMOVE_CONFIG_OVERRIDE: &str = "weft.architecture.RemoveConfigOverride";
+const REMOVE_SCALE: &str = "weft.architecture.RemoveScale";
+const REMOVE_TIER: &str = "weft.architecture.RemoveTier";
 
 /// The path and the definitions of [`steps::run_definitions`] in account `acme` (formation
 /// `site` with component `site`, assigned a workload), and a second tenant `globex` with its
@@ -218,6 +233,21 @@ fn on_component(formation: &str, scope: &str, component: &str) -> Value {
 /// The request of `RemoveLink`.
 fn on_link(formation: &str, scope: &str, link: &str) -> Value {
     json!({"formation_id": formation, "scope_id": scope, "link_id": link})
+}
+
+/// The request of a command whose subject, a row of a formation, `field` names; the two config
+/// changes carry an empty `data`.
+fn on_subject(command: &str, formation: &str, scope: &str, field: &str, subject: &str) -> Value {
+    let mut input = json!({"formation_id": formation, "scope_id": scope});
+    input[field] = json!(subject);
+    if command == CHANGE_CONFIG || command == CHANGE_CONFIG_OVERRIDE {
+        input["data"] = json!({});
+    }
+    input
+}
+
+fn uuid(id: &str) -> Uuid {
+    Uuid(id.to_owned())
 }
 
 /// Statement 1: a component and a link added, the link removed, then the component; each
@@ -507,9 +537,17 @@ fn remove_link_answers_each_refusal_in_declaration_order() {
     };
 
     refuses(&w.other, on_link(&site, &scope, &link), "not-callers-scope");
+    // The link's own row answers ahead of the formation the request names (cloudspec 6f71abf):
+    // a missing formation is reached only by a link whose formation row is gone.
+    refuses(&w.caller, on_link(&mint(), &scope, &link), "foreign-link");
+    let gone = w.formation("gone");
+    let e = w.component(&gone, "e");
+    let f = w.component(&gone, "f");
+    let of_gone = w.link(&gone, &e, &f, 80);
+    FormationStorage::delete(&mut w.ports(), &FormationId(Uuid(gone.clone())));
     refuses(
         &w.caller,
-        on_link(&mint(), &scope, &link),
+        on_link(&gone, &scope, &of_gone),
         "no-such-formation",
     );
     refuses(&w.caller, on_link(&site, &scope, &mint()), "unknown-link");
@@ -538,6 +576,205 @@ fn remove_link_answers_each_refusal_in_declaration_order() {
         .map(|row| row.data.link_id.0 .0)
         .collect();
     assert!(held.contains(&foreign) && !held.contains(&link), "{held:?}");
+}
+
+/// cloudspec 6f71abf (`story:cloudspec-pin-6f71abf`): a subject no row carries has one answer,
+/// its `unknown-<x>`, ahead of every row guard, also when the formation the request names is
+/// missing. `RemoveConfig` and `ChangeScale` are not here: weft answers both with the unmet
+/// obligation (501).
+#[test]
+fn an_unknown_subject_answers_its_unknown_outcome_before_a_missing_formation() {
+    let w = World::new();
+    let scope = w.scope().to_owned();
+    for (command, field, outcome) in [
+        (REMOVE_COMPONENT, "component_id", "unknown-component"),
+        (REMOVE_FROM_BORDER, "component_id", "unknown-component"),
+        (REMOVE_LINK, "link_id", "unknown-link"),
+        (REMOVE_ROUTE, "route_id", "unknown-route"),
+        (CHANGE_CONFIG, "config_id", "unknown-config"),
+        (UNMOUNT_CONFIG, "mount_id", "unknown-mount"),
+        (CHANGE_CONFIG_OVERRIDE, "override_id", "unknown-override"),
+        (REMOVE_CONFIG_OVERRIDE, "override_id", "unknown-override"),
+        (REMOVE_SCALE, "scale_setting_id", "unknown-scale-setting"),
+        (REMOVE_TIER, "tier_id", "unknown-tier"),
+    ] {
+        let input = on_subject(command, &mint(), &scope, field, &mint());
+        w.refuses(&w.caller, command, &input, outcome);
+    }
+    // weft-edge accepts `RemoveEndpoint` and is reached by no network (`ess/components.yaml`), so
+    // its generated behaviour is asked in process, with the caller acting in the scope.
+    let ports = w.ports();
+    ports.set_caller(CallerAttributes {
+        scope_id: Some(scope.clone()),
+        ..CallerAttributes::default()
+    });
+    let outcome = Generated::new(ports).remove_endpoint(RemoveEndpoint {
+        scope_id: ScopeId(uuid(&scope)),
+        endpoint_id: EndpointId(uuid(&mint())),
+    });
+    assert!(
+        matches!(outcome, Ok(RemoveEndpointOutcome::UnknownEndpoint { .. })),
+        "{outcome:?}"
+    );
+}
+
+/// cloudspec 6f71abf: a subject of another formation answers from its own row, `foreign-<x>`,
+/// ahead of the formation the request names, which here is missing, and the row stays.
+/// `RemoveComponent` and `RemoveFromBorder` read the component as a row set (ESS admits no
+/// `when_subject` beside one, ESS-COMMAND-009), and under ESS's one precedence rule a row-set
+/// refusal answers after the `exists: false` of the formation (step 4): they answer
+/// `no-such-formation`, and `foreign-component` once the formation is there.
+#[test]
+fn a_subject_of_another_formation_answers_from_its_own_row_before_a_missing_formation() {
+    let w = World::new();
+    let scope = w.scope().to_owned();
+    let other = w.formation("other");
+    let of_other = FormationId(uuid(&other));
+    let component = w.component(&other, "c");
+    let target = w.component(&other, "d");
+    let link = w.link(&other, &component, &target, 80);
+    let environment = EnvironmentId(uuid(&w.ids.environment_id));
+
+    // The rows no command of weft writes (their creating commands answer 501), arranged through
+    // the storage port in the other formation.
+    let mut ports = w.ports();
+    let (route, config, mount, override_id, setting, tier) =
+        (mint(), mint(), mint(), mint(), mint(), mint());
+    RouteStorage::put(
+        &mut ports,
+        RouteSnapshot {
+            state: RouteState::Declared,
+            data: RouteData {
+                route_id: RouteId(uuid(&route)),
+                formation_id: of_other.clone(),
+                endpoint_id: EndpointId(uuid(&mint())),
+                path: "/".to_owned(),
+                component_id: component_id(&component),
+                port: Port(8080),
+            },
+        },
+    );
+    ConfigStorage::put(
+        &mut ports,
+        ConfigSnapshot {
+            state: ConfigState::Declared,
+            data: ConfigData {
+                config_id: ConfigId(uuid(&config)),
+                formation_id: of_other.clone(),
+                name: ConfigName("app".to_owned()),
+                data: std::collections::BTreeMap::new(),
+            },
+        },
+    );
+    ConfigMountStorage::put(
+        &mut ports,
+        ConfigMountSnapshot {
+            state: ConfigMountState::Declared,
+            data: ConfigMountData {
+                mount_id: ConfigMountId(uuid(&mount)),
+                formation_id: of_other.clone(),
+                component_id: component_id(&component),
+                config_id: ConfigId(uuid(&config)),
+                kind: MountKind::Env,
+                target: "APP_".to_owned(),
+            },
+        },
+    );
+    ConfigOverrideStorage::put(
+        &mut ports,
+        ConfigOverrideSnapshot {
+            state: ConfigOverrideState::Declared,
+            data: ConfigOverrideData {
+                override_id: ConfigOverrideId(uuid(&override_id)),
+                formation_id: of_other.clone(),
+                config_id: ConfigId(uuid(&config)),
+                environment_id: environment.clone(),
+                data: std::collections::BTreeMap::new(),
+            },
+        },
+    );
+    ScaleSettingStorage::put(
+        &mut ports,
+        ScaleSettingSnapshot {
+            state: ScaleSettingState::Declared,
+            data: ScaleSettingData {
+                scale_setting_id: ScaleSettingId(uuid(&setting)),
+                formation_id: of_other.clone(),
+                environment_id: environment,
+                component_id: component_id(&component),
+                min_replicas: 1,
+                max_replicas: 2,
+            },
+        },
+    );
+    TierStorage::put(
+        &mut ports,
+        TierSnapshot {
+            state: TierState::Declared,
+            data: TierData {
+                tier_id: TierId(uuid(&tier)),
+                formation_id: of_other,
+                name: TierName("edge".to_owned()),
+                summary: String::new(),
+                rank: 1,
+            },
+        },
+    );
+
+    let missing = mint();
+    for (command, field, subject, outcome) in [
+        (REMOVE_LINK, "link_id", &link, "foreign-link"),
+        (REMOVE_ROUTE, "route_id", &route, "foreign-route"),
+        (CHANGE_CONFIG, "config_id", &config, "foreign-config"),
+        (UNMOUNT_CONFIG, "mount_id", &mount, "foreign-mount"),
+        (
+            CHANGE_CONFIG_OVERRIDE,
+            "override_id",
+            &override_id,
+            "foreign-override",
+        ),
+        (
+            REMOVE_CONFIG_OVERRIDE,
+            "override_id",
+            &override_id,
+            "foreign-override",
+        ),
+        (
+            REMOVE_SCALE,
+            "scale_setting_id",
+            &setting,
+            "foreign-scale-setting",
+        ),
+        (REMOVE_TIER, "tier_id", &tier, "foreign-tier"),
+        (
+            REMOVE_COMPONENT,
+            "component_id",
+            &component,
+            "no-such-formation",
+        ),
+        (
+            REMOVE_FROM_BORDER,
+            "component_id",
+            &component,
+            "no-such-formation",
+        ),
+    ] {
+        let input = on_subject(command, &missing, &scope, field, subject);
+        w.refuses(&w.caller, command, &input, outcome);
+    }
+    let site = w.ids.formation_id.clone();
+    for command in [REMOVE_COMPONENT, REMOVE_FROM_BORDER] {
+        let input = on_subject(command, &site, &scope, "component_id", &component);
+        w.refuses(&w.caller, command, &input, "foreign-component");
+    }
+
+    let ports = w.ports();
+    assert!(RouteStorage::get(&ports, &RouteId(uuid(&route))).is_some());
+    assert!(ConfigStorage::get(&ports, &ConfigId(uuid(&config))).is_some());
+    assert!(ConfigMountStorage::get(&ports, &ConfigMountId(uuid(&mount))).is_some());
+    assert!(ConfigOverrideStorage::get(&ports, &ConfigOverrideId(uuid(&override_id))).is_some());
+    assert!(ScaleSettingStorage::get(&ports, &ScaleSettingId(uuid(&setting))).is_some());
+    assert!(TierStorage::get(&ports, &TierId(uuid(&tier))).is_some());
 }
 
 /// Statement 2: each of the three views answers 200 with the rows of the formation it names,

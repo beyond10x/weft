@@ -19,6 +19,7 @@ use weft_system::SystemEvent;
 use weft_types::node::{
     LocalProcessState, StopAssignmentProcesses, StopAssignmentProcessesOutcome,
 };
+use weft_types::shared::AssignmentId;
 
 use super::node_close_endpoint_on_release::{decode_released, encode_released};
 use super::{attempt_ports, invoke, outcome_name, Entry, Invoked};
@@ -45,18 +46,24 @@ fn deliver(system: &mut System, event: &SystemEvent) -> Option<Invoked> {
     let SystemEvent::NodesAssignmentReleased(released) = event else {
         return None;
     };
+    stop(system, &released.assignment_id)
+}
+
+/// `StopAssignmentProcesses` of `assignment_id`, for this entry and `node-stop-processes-on-end`:
+/// `None`, invoking nothing, for an assignment with no process outside `Stopped`.
+pub(super) fn stop(system: &mut System, assignment_id: &AssignmentId) -> Option<Invoked> {
     let ports = attempt_ports()?;
     let running = LocalProcessStorage::list(&ports)
         .into_iter()
         .any(|process| {
-            process.data.assignment_id == released.assignment_id
+            &process.data.assignment_id == assignment_id
                 && process.state != LocalProcessState::Stopped
         });
     if !running {
         return None;
     }
     let input = StopAssignmentProcesses {
-        assignment_id: released.assignment_id.clone(),
+        assignment_id: assignment_id.clone(),
     };
     Some(
         match invoke(system, |system| {

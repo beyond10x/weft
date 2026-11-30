@@ -96,6 +96,9 @@ actors:
       # nodes
       - weft.nodes.Drain
       - weft.nodes.CancelDrain
+      # node (story:container-image-on-node-spec): reads the images of a node; runs none of its
+      # image commands.
+      - weft.node.ImagesOfNode
       # identity
       - weft.identity.CreateTrustDomain
       # Asks for the rotation; ControlPlane rotates with its clock (hardening pass 5).
@@ -806,6 +809,13 @@ actors:
       - weft.node.LocalProcessesOfNode
       - weft.node.LocalProcessesOfInstance
       - weft.node.RestartsDue
+      # node (story:container-image-on-node-spec): the images of its own node by digest, prepared
+      # through its `images` port and recorded present or failed. Own node only; no other actor
+      # runs them.
+      - weft.node.PrepareImage
+      - weft.node.RecordImagePresent
+      - weft.node.RecordImageFailed
+      - weft.node.ImagesOfNode
 
   # Sketch line 118: places instances, preempts; scales pools and drains idle nodes (draft,
   # decided: the operator sets pool bounds).
@@ -1132,6 +1142,15 @@ actors:
       # to a part of the platform and revokes that grant, acting on its own.
       - weft.secrets.GrantPlatformSecret
       - weft.secrets.RevokePlatformGrant
+      # story:claude-member-secrets: the control host makes the Platform secret `claude-<account>`
+      # of a claude member named by account, with no value, acting in the platform's scope; the
+      # operator enters its value as for any secret.
+      - weft.secrets.CreateSecret
+      # cloudspec 3f39b49 (story:groups-and-storage-gaps): a cluster-wide bucket is on no node, so
+      # the control plane reports it provisioned and the objects it holds. NodeAgent keeps
+      # ReportBucketProvisioned, which weft granted it before.
+      - weft.resources.ReportBucketProvisioned
+      - weft.resources.ReportBucketObjects
       # catalog: every Report*.
       - weft.services.ReportServiceInstanceReady
       - weft.services.ReportServiceInstanceDegraded

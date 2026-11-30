@@ -519,24 +519,55 @@ take a ready service from weft by name. "We are building a cloud, from
 the specs."
 
 - `Offering`: a kind of managed service weft provides, with a simplified
-  API of its own:
-  - `queue`: messages with acknowledgement, retry, dead letter.
-  - `stream`: an ordered, replayable event log with consumers.
-  - `cache`: key-value with expiry, no durability promise.
-  - `kv`: durable key-value with versions.
-  - `sql`: a relational database.
-  - `object-store`: buckets of objects (moves `bucket` out of resources).
-  - `search`, `vector`: text and vector indexes.
-  - `scheduler`: timed delivery of messages.
-  - `model-endpoint`: an inference endpoint of a model package.
-  - `sso`: single sign-on a customer configures for its own users
-    (identity provider connections, applications, user directory).
+  API of its own. Each kind belongs to one category, the group a console
+  or a control plane lists it under (the owner, 2026-11-29). The kind
+  decides the category; the publisher does not choose it (cloudspec
+  9b2cd64: `OfferingCategory`, set by `PublishOffering`):
+  - `ai`:
+    - `model-endpoint`: an inference endpoint of a model package.
+    - `vector`: a vector index.
+    - `knowledge`: a knowledge store. Each service instance is one EKR
+      store (SQLite or PostgreSQL), fed on a schedule by the sources its
+      spec connects. Engine: cortex
+      ([github.com/beyond10x/cortex](https://github.com/beyond10x/cortex)).
+      Its API (documents in, passages read back by meaning) is its own ESS
+      system, as every offering's is (below).
+  - `data`:
+    - `cache`: key-value with expiry, no durability promise.
+    - `kv`: durable key-value with versions.
+    - `sql`: a relational database.
+    - `object-store`: buckets of objects (moves `bucket` out of resources).
+    - `search`: a text index.
+  - `messaging`:
+    - `queue`: messages with acknowledgement, retry, dead letter.
+    - `stream`: an ordered, replayable event log with consumers.
+  - `identity`:
+    - `sso`: single sign-on a customer configures for its own users
+      (identity provider connections, applications, user directory).
+  - `operations`:
+    - `scheduler`: timed delivery of messages.
+  - `development` (the owner, 2026-11-30: self-developed artifact
+    registries as managed services; cloudspec 8d47f02): the registries a
+    build fetches its dependencies from and publishes to, one registry per
+    service instance. A kind also names the contract it serves and, for a
+    package registry, its one package format (Optional attributes
+    `contract` and `format` of `OfferingKind`):
+    - `go-proxy`: `package_registry`, format `go_module`.
+    - `maven-repository`: `package_registry`, format `maven`.
+    - `npm-registry`: `package_registry`, format `npm`.
+    - `helm-repository`: `package_registry`, format `helm`.
+    - `crate-registry`: `package_registry`, format `crate`.
+    - `container-registry`: `container_registry`.
+    Each is built in-house; no engine exists for any of them yet. A need on
+    `package_registry` names its format (cloudspec rule `need_format`):
+    `cloudspec generate weft` writes no file for an architecture that
+    breaks it, and weft's reader refuses such a submission (`NeedFormat`).
 - `OfferingPlan`: a size tier of an offering (limits, durability,
   replicas, price).
 - `Engine`: the implementation behind an offering, versioned (for example
-  NATS JetStream behind `queue` and `stream`). Internal: the user sees the
-  offering's API, never the engine's. An engine can be swapped without a
-  change of the offering's API.
+  NATS JetStream behind `queue` and `stream`, cortex behind `knowledge`).
+  Internal: the user sees the offering's API, never the engine's. An
+  engine can be swapped without a change of the offering's API.
 - `ServiceInstance`: one provisioned offering in an account or a
   formation. Lifecycle: provisioning, ready, degraded, updating,
   deprovisioning, gone.

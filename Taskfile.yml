@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  CLOUDSPEC_REV: 6be94bcf5ad7fdd903188fbfb5e052f13a867a9f
+  CLOUDSPEC_REV: 8d47f020bae584f446e989fba0661da7a2401ba7
   CLOUDSPEC_SIM: target/cloudspec-sim/bin/cloudspec-sim
 
 tasks:
@@ -22,7 +22,7 @@ tasks:
       - task: console-ux
 
   test:
-    desc: Test the root workspace. Makes the generated code (target/generated, synthesized or reused by its digest) that the test binaries build against, builds them; then tools/test-step.sh checks rustc and cargo-nextest against their pins, runs the hooks of tools/test-setup.d (the generated code again, a cache hit) and the tests (a test over 60 s is killed; setup and tests end at 120 s with exit 124), the hooks of tools/test-teardown.d, and prints the ten slowest tests.
+    desc: Test the root workspace. Makes the generated code (target/generated, synthesized or reused by its digest) that the test binaries build against, builds them; then tools/test-step.sh checks rustc and cargo-nextest against their pins, runs the hooks of tools/test-setup.d (the generated code again, a cache hit) and the tests on the width slot gave (NEXTEST_TEST_THREADS) or the one the caller names (TEST_STEP_THREADS, the gate sets 6 beside --tokens 7) (a test over 60 s is killed; setup and tests end at 120 s with exit 124), the hooks of tools/test-teardown.d, and prints the ten slowest tests and then the count of tests, their summed time, the wall time of the tests and the quotient (effective parallelism), so a run held to one CPU by load is told from a slow test.
     cmds:
       - tools/test-setup.d/10-generated.sh
       - cargo nextest run --workspace --no-run
@@ -88,7 +88,7 @@ tasks:
       - npm --prefix website run build -- --out-dir '{{.ROOT_DIR}}/target/website-docs'
 
   docs-site:
-    desc: The documentation site as the forge's docs job (Build documentation of .github/workflows/pages.yml) builds and checks it, with tools/docs-site.sh. npm ci in website/ (website/.npmrc lets npm 12 fetch the git dependency, as npm 10 of the forge does), the Playwright browser, the build with baseUrl /weft/, the ux run (layout, accessibility, screen-only user, baseline ratchet; killed at 120 s) and the typecheck. task check runs it through tools/check.d/45-docs-site.sh when website/ changed. Run as slot --timeout 15m task docs-site.
+    desc: The documentation site as the forge's docs job (Build documentation of .github/workflows/pages.yml) builds and checks it, with tools/docs-site.sh. npm ci in website/ (website/.npmrc lets npm 12 fetch the git dependency, as npm 10 of the forge does), the Playwright browser, the build with baseUrl /weft/, the ux run (layout, accessibility, screen-only user, baseline ratchet; killed at 120 s) and the typecheck. The ux run starts 6 workers outside CI (UX_WORKERS; the forge keeps 2). task check runs it through tools/check.d/45-docs-site.sh when website/ changed. Run as slot --tokens 7 --timeout 15m task docs-site (one slot per worker and one for the build, the server and the browser; tools/check.d/46-docs-site-tokens.sh).
     cmds:
       - tools/docs-site.sh
 

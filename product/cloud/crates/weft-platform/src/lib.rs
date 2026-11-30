@@ -5,6 +5,7 @@
 
 use std::fmt;
 
+mod chunked;
 pub mod cloud;
 pub mod local;
 pub mod node;

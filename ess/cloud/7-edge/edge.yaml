@@ -279,15 +279,16 @@ commands:
       - name: not-callers-scope
         when: scope_id != caller.scope_id
         error: weft.edge.NoSuchEndpoint
+      # story:dead-outcome-pairs: the one answer to an endpoint no row carries. A
+      # `no-such-endpoint` branch (`when_related: {via: input.endpoint_id, exists: false}`) sat
+      # beside it and could never answer, since this one answers first; it is gone, and the
+      # endpoint's own row is read as the subject (`foreign-endpoint`).
       - name: unknown-endpoint
         unknown_instance: true
         error: weft.edge.NoSuchEndpoint
-      - name: no-such-endpoint
-        when_related: {via: input.endpoint_id, exists: false}
-        error: weft.edge.NoSuchEndpoint
       # Isolation pass 2: an endpoint of another scope answers like a missing one.
       - name: foreign-endpoint
-        when_related: {via: input.endpoint_id, predicate: scope_id != input.scope_id}
+        when_subject: {predicate: scope_id != input.scope_id}
         error: weft.edge.NoSuchEndpoint
       # cloudspec: weft's `exported` (an active weft.formations.Export names the endpoint) is cut;
       # exports between accounts are the multi-tenant example's.
