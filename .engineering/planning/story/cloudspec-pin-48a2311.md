@@ -8,7 +8,26 @@ relations:
 - decomposes: epic:container-runtime
 - serves: vision:weft
 - depends_on: story:container-secret-keys-spec
-revision: 4
+scope:
+- confidence: cited
+  path: Taskfile.yml
+- confidence: cited
+  path: ess/
+- confidence: cited
+  path: product/cloud/crates/weft-bin/src/cloudspec_apply.rs
+- confidence: cited
+  path: product/cloud/crates/weft-bin/tests/
+- confidence: cited
+  path: product/cloud/crates/weft-impl/src/behaviours/
+- confidence: cited
+  path: product/cloud/crates/weft-testkit/tests/
+- confidence: cited
+  path: quality/spec-diff-acknowledgements.json
+- confidence: cited
+  path: tests/fixtures/
+- confidence: cited
+  path: website/docs/run/cloudspec-submission.md
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:12:28Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-30T10:12:28Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
