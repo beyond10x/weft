@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T10:35:38Z",
+  "actor": "human:operator",
+  "artifact": "story:secret-set-key",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "found by the implementation of cloudspec-pin-48a2311: from that pin the local flow of the secrets golden is refused (GrantedKeyMissing or KeyNotInVersion) until weft secret set takes a key; it merges in the same batch as the pin"
+  }
+}
