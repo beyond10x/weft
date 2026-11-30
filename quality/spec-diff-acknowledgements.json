@@ -1,7 +1,7 @@
 {
   "format": "ess-diff-acknowledgements/1",
   "before": "ee3799306728d13b03538813eb0028eb74d2c8b4b28b35dc1282d1535616a53d",
-  "after": "23bac8d48388f75a2309aed6c99b3c00a79d0426ce343565158ccdaa9da5d77d",
+  "after": "ae592b89fd46c62ea91785d82aced59432ecf168c66d38cca4a9fb342031c2d8",
   "acknowledged": [
     "system/weft/unclassified-changed",
     "type/weft.artifacts.ArtifactKind/variant-added/BuildContext",
