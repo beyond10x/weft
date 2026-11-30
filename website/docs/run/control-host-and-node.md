@@ -249,8 +249,12 @@ How an instance runs:
 | Instance | Runs |
 |---|---|
 | A Job, such as a cloudspec `snippet` | Through the daemon's confined exec: an empty workspace and no network. |
-| A `Service` replica | Through the confined exec. With host processes, as a host process, which takes only isolation `None`. |
+| A `Service` replica | Through the workloads adapter of its isolation level when the agent has one: with host processes, a replica of isolation `None` runs as a host process. Any other replica runs through the confined exec. |
 | A process workload (package kind `Process`, isolation `None`) | As a host process. Without host processes, its start is refused `not-served`. |
+| An image workload (package kind `Image`) | Through the workloads adapter of its isolation level, which gets the image by its artifact digest. The agent has no adapter for `Container` yet, so the start is refused `not-served` with the field `isolation`. It never runs as a confined exec or through the adapter of another level. |
+
+The agent holds one workloads adapter per isolation level it serves. Today that is only the host
+processes, for isolation `None`.
 
 Without `--host-processes`, the agent runs exec-only. With the flag, it also runs exec-only when
 it cannot find the daemon's user, or when the daemon does not serve host processes. It then says
@@ -675,6 +679,7 @@ rules. The refusal is `NotServed` and names the field:
 | Field | Refused when |
 |---|---|
 | `isolation` | The isolation is not `None`. |
+| `image` | The workload names an image. A host process runs none. |
 | `run_as` | The user is not the daemon's user. substrate serves host processes only to a client of its own uid and runs them as that uid. The agent reads that user once, from the owner of the socket. |
 | `prestart.privileged` | A prestart step is privileged. |
 | `stop.kill` | The kill scope is `Main`: substrate's stop always ends every process of the cgroup. |

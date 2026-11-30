@@ -16,17 +16,20 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use weft_platform::node::{WorkloadKey, Workloads};
+use weft_platform::node::{IsolationLevel, WorkloadKey, Workloads};
 
 use super::{lock, workload_refusal_code, Follower, Start};
 
 impl Follower<'_> {
     /// Reloads the process `key` names for the instance of `start`, whose workload runs as `run`,
-    /// when a held process of the same identity and process name runs: whether it did (or tried
-    /// and the signal was refused, which is reported), so nothing is to be started.
+    /// when a held process of the same identity and process name runs at the same isolation
+    /// `isolation` (so `workloads`, the adapter of that level, holds it;
+    /// `story:node-workloads-by-isolation`): whether it did (or tried and the signal was refused,
+    /// which is reported), so nothing is to be started.
     pub(super) fn reloaded(
         &self,
         workloads: &(dyn Workloads + Sync),
+        isolation: Option<IsolationLevel>,
         start: &Arc<Start>,
         run: &Value,
         key: &WorkloadKey,
@@ -44,6 +47,7 @@ impl Follower<'_> {
             let found = supervised.iter().position(|held| {
                 held.identity.as_deref() == Some(identity)
                     && held.process == key.process
+                    && held.isolation == isolation
                     && held.instance_id != start.instance_id
                     && held.runs()
             });

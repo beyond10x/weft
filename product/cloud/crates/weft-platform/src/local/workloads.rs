@@ -414,8 +414,8 @@ impl HostWorkloads {
     }
 
     /// What substrate's host processes cannot keep, refused by its field before anything runs:
-    /// an isolation other than `None` (or none named), a host user other than the daemon's, a
-    /// privileged prestart step, a stop rule the adapter cannot keep ([`check_stop`]).
+    /// an isolation other than `None` (or none named), an image, a host user other than the
+    /// daemon's, a privileged prestart step, a stop rule the adapter cannot keep ([`check_stop`]).
     ///
     /// # Errors
     ///
@@ -424,6 +424,10 @@ impl HostWorkloads {
         spec.check()?;
         if spec.isolation != Some(IsolationLevel::None) {
             return Err(not_served("isolation"));
+        }
+        // A host process runs no image (story:node-workloads-by-isolation).
+        if spec.image.is_some() {
+            return Err(not_served("image"));
         }
         if spec
             .run_as

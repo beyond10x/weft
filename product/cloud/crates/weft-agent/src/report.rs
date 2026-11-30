@@ -22,7 +22,10 @@
 //!   its exit code (`null` when a signal ended it) and its output as text ([`Report::exited`]);
 //! - a start of a process refused and not made again: `{"instance_id": "...", "refusal":
 //!   "<code>"}`, the place's code or the exec port's, or the `workloads` port's for a process
-//!   workload ([`Report::refused`]);
+//!   workload ([`Report::refused`]); an instance of an isolation level the agent holds no
+//!   adapter of the `workloads` port for adds the field it is refused on,
+//!   `{"instance_id": "...", "refusal": "not-served", "field": "isolation"}`
+//!   (`story:node-workloads-by-isolation`, [`Report::refused_on`]);
 //! - for a process workload run through the `workloads` port (`story:slot-node-process`), each
 //!   with `"process": "<name>"`: a start that did not reach running, `"failed": "prestart"` with
 //!   `step` and `exit_code` or `"failed": "command"` with `reason` ([`Report::process_failed`]);
@@ -143,6 +146,18 @@ impl Report {
     /// What the file system refuses.
     pub fn refused(&mut self, instance_id: &str, code: &str) -> io::Result<()> {
         self.line(&json!({"instance_id": instance_id, "refusal": code}))
+    }
+
+    /// As [`Report::refused`], with the field the refusal names: `field` beside `refusal`. The
+    /// agent writes it for an instance of an isolation level it holds no adapter of the
+    /// `workloads` port for, `not-served` on the field `isolation`
+    /// (`story:node-workloads-by-isolation`); every other refusal line keeps its two members.
+    ///
+    /// # Errors
+    ///
+    /// What the file system refuses.
+    pub fn refused_on(&mut self, instance_id: &str, code: &str, field: &str) -> io::Result<()> {
+        self.line(&json!({"instance_id": instance_id, "refusal": code, "field": field}))
     }
 
     /// `process` of `instance_id` was not started: its host directory failed its check, as

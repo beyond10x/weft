@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:console-ux-timer-waits
 kind: story
-status: active
+status: implemented
 title: 'Console ux: the screen-only user waits for the page''s state, not a timer'
 relations:
 - decomposes: epic:kpi-ratchet
@@ -10,10 +10,11 @@ relations:
 scope:
 - confidence: cited
   path: product/console/ux/
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T05:15:25Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-30T05:15:26Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T06:22:59Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
