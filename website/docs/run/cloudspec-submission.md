@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/8d47f020bae584f446e989fba0661da7a2401ba7/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/af65fd218fdc799fee04a51d31f2ac10393ce82c/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -103,7 +103,7 @@ binding names its player in `needs.<contract>.<name>.engine`, a built-in service
 refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/8d47f020bae584f446e989fba0661da7a2401ba7/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/af65fd218fdc799fee04a51d31f2ac10393ce82c/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -113,7 +113,7 @@ exits 1 and still writes the file.
 holds seven submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `8d47f02`, which writes `cloudspec-architecture/2`. That commit
+`CLOUDSPEC_REV` are at cloudspec `af65fd2`, which writes `cloudspec-architecture/2`. That commit
 also writes `managed.submission.json`, a gateway part that needs the credential pool as the managed
 offering `weft.credential-pool`; weft does not copy it yet.
 
@@ -175,7 +175,8 @@ scope.
    "claims": [...], "grants": [...], "retired": [{"workload_id", "component"}], "stopped": [...]}`.
    Each grant a part of the submission carries (`grants: [{secret, mode, target, pin}]`, cloudspec
    7cc0c24) is sent as `weft.secrets.GrantSecret` of that secret to the part's workload identity,
-   after the workload is assigned, and answered as `{"part", "secret", "target", "grant_id"}`. The
+   of the key `value` (a grant of the submission names no key; cloudspec af65fd2), after the
+   workload is assigned, and answered as `{"part", "secret", "target", "grant_id"}`. The
    secret is the `Active` secret of that name in the plan's scope, of kind `Platform` when the
    scope is the one marked as the platform's, else of kind `Scope`. An `Active` grant of the same
    secret, identity and target is kept, so a second apply of the same file grants nothing new. While a

@@ -55,6 +55,15 @@ export function commandInput(inputs: ModelInput[] | undefined, draft: Draft, sho
   return out;
 }
 
+/**
+ * The value a field sends: a `secret` control on a list input (`values` of
+ * weft.secrets.AddSecretVersion) sends its one hidden value as a list of one; any other as it is.
+ */
+export function sentValue(control: string, input: ModelInput | undefined, v: Json): Json {
+  if (control === 'secret' && (input?.type ?? '').startsWith('[') && !blank(v) && !Array.isArray(v)) return [v];
+  return v;
+}
+
 function parseValue(control: string, raw: string): Json {
   if (control === 'number') return raw === '' ? undefined : Number(raw);
   if (control === 'tags' || control === 'list') return raw.split(',').map((s) => s.trim()).filter(Boolean);
@@ -134,6 +143,7 @@ export function FormView({ node, scope, onDone }: { node: Obj; scope: Scope; onD
     }
     const d: Draft = { ...draft };
     for (const f of fields) if (f.as === 'json' && !blank(d[f.field])) d[f.field] = JSON.parse(String(d[f.field]));
+    for (const f of fields) d[f.field] = sentValue(controlOf(f, input(f.field), enumOf), input(f.field), d[f.field]);
     const shown = new Set(fields.map((f) => f.field));
     const bound = values(node.bind, scope);
     if (node.does) app.runCommand(node.does, commandInput(inputs, d, shown, handed, app.actor, bound, callerOwned(app.bundle.model, app.actor)));

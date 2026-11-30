@@ -551,6 +551,9 @@ types:
   - name: weft.workloads.NetworkNeed
     kind: enum
     variants: [Isolated, Host]
+  - name: weft.workloads.PortSource
+    kind: enum
+    variants: [Any]
   - name: weft.workloads.ServedPort
     kind: struct
     fields:
@@ -585,6 +588,12 @@ types:
         type: Optional<Integer>
       - name: udp_range
         type: Optional<List<Integer>>
+      # story:beside-udp-range: who may reach a `udp_range` port, on that port alone. `Any`: the
+      # author opens the range to any source. A range of a part beside an `ess_system` runtime
+      # is otherwise open only to the peers of the links that reach it, and refused when none
+      # does.
+      - name: from
+        type: Optional<weft.workloads.PortSource>
 
   # Sketch line 269: "never, on failure, always; with a backoff".
   # weft@6798e7d:ess/4-applications/workloads.yaml:254

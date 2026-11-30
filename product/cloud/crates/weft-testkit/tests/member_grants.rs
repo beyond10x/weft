@@ -167,7 +167,7 @@ fn a_member_added_to_the_providers_file_is_granted_to_the_gateway_and_revoked_wh
             "weft.actors.AccountAdmin",
             p.caller.clone(),
             json!({
-                "secret_id": kept_id, "scope_id": p.scope_id, "identity": identity,
+                "secret_id": kept_id, "scope_id": p.scope_id, "key": "value", "identity": identity,
                 "mode": "EnvVar", "target": "MODEL_CREDENTIAL_K", "pin": "Latest",
                 "pinned_version_id": null,
             }),

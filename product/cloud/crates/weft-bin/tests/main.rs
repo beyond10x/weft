@@ -542,3 +542,11 @@ mod listen {
         assert!(listen_addresses("0.0.0.0", 0, false).is_ok());
     }
 }
+
+/// The keys of a secret: AddSecretVersion, GrantSecret and GrantPlatformSecret on the ports, and
+/// a row stored before keys (`story:container-secret-keys-spec`).
+mod secret_keys;
+
+/// `Link.from_port`: AddLink, the view FormationLinks and a link row stored before the field
+/// (`story:container-network-spec`).
+mod link_from_port;

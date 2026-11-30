@@ -653,7 +653,7 @@ fn the_workstation_golden_applies_and_its_fields_on_ports_weft_does_not_serve_re
     assert_eq!(sources.len(), 1, "{sources:?}");
     assert_eq!(
         sources[0].data.source_digest.0,
-        "sha256:afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25"
+        "sha256:0bef057ea7b15db7b85700e1eb6d023e5ee1b776fda3a7b89d6a4b763f2923dc"
     );
     assert_eq!(WorkloadStorage::list(&ports), Vec::new());
     assert_eq!(ComponentWorkloadStorage::list(&ports), Vec::new());

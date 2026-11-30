@@ -56,7 +56,7 @@ export const RECORDED: Record<string, Row[]> = {
     { component_id: LIVE_SPARE, formation_id: LIVE_FORMATION, name: 'live-spare', internal_name: 'live-spare.live-formation.weft.internal', on_border: false },
   ],
   'weft.architecture.FormationLinks': [
-    { link_id: LIVE_LINK, formation_id: LIVE_FORMATION, caller_component_id: LIVE_WEB, caller_name: 'live-web', target_component_id: LIVE_STORE, target_name: 'live-store', protocol: 'Tcp', port: 5432, to_port: null },
+    { link_id: LIVE_LINK, formation_id: LIVE_FORMATION, caller_component_id: LIVE_WEB, caller_name: 'live-web', target_component_id: LIVE_STORE, target_name: 'live-store', protocol: 'Tcp', port: 5432, to_port: null, from_port: null },
   ],
   'weft.architecture.FormationBorder': [
     { route_id: 'd3a8b4c2-6e1f-4a90-8bcd-7e8f9a0b1c56', formation_id: LIVE_FORMATION, endpoint_id: 'e4b9c5d3-7f2a-4b01-9cde-8f9a0b1c2d67', host: 'live.example.test', path: '/live', component_id: LIVE_WEB, component_name: 'live-web', port: 8000 },

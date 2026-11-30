@@ -1206,7 +1206,7 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a secret with every key at start (secrets): weft grants one value to one variable (model-api-key)",
+            "note": "weft does not run this yet: a secret with every key at start (secrets): the runtime must serve each key as one grant of that key to one variable or file (cloud.secrets.SecretGrant key), and weft grants one value to one variable (model-api-key)",
             "object": "parts.gateway.secrets[0]",
             "rule": "weft_secret_keys_unsupported",
             "status": "refused"
@@ -1241,7 +1241,7 @@
             "status": "refused"
           },
           {
-            "note": "weft does not run this yet: a secret with every key at start (secrets): weft grants one value to one variable (chat-token)",
+            "note": "weft does not run this yet: a secret with every key at start (secrets): the runtime must serve each key as one grant of that key to one variable or file (cloud.secrets.SecretGrant key), and weft grants one value to one variable (chat-token)",
             "object": "parts.operator.secrets[0]",
             "rule": "weft_secret_keys_unsupported",
             "status": "refused"
