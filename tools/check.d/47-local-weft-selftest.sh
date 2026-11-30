@@ -497,6 +497,11 @@ export HOME
 # active, so up copies it and goes on to the gpu class and the status. A copy of the script in a
 # fixture tree, without WEFT_LOCAL_PROVIDERS, so no file of this checkout is read or written.
 answer /weft/commands/DefineResourceClass '{"outcome": "exists"}'
+# The catalog these ups find: cortex and knowledge from an earlier up (story managed-catalog-ai).
+answer /weft/views/EngineList '{"rows": [{"engine_id": "eng-0", "name": "cortex", "version": "0.9.1", "kinds": ["knowledge"], "state": "Registered"}]}'
+answer /weft/views/OfferingEngines '{"rows": [{"offering_id": "off-0", "name": "knowledge", "kind": "knowledge", "engine_id": "eng-0", "state": "Published"}]}'
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-0", "name": "knowledge", "kind": "knowledge", "summary": "s", "category": "ai"}]}'
+: > "$fx/calls"
 tree=$fx/tree
 mkdir -p "$tree/tools" "$tree/deploy/local"
 cp "$script" "$tree/tools/local-weft.sh"
@@ -518,6 +523,61 @@ has "up with a local providers file" "the-local-file" "$copied"
 has "up with a local providers file" "providers: $tree/deploy/local/providers.local.json" "$(cat "$fx/out")"
 grep -qx '/deploy/local/providers.local.json' "$root/.gitignore" ||
   { echo "FAIL: .gitignore does not name /deploy/local/providers.local.json"; fail=1; }
+# Those two ups found the catalog seeded (the answers above the up cases): neither registered nor
+# published anything.
+for command in RegisterEngine PublishOffering; do
+  [ "$(sent "$command")" = 0 ] || { echo "FAIL: an up on a seeded catalog sent $command"; fail=1; }
+done
+
+# The catalog of the local weft (story managed-catalog-ai): up, and catalog on a running control
+# host, register the engine cortex for the kind knowledge and publish the offering knowledge on
+# it, which the control host files under the category ai (outcome published-ai, cloudspec
+# 9b2cd64); on a catalog that holds both they send neither. catalog with no control host
+# answering exits 1 and says to run up first. The end-to-end run against a control host is the
+# test catalog_seed of weft-testkit.
+answer /weft/views/EngineList '{"rows": []}'
+answer /weft/views/OfferingEngines '{"rows": []}'
+answer /weft/commands/RegisterEngine '{"outcome": "registered", "published": [{"payload": {"engine_id": "eng-1"}}]}'
+answer /weft/commands/PublishOffering '{"outcome": "published-ai", "published": [{"payload": {"offering_id": "off-1", "category": "ai"}}]}'
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "summary": "s", "category": "ai"}]}'
+: > "$fx/calls"
+up_tree "up seeds the catalog"
+has "up seeds the catalog" "RegisterEngine: registered" "$(cat "$fx/out")"
+has "up seeds the catalog" "PublishOffering: published-ai" "$(cat "$fx/out")"
+for command in RegisterEngine:1 PublishOffering:1; do
+  got=$(sent "${command%:*}")
+  [ "$got" = "${command#*:}" ] || { echo "FAIL: up seeds the catalog: sent ${command%:*} $got times, want ${command#*:}"; fail=1; }
+done
+engine_call=$(grep '/weft/commands/RegisterEngine ' "$fx/calls")
+for want in '"name": "cortex"' '"kinds": ["knowledge"]' 'weft.actors.ClusterOperator'; do
+  has "up registers cortex" "$want" "$engine_call"
+done
+offering_call=$(grep '/weft/commands/PublishOffering ' "$fx/calls")
+for want in '"name": "knowledge"' '"kind": "knowledge"' '"engine_id": "eng-1"' 'weft.actors.ClusterOperator'; do
+  has "up publishes knowledge" "$want" "$offering_call"
+done
+# The view is read after the seed: knowledge is listed with its category.
+answer /weft/views/EngineList '{"rows": [{"engine_id": "eng-1", "name": "cortex", "version": "0.9.1", "kinds": ["knowledge"], "state": "Registered"}]}'
+answer /weft/views/OfferingEngines '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "engine_id": "eng-1", "state": "Published"}]}'
+: > "$fx/calls"
+run "catalog on a seeded control host" 0 catalog && {
+  has "catalog on a seeded control host" "engine cortex: registered before (eng-1)" "$out"
+  has "catalog on a seeded control host" "offering knowledge: published before" "$out"
+  has "catalog on a seeded control host" "offering knowledge (kind knowledge): category ai, engine cortex 0.9.1" "$out"
+}
+for command in RegisterEngine PublishOffering; do
+  [ "$(sent "$command")" = 0 ] || { echo "FAIL: catalog on a seeded control host sent $command"; fail=1; }
+done
+grep -q '^systemd-run \|^systemctl --user stop\|^slot \|^cargo ' "$fx/calls" &&
+  { echo "FAIL: catalog started, stopped or built something: $(grep '^systemd-run \|^systemctl --user stop\|^slot \|^cargo ' "$fx/calls" | head -n 1)"; fail=1; }
+# An offering knowledge published before cloudspec 9b2cd64 has no category: named so.
+answer /weft/views/OfferingCatalog '{"rows": [{"offering_id": "off-1", "name": "knowledge", "kind": "knowledge", "summary": "s"}]}'
+run "catalog with an offering of no category" 0 catalog &&
+  has "catalog with an offering of no category" "offering knowledge (kind knowledge): category none" "$out"
+rm -f "$fx/answers/_openapi.json"
+run "catalog with no control host" 1 catalog && has "catalog with no control host" "tools/local-weft.sh up" "$err"
+run "catalog with an argument" 2 catalog extra && has "catalog with an argument" "usage:" "$err"
+answer /openapi.json "{}"
 rm -rf "$state" "$fx/unit-state"
 
 # probe (story gateway-probe-and-counters): POST /probe of the gateway on 127.0.0.1:8400 for each

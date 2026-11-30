@@ -265,6 +265,7 @@ ends:
 ```shell-session
 $ tools/local-weft.sh up
 $ tools/local-weft.sh status
+$ tools/local-weft.sh catalog
 $ tools/local-weft.sh apply architectures/model-gateway-host.yaml deploy/local/model-gateway-host.binding.yaml
 $ tools/local-weft.sh down
 ```
@@ -295,9 +296,18 @@ $ tools/local-weft.sh down
    `Instance`. A node agent's `ReportDevice` for a GPU answers `unknown-class` until the class
    exists. `up` sends it every time, before the agent starts, and also when the units already
    run. The answer `exists` counts as done.
-6. Starts the node agent as the user unit `weft-local-agent`, as your user, with
+6. Seeds the catalog, every time like the class `gpu`: it registers the engine
+   [cortex](https://github.com/beyond10x/cortex) 0.9.1 for the offering kind `knowledge`
+   (`weft.catalog.RegisterEngine`) and publishes the offering `knowledge` on it
+   (`weft.services.PublishOffering`), both as the cluster operator. The control host files the
+   offering under the category of its kind, `ai`, and answers `published-ai`. An engine `cortex`
+   that is `Registered` and serves `knowledge`, and an offering named `knowledge`, are used again,
+   not sent twice. It then prints each offering of `GET /weft/views/OfferingCatalog` with its
+   kind, its category and its engine. `tools/local-weft.sh catalog` runs this step alone on a
+   running control host. Both need `jq`.
+7. Starts the node agent as the user unit `weft-local-agent`, as your user, with
    `--host-processes` on the daemon's cgroup root. It waits for the agent's first opened session.
-7. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8403`. It
+8. Starts `model-provider-stub` as the user unit `weft-local-provider` on `127.0.0.1:8403`. It
    answers like the one endpoint of the Anthropic Messages API the gateway calls, and calls no
    model. It is no part of an architecture: cloudspec's `model-gateway-host` names the provider as
    an external part, and a binding gives the gateway its address. Port 8402 belongs to the part
