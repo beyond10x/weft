@@ -15,6 +15,15 @@
 //!    (`Scheduled` -> `Failed`), no `RecordArtifactVerified` follows, and the instance is not
 //!    taken again once it was answered. `NotFound` and `Unavailable` leave it `Scheduled`: the
 //!    next pass prepares it again. Without an adapter nothing is prepared.
+//!    For an instance of package kind `Image` the prepare is wrapped with the node's image records
+//!    (`weft.node.NodeImage`, `story:node-image-records`, [`Follower::prepare`]): a `Preparing`
+//!    row of the digest in `weft.node.ImagesOfNode` is reused, else `PrepareImage` makes one;
+//!    `RecordImagePresent` follows a prepared root, `RecordImageFailed` a `DigestMismatch` or
+//!    `KindNotServed` (beside `RecordArtifactRejected`), and `NotFound` or `Unavailable` leave the
+//!    row `Preparing` for the next pass. A `PrepareImage` answered `already-present` calls no
+//!    `prepare`: the root is [`Images::observe`] of the digest. The root goes on the instance's
+//!    specs as `WorkloadSpec::root`. A refused image record is logged, and the image is prepared
+//!    either way.
 //! 1. `weft.workloads.RecordArtifactVerified` as the NodeAgent, with the instance's own
 //!    `artifact_digest`: `Scheduled` -> `Starting` under its guards. It checks no signature: the
 //!    snippet is the command of the instance's process.
@@ -115,12 +124,12 @@ use serde_json::{json, Value};
 use weft_client::{Answer, Client};
 use weft_platform::node::{
     Exec, ExecError, ExecState, ImageRefusal, Images, IsolationLevel, Limits, Observation, Process,
-    WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState, Workloads,
+    RootRef, WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState, Workloads,
 };
 use weft_platform::Refusal;
 
 use crate::agent::NODE_AGENT;
-use crate::records::{NodeRecords, UNKEPT};
+use crate::records::{ImagePrepare, NodeRecords, UNKEPT};
 use crate::report::Report;
 
 mod checks;
@@ -210,6 +219,8 @@ struct Taken {
     done: HashSet<String>,
     /// `RecordArtifactVerified` sent and not answered: `Starting` means it took effect.
     verifying: HashSet<String>,
+    /// The root the `images` port answered for an instance not started yet.
+    roots: HashMap<String, RootRef>,
 }
 
 /// What `RecordArtifactVerified` answered.
@@ -224,13 +235,25 @@ enum Verified {
 
 /// What [`Follower::prepare`] did with an instance's artifact.
 enum Prepared {
-    /// The `images` port prepared its root (or the follower holds no such port): verify it.
-    Ready,
+    /// The `images` port prepared its root, here (or the follower holds no such port, none):
+    /// verify it.
+    Ready(Option<RootRef>),
     /// The port refused it for good and `RecordArtifactRejected` was answered: not taken again.
     Rejected,
     /// Not prepared yet (`NotFound`, `Unavailable`, or a rejection not answered): the next pass
     /// prepares it again while it reads `Scheduled`.
     Later,
+}
+
+/// The node's image record (`weft.node.NodeImage`) a prepare of an instance's digest is made
+/// under ([`Follower::image_row`]).
+enum ImageRow {
+    /// A `Preparing` row, reused or made by `PrepareImage`: it records what the port answers.
+    Held(String),
+    /// `PrepareImage` answered `already-present`: the root is observed, not prepared.
+    Present,
+    /// No record: the instance is not of package kind `Image`, or the records refused.
+    Unrecorded,
 }
 
 /// The start of one instance: its processes that have not run yet, and what its exit waits for.
@@ -446,7 +469,11 @@ impl<'a> Follower<'a> {
             match instance["state"].as_str() {
                 Some("Scheduled") => {
                     match self.prepare(instance, &run)? {
-                        Prepared::Ready => {}
+                        Prepared::Ready(root) => {
+                            if let Some(root) = root {
+                                taken.roots.insert(instance_id.clone(), root);
+                            }
+                        }
                         Prepared::Rejected => {
                             taken.done.insert(instance_id);
                             continue;
@@ -458,6 +485,7 @@ impl<'a> Follower<'a> {
                         Verified::Starting => {}
                         Verified::Refused => {
                             taken.verifying.remove(&instance_id);
+                            taken.roots.remove(&instance_id);
                             taken.done.insert(instance_id);
                             continue;
                         }
@@ -474,26 +502,29 @@ impl<'a> Follower<'a> {
             }
             taken.verifying.remove(&instance_id);
             taken.done.insert(instance_id.clone());
-            self.start(scope, pass, instance, &run, instance_id)?;
+            let root = taken.roots.remove(&instance_id);
+            self.start(scope, pass, instance, &run, root, instance_id)?;
         }
         self.tend(scope, &assignments)
     }
 
     /// Starts the processes of `instance`, whose workload runs as `run` (its row of
-    /// `weft.workloads.NodeInstanceRuns`, `null` when absent), each on a thread of `scope`.
+    /// `weft.workloads.NodeInstanceRuns`, `null` when absent) from `root` (what the `images` port
+    /// prepared, when it did), each on a thread of `scope`.
     fn start<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         pass: u64,
         instance: &Value,
         run: &Value,
+        root: Option<RootRef>,
         instance_id: String,
     ) -> Result<(), String> {
         let process_workload = supervise::is_process(run);
         let image_workload = is_image(run);
         if process_workload || image_workload || !instance["service_id"].is_null() {
             if let Some(workloads) = self.adapter(level_of(instance)) {
-                return self.start_workloads(scope, pass, instance, run, instance_id, workloads);
+                return self.start_workloads(scope, pass, instance, run, root, workloads);
             }
         }
         if image_workload {
@@ -535,18 +566,23 @@ impl<'a> Follower<'a> {
     }
 
     /// Starts the processes of `instance` (a `Service` replica, or a process workload as `run`
-    /// describes it) through `workloads`, each supervised to `running` on a thread of `scope`.
-    /// A process of a process workload that ran is then held ([`Follower::tend`]).
+    /// describes it, from `root` when the `images` port prepared one) through `workloads`, each
+    /// supervised to `running` on a thread of `scope`. A process of a process workload that ran
+    /// is then held ([`Follower::tend`]).
     fn start_workloads<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         pass: u64,
         instance: &Value,
         run: &Value,
-        instance_id: String,
+        root: Option<RootRef>,
         workloads: &'scope (dyn Workloads + Sync),
     ) -> Result<(), String> {
-        let specs = workload_specs(instance, run);
+        let instance_id = instance["instance_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let specs = workload_specs(instance, run, root.as_ref());
         self.write(|report| report.started(&instance_id, pass))?;
         let start = Arc::new(Start {
             instance_id,
@@ -747,18 +783,54 @@ impl<'a> Follower<'a> {
     /// line `{"instance_id": <id>, "refusal": "digest-mismatch" | "kind-not-served"}` once
     /// answered. Without an `images` port the instance is ready as it is.
     ///
+    /// An instance of package kind `Image` is prepared under the node's record of its image
+    /// ([`Follower::image_row`], `story:node-image-records`): the root prepared is recorded
+    /// `RecordImagePresent` before the instance is verified, a refusal for good
+    /// `RecordImageFailed` with the refusal's name before `RecordArtifactRejected`; `NotFound`
+    /// and `Unavailable` leave the row `Preparing`. A digest the node holds present is not
+    /// prepared again: its root is [`Images::observe`] of it, or a prepare when the port observes
+    /// none.
+    ///
     /// # Errors
     ///
     /// The report file cannot be written.
     fn prepare(&self, instance: &Value, run: &Value) -> Result<Prepared, String> {
         let Some(images) = self.images else {
-            return Ok(Prepared::Ready);
+            return Ok(Prepared::Ready(None));
         };
         let instance_id = instance["instance_id"].as_str().unwrap_or_default();
         let digest = instance["artifact_digest"].as_str().unwrap_or_default();
         let kind = run["package_kind"].as_str().unwrap_or_default();
-        let refusal = match images.prepare(digest, kind) {
-            Ok(_) => return Ok(Prepared::Ready),
+        let row = if is_image(run) {
+            self.image_row(instance_id, digest)
+        } else {
+            ImageRow::Unrecorded
+        };
+        let observed = match row {
+            ImageRow::Present => match images.observe(digest) {
+                Ok(Some(root)) => Some(root),
+                Ok(None) => None,
+                Err(refusal) => {
+                    eprintln!("weft-agent: the image {digest} of {instance_id} is not observed: {refusal}");
+                    None
+                }
+            },
+            _ => None,
+        };
+        let answer = match observed {
+            Some(root) => Ok(root),
+            None => images.prepare(digest, kind),
+        };
+        let refusal = match answer {
+            Ok(root) => {
+                if let ImageRow::Held(node_image_id) = &row {
+                    image_record(instance_id, "RecordImagePresent", || {
+                        self.records
+                            .record_image_present(node_image_id, self.node_id)
+                    });
+                }
+                return Ok(Prepared::Ready(Some(root)));
+            }
             Err(refusal) => refusal,
         };
         if !refusal.rejects() {
@@ -768,6 +840,12 @@ impl<'a> Follower<'a> {
             return Ok(Prepared::Later);
         }
         eprintln!("weft-agent: the artifact {digest} of {instance_id} is rejected: {refusal}");
+        if let ImageRow::Held(node_image_id) = &row {
+            image_record(instance_id, "RecordImageFailed", || {
+                self.records
+                    .record_image_failed(node_image_id, self.node_id, refusal.name())
+            });
+        }
         if !self.reject(instance_id, refusal.name()) {
             return Ok(Prepared::Later);
         }
@@ -777,6 +855,29 @@ impl<'a> Follower<'a> {
         };
         self.write(|report| report.refused(instance_id, code))?;
         Ok(Prepared::Rejected)
+    }
+
+    /// The node's record of the image `digest` of `instance_id` before it is prepared
+    /// (`story:node-image-records`): the `Preparing` row of the digest in
+    /// `weft.node.ImagesOfNode`, reused so a prepare again adds no row; else the row
+    /// `weft.node.PrepareImage` makes, or [`ImageRow::Present`] when it answers `already-present`.
+    /// Records that refuse leave the prepare without a record ([`ImageRow::Unrecorded`]).
+    fn image_row(&self, instance_id: &str, digest: &str) -> ImageRow {
+        match self.records.preparing_image(self.node_id, digest) {
+            Ok(Some(node_image_id)) => return ImageRow::Held(node_image_id),
+            Ok(None) => {}
+            Err(refusal) => {
+                eprintln!("weft-agent: ImagesOfNode {digest} of {instance_id}: {refusal}");
+            }
+        }
+        match self.records.prepare_image(self.node_id, digest) {
+            Ok(ImagePrepare::Preparing(node_image_id)) => ImageRow::Held(node_image_id),
+            Ok(ImagePrepare::AlreadyPresent) => ImageRow::Present,
+            Err(refusal) => {
+                eprintln!("weft-agent: PrepareImage {digest} of {instance_id}: {refusal}");
+                ImageRow::Unrecorded
+            }
+        }
     }
 
     /// `RecordArtifactRejected` of `instance_id` with `reason`: whether the control host answered
@@ -1069,6 +1170,14 @@ fn committed(answer: &Answer) -> bool {
     answer.status == 501 && answer.body["committed"] == true
 }
 
+/// Sends the image record `record` of `instance_id` (`story:node-image-records`); a refusal is
+/// logged and nothing waits on it.
+fn image_record(instance_id: &str, record: &str, send: impl FnOnce() -> Result<String, String>) {
+    if let Err(refusal) = send() {
+        eprintln!("weft-agent: {record} of {instance_id}: {refusal}");
+    }
+}
+
 /// Whether `instance_id` reads `Starting` in `instances`.
 fn reads_starting(instances: &[Value], instance_id: &str) -> bool {
     instances
@@ -1165,14 +1274,21 @@ fn processes(instance: &Value) -> Vec<Process> {
 /// `weft.workloads.NodeInstanceRuns`) names of its workload: the host user, the stop, and for
 /// the `Main` process the prestart steps ([`supervise::run_spec`]). The port's defaults for what
 /// `run` does not name; never a restart by the place (the agent decides restarts,
-/// `follow::supervise`).
-fn workload_specs(instance: &Value, run: &Value) -> Vec<(WorkloadKey, WorkloadSpec)> {
+/// `follow::supervise`). An image workload's specs name its image by the instance's digest and
+/// carry `root`, the root filesystem the `images` port prepared for it
+/// (`story:node-image-records`).
+fn workload_specs(
+    instance: &Value,
+    run: &Value,
+    root: Option<&RootRef>,
+) -> Vec<(WorkloadKey, WorkloadSpec)> {
     let assignment = instance["assignment_id"].as_str().unwrap_or_default();
     let isolation = level_of(instance);
     // story:node-workloads-by-isolation: an image workload's image, by the instance's digest.
     let image = instance["artifact_digest"]
         .as_str()
         .filter(|_| is_image(run));
+    let root = root.filter(|_| is_image(run));
     process_rows(instance)
         .iter()
         .map(|process| {
@@ -1183,6 +1299,9 @@ fn workload_specs(instance: &Value, run: &Value) -> Vec<(WorkloadKey, WorkloadSp
             }
             if let Some(digest) = image {
                 spec = spec.image(digest);
+            }
+            if let Some(root) = root {
+                spec = spec.root(root.clone());
             }
             for (name, value) in environment(process) {
                 spec = spec.env(name, value);

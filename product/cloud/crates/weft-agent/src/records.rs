@@ -8,6 +8,11 @@
 //! [`ControlRecords`] is the agent's production adapter of the port, which `agent::run_with`
 //! gives its follower. A follower given none keeps no records: each call is refused, the refusal
 //! is logged and reported, and the process runs either way.
+//!
+//! `story:node-image-records` adds the images the node holds (`weft.node.NodeImage`):
+//! `PrepareImage`, `RecordImagePresent` and `RecordImageFailed`, and the read of a `Preparing`
+//! row of `weft.node.ImagesOfNode`. A refused image record is logged, and the image is prepared
+//! and the instance verified either way.
 
 use serde_json::{json, Value};
 use weft_client::{Answer, Client};
@@ -52,7 +57,70 @@ pub trait NodeRecords {
     ///
     /// As [`NodeRecords::start_process`].
     fn stop_process(&self, local_process_id: &str, node_id: &str) -> Result<String, String>;
+
+    /// The `node_image_id` of a row of `weft.node.ImagesOfNode` of `node_id` with `digest` that
+    /// reads `Preparing`, if there is one: the row a prepare again reuses. Records that keep no
+    /// images refuse it (the default).
+    ///
+    /// # Errors
+    ///
+    /// Why the records could not be read.
+    fn preparing_image(&self, node_id: &str, digest: &str) -> Result<Option<String>, String> {
+        let _ = (node_id, digest);
+        Err(NOT_KEPT.to_owned())
+    }
+
+    /// `weft.node.PrepareImage` of `digest` on `node_id`: the new `Preparing` row, or
+    /// [`ImagePrepare::AlreadyPresent`] (outcome `already-present`). Refused by default.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRecords::start_process`].
+    fn prepare_image(&self, node_id: &str, digest: &str) -> Result<ImagePrepare, String> {
+        let _ = (node_id, digest);
+        Err(NOT_KEPT.to_owned())
+    }
+
+    /// `weft.node.RecordImagePresent` of `node_image_id`: the outcome (`present`). Refused by
+    /// default.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRecords::start_process`].
+    fn record_image_present(&self, node_image_id: &str, node_id: &str) -> Result<String, String> {
+        let _ = (node_image_id, node_id);
+        Err(NOT_KEPT.to_owned())
+    }
+
+    /// `weft.node.RecordImageFailed` of `node_image_id` with `reason` (a variant of
+    /// `weft.node.ImageFailure`): the outcome (`digest-mismatch`, `kind-not-served`, …). Refused
+    /// by default.
+    ///
+    /// # Errors
+    ///
+    /// As [`NodeRecords::start_process`].
+    fn record_image_failed(
+        &self,
+        node_image_id: &str,
+        node_id: &str,
+        reason: &str,
+    ) -> Result<String, String> {
+        let _ = (node_image_id, node_id, reason);
+        Err(NOT_KEPT.to_owned())
+    }
 }
+
+/// What `weft.node.PrepareImage` answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImagePrepare {
+    /// `prepared`: the new row of the image, `Preparing`, by its `node_image_id`.
+    Preparing(String),
+    /// `already-present`: the node holds the digest `Present`; nothing changed.
+    AlreadyPresent,
+}
+
+/// The view of the images of a node.
+const IMAGES_OF_NODE: &str = "weft.node.ImagesOfNode";
 
 /// The records the control host keeps: each command sent to it over `client` as the NodeAgent,
 /// with no caller attributes, the transport and caller of the agent's other records
@@ -153,9 +221,91 @@ impl NodeRecords for ControlRecords<'_> {
         )
         .map(|(outcome, _)| outcome)
     }
+
+    fn preparing_image(&self, node_id: &str, digest: &str) -> Result<Option<String>, String> {
+        let answer = self
+            .client
+            .view_as(
+                IMAGES_OF_NODE,
+                &[("node_id", node_id)],
+                NODE_AGENT,
+                json!({}),
+            )
+            .map_err(|error| {
+                format!("{IMAGES_OF_NODE}: the control host did not answer: {error}")
+            })?;
+        let Some(rows) = answer.body["rows"]
+            .as_array()
+            .filter(|_| answer.status == 200)
+        else {
+            return Err(format!(
+                "{IMAGES_OF_NODE} answered {}: {}",
+                answer.status, answer.body
+            ));
+        };
+        Ok(rows
+            .iter()
+            .find(|row| row["artifact_digest"] == digest && row["state"] == "Preparing")
+            .and_then(|row| row["node_image_id"].as_str())
+            .map(str::to_owned))
+    }
+
+    fn prepare_image(&self, node_id: &str, digest: &str) -> Result<ImagePrepare, String> {
+        const COMMAND: &str = "weft.node.PrepareImage";
+        let (outcome, body) = self.send(
+            COMMAND,
+            json!({"node_id": node_id, "artifact_digest": digest}),
+            &["prepared", "already-present"],
+        )?;
+        if outcome == "already-present" {
+            return Ok(ImagePrepare::AlreadyPresent);
+        }
+        let published = body["published"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|event| event["event"] == "weft.node.ImagePreparing")
+            .and_then(|event| event["payload"]["node_image_id"].as_str())
+            .map(str::to_owned);
+        // A `501` whose command took effect names no event: its row is the `Preparing` one.
+        let row = match published {
+            Some(row) => Some(row),
+            None => self.preparing_image(node_id, digest)?,
+        };
+        row.map(ImagePrepare::Preparing)
+            .ok_or_else(|| format!("{COMMAND} answered no image: {body}"))
+    }
+
+    fn record_image_present(&self, node_image_id: &str, node_id: &str) -> Result<String, String> {
+        self.send(
+            "weft.node.RecordImagePresent",
+            json!({"node_image_id": node_image_id, "node_id": node_id}),
+            &["present"],
+        )
+        .map(|(outcome, _)| outcome)
+    }
+
+    fn record_image_failed(
+        &self,
+        node_image_id: &str,
+        node_id: &str,
+        reason: &str,
+    ) -> Result<String, String> {
+        self.send(
+            "weft.node.RecordImageFailed",
+            json!({"node_image_id": node_image_id, "node_id": node_id, "reason": reason}),
+            &[
+                "digest-mismatch",
+                "kind-not-served",
+                "not-found",
+                "unavailable",
+            ],
+        )
+        .map(|(outcome, _)| outcome)
+    }
 }
 
-/// Records that are not kept: every call refused.
+/// Records that are not kept: every call refused (the image records by their defaults).
 pub(crate) struct Unkept;
 
 /// The records a follower holds until it is given some.
