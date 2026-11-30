@@ -654,6 +654,10 @@ pub struct WorkloadSpec {
     /// (`story:node-workloads-by-isolation`); absent for any other package kind. An adapter that
     /// runs no image refuses a spec that names one `NotServed` with the field `image`.
     pub image: Option<String>,
+    /// The root filesystem the node's `images` port prepared for [`WorkloadSpec::image`]
+    /// ([`Images::prepare`], or [`Images::observe`] of a digest the node holds present;
+    /// `story:node-image-records`); absent when nothing was prepared.
+    pub root: Option<RootRef>,
     /// Absent: the place's default.
     pub working_dir: Option<PathBuf>,
     /// The host user the command runs as (`weft.workloads.RunAs`); absent: the place's own.
@@ -681,6 +685,7 @@ impl WorkloadSpec {
             env: BTreeMap::new(),
             isolation: None,
             image: None,
+            root: None,
             working_dir: None,
             run_as: None,
             volumes: Vec::new(),
@@ -719,6 +724,13 @@ impl WorkloadSpec {
     /// The spec with its image named by `digest`, the artifact digest of the image.
     pub fn image(mut self, digest: impl Into<String>) -> Self {
         self.image = Some(digest.into());
+        self
+    }
+
+    /// The spec with `root`, the root filesystem the `images` port prepared for its image.
+    #[must_use]
+    pub fn root(mut self, root: RootRef) -> Self {
+        self.root = Some(root);
         self
     }
 

@@ -20,6 +20,7 @@ mod member_grants;
 mod model_gateway_host;
 mod network;
 mod node_devices;
+mod node_images;
 mod node_records;
 mod objects;
 mod parts_by_kind;
