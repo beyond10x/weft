@@ -8,9 +8,16 @@
 //! Any other instance in `Starting` was started by another run of the agent, one before a restart,
 //! and is left as it is: this run starts nothing twice. For each instance it takes:
 //!
+//! 0. With an adapter of the `images` port ([`Follower::images`], `story:ports-node-images-local`):
+//!    [`Images::prepare`] of the instance's `artifact_digest` and its workload's package kind
+//!    (`weft.workloads.NodeInstanceRuns`). A refusal `DigestMismatch` or `KindNotServed` is sent
+//!    as `weft.workloads.RecordArtifactRejected` with the refusal's name as its `reason`
+//!    (`Scheduled` -> `Failed`), no `RecordArtifactVerified` follows, and the instance is not
+//!    taken again once it was answered. `NotFound` and `Unavailable` leave it `Scheduled`: the
+//!    next pass prepares it again. Without an adapter nothing is prepared.
 //! 1. `weft.workloads.RecordArtifactVerified` as the NodeAgent, with the instance's own
-//!    `artifact_digest`: `Scheduled` -> `Starting` under its guards. The skeleton fetches no
-//!    artifact and checks no signature: the snippet is the command of the instance's process.
+//!    `artifact_digest`: `Scheduled` -> `Starting` under its guards. It checks no signature: the
+//!    snippet is the command of the instance's process.
 //!    Its answer is `starting`, whose `InstanceHealthStarting` the hand-run binding
 //!    `edge-backend-restarting` delivers (`RecordBackendNotReady`, `not-ready` dropped on a first
 //!    start). An answer `501` with `committed: true` is taken as `starting` too: it took effect,
@@ -107,8 +114,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use weft_client::{Answer, Client};
 use weft_platform::node::{
-    Exec, ExecError, ExecState, IsolationLevel, Limits, Observation, Process, WorkloadError,
-    WorkloadKey, WorkloadSpec, WorkloadState, Workloads,
+    Exec, ExecError, ExecState, ImageRefusal, Images, IsolationLevel, Limits, Observation, Process,
+    WorkloadError, WorkloadKey, WorkloadSpec, WorkloadState, Workloads,
 };
 use weft_platform::Refusal;
 
@@ -149,6 +156,10 @@ const RUNNING: &str = "weft.workloads.RecordInstanceRunning";
 /// The command that records an instance `Exited`.
 const EXITED: &str = "weft.workloads.RecordInstanceExited";
 
+/// The command that records an artifact the `images` port refused for good: `Scheduled` ->
+/// `Failed`.
+const REJECTED: &str = "weft.workloads.RecordArtifactRejected";
+
 /// What the agent follows its work list with.
 pub struct Follower<'a> {
     client: &'a Client,
@@ -177,6 +188,9 @@ pub struct Follower<'a> {
     session_id: Option<String>,
     /// The assignments whose ended instance this run reported observed `Stopped`, answered.
     observed: Mutex<HashSet<String>>,
+    /// The adapter of the `images` port (`story:ports-node-images-local`): each instance it takes
+    /// is prepared through it before `RecordArtifactVerified`. Without one, nothing is prepared.
+    images: Option<&'a (dyn Images + Sync)>,
 }
 
 /// What one read of the work list gives ([`Follower::work`]).
@@ -206,6 +220,17 @@ enum Verified {
     Refused,
     /// No answer: the command may or may not have taken effect.
     Unanswered(String),
+}
+
+/// What [`Follower::prepare`] did with an instance's artifact.
+enum Prepared {
+    /// The `images` port prepared its root (or the follower holds no such port): verify it.
+    Ready,
+    /// The port refused it for good and `RecordArtifactRejected` was answered: not taken again.
+    Rejected,
+    /// Not prepared yet (`NotFound`, `Unavailable`, or a rejection not answered): the next pass
+    /// prepares it again while it reads `Scheduled`.
+    Later,
 }
 
 /// The start of one instance: its processes that have not run yet, and what its exit waits for.
@@ -264,7 +289,17 @@ impl<'a> Follower<'a> {
             supervised: Mutex::new(Vec::new()),
             session_id: None,
             observed: Mutex::new(HashSet::new()),
+            images: None,
         }
+    }
+
+    /// The same follower with `images` as its adapter of the `images` port: each instance it
+    /// takes in `Scheduled` is prepared through it, with its digest and its workload's package
+    /// kind, before `RecordArtifactVerified` ([`Follower::prepare`]).
+    #[must_use]
+    pub fn images(mut self, images: &'a (dyn Images + Sync)) -> Self {
+        self.images = Some(images);
+        self
     }
 
     /// The same follower with `records` as the node's own records (`weft.node`). Without them,
@@ -410,6 +445,14 @@ impl<'a> Follower<'a> {
                 .unwrap_or(Value::Null);
             match instance["state"].as_str() {
                 Some("Scheduled") => {
+                    match self.prepare(instance, &run)? {
+                        Prepared::Ready => {}
+                        Prepared::Rejected => {
+                            taken.done.insert(instance_id);
+                            continue;
+                        }
+                        Prepared::Later => continue,
+                    }
                     taken.verifying.insert(instance_id.clone());
                     match self.verify(instance) {
                         Verified::Starting => {}
@@ -694,6 +737,69 @@ impl<'a> Follower<'a> {
             .into_iter()
             .filter_map(|row| Some((row["instance_id"].as_str()?.to_owned(), row)))
             .collect())
+    }
+
+    /// Prepares the artifact of `instance`, whose workload runs as `run`, through the `images`
+    /// port before its `RecordArtifactVerified` (`story:ports-node-images-local`): its
+    /// `artifact_digest` and the package kind of `run` (none: an empty name, which no adapter
+    /// serves). A refusal for good (`DigestMismatch`, `KindNotServed`) is sent as
+    /// `RecordArtifactRejected` with the refusal's name as its reason, and written as one report
+    /// line `{"instance_id": <id>, "refusal": "digest-mismatch" | "kind-not-served"}` once
+    /// answered. Without an `images` port the instance is ready as it is.
+    ///
+    /// # Errors
+    ///
+    /// The report file cannot be written.
+    fn prepare(&self, instance: &Value, run: &Value) -> Result<Prepared, String> {
+        let Some(images) = self.images else {
+            return Ok(Prepared::Ready);
+        };
+        let instance_id = instance["instance_id"].as_str().unwrap_or_default();
+        let digest = instance["artifact_digest"].as_str().unwrap_or_default();
+        let kind = run["package_kind"].as_str().unwrap_or_default();
+        let refusal = match images.prepare(digest, kind) {
+            Ok(_) => return Ok(Prepared::Ready),
+            Err(refusal) => refusal,
+        };
+        if !refusal.rejects() {
+            eprintln!(
+                "weft-agent: the artifact {digest} of {instance_id} is not prepared, prepared again in the next pass: {refusal}"
+            );
+            return Ok(Prepared::Later);
+        }
+        eprintln!("weft-agent: the artifact {digest} of {instance_id} is rejected: {refusal}");
+        if !self.reject(instance_id, refusal.name()) {
+            return Ok(Prepared::Later);
+        }
+        let code = match refusal {
+            ImageRefusal::DigestMismatch { .. } => "digest-mismatch",
+            _ => "kind-not-served",
+        };
+        self.write(|report| report.refused(instance_id, code))?;
+        Ok(Prepared::Rejected)
+    }
+
+    /// `RecordArtifactRejected` of `instance_id` with `reason`: whether the control host answered
+    /// it. A refusal is an answer (the instance does not read `Scheduled` any more, or is not
+    /// this node's: it is not sent again).
+    fn reject(&self, instance_id: &str, reason: &str) -> bool {
+        match self.command(
+            REJECTED,
+            json!({"instance_id": instance_id, "node_id": self.node_id, "reason": reason}),
+        ) {
+            Ok(answer) if answer.body["outcome"] == "rejected" || committed(&answer) => true,
+            Ok(answer) => {
+                eprintln!(
+                    "weft-agent: {REJECTED} {instance_id} answered {}: {}",
+                    answer.status, answer.body
+                );
+                answer.status < 500
+            }
+            Err(error) => {
+                eprintln!("weft-agent: {REJECTED} {instance_id}: {error}");
+                false
+            }
+        }
     }
 
     /// `RecordArtifactVerified` of `instance`.

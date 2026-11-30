@@ -5,7 +5,7 @@
 #
 # Usage: tools/local-weft.sh up|down|status|catalog
 #        tools/local-weft.sh apply <architecture> <binding>
-#        tools/local-weft.sh secret <name>
+#        tools/local-weft.sh secret <name> [<key>]
 #        tools/local-weft.sh probe [<name>@<version>]
 #
 #   up      1. Exits 0 when the four units already run, after the gpu class and the catalog of
@@ -125,7 +125,10 @@
 #              is made in the platform's scope without a value as a Platform secret when the scope
 #              has none of that name (CreateSecret, backend cluster-store); its identity is
 #              written to tenant.env (secret_<name>, - as _) and not sent again. The apply grants
-#              it from the submission: this script sends no GrantSecret. A member's secret is
+#              it from the submission: this script sends no GrantSecret. Each grant is printed
+#              with the key it asks for (cloudspec 48a2311: the key the grant names, such as
+#              MODEL_CREDENTIAL_A; value when it names none) and the command that enters a value
+#              under that key, tools/local-weft.sh secret <name> <key>. A member's secret is
 #              granted by the control host itself (story claude-member-secrets: weft-control's
 #              GrantPlatformSecret to the part $secret_reader once the platform's scope holds the
 #              secret, which it makes for a member named by account): it is printed with the
@@ -157,12 +160,15 @@
 #          10. When the architecture is named model-gateway-host (its `architecture:`, as the
 #              secrets fixture of cloudspec names it too): GET /models of the gateway on
 #              127.0.0.1:8400, then one POST /invoke with each model it lists, and each answer.
-#   secret  <name> is a secret name (a DNS label). Prints the one command the operator runs to
-#           enter its value: bin/weft secret set <name> --control <url> --scope <the scope of
-#           tenant.env, the platform's>. That command reads the value from standard input (no
-#           echo on a terminal), makes a Platform secret of that name when the scope has none,
-#           sends AddSecretVersion and prints the name and version only. A provider reads it at
-#           once; a secret the submission grants reaches its part at the next apply.
+#   secret  <name> is a secret name (a DNS label), <key> the key a grant of it asks for (letters,
+#           digits, -, _ and ., 1 to 253, not . or ..; apply prints it for each grant). Prints the
+#           one command the operator runs to enter its value: bin/weft secret set <name>
+#           [--key <key>] --control <url> --scope <the scope of tenant.env, the platform's>.
+#           That command reads the value from standard input (no echo on a terminal), makes a
+#           Platform secret of that name when the scope has none, sends AddSecretVersion with the
+#           value under <key> (value without one) and prints the name and version only. A
+#           provider reads it at once; a secret the submission grants reaches its part at the
+#           next apply.
 #           This script never reads, writes or prints a value. Exits 1 before apply made the
 #           scope.
 #   probe   A smoke test of the gateway on 127.0.0.1:8400: POST /probe for each model of its GET
@@ -186,7 +192,7 @@ export LC_ALL
 usage() {
   echo "usage: tools/local-weft.sh up|down|status|catalog"
   echo "       tools/local-weft.sh apply <architecture> <binding>"
-  echo "       tools/local-weft.sh secret <name>"
+  echo "       tools/local-weft.sh secret <name> [<key>]"
   echo "       tools/local-weft.sh probe [<name>@<version>]"
   echo "  up      build, start the substrate daemon, the control host, a node agent and a stub"
   echo "          model provider as user units"
@@ -198,7 +204,8 @@ usage() {
   echo "          pinned CLOUDSPEC_REV) with <binding>, submit, plan and apply it, print each part"
   echo "          as started or refused"
   echo "  secret  print the command that enters the value of the secret <name> into the"
-  echo "          control host's store (read from standard input, never echoed)"
+  echo "          control host's store under <key> (default value), the key apply names for"
+  echo "          each grant (read from standard input, never echoed)"
   echo "  probe   send the gateway's probe for each model (or the one given), print the route,"
   echo "          status, member and duration; exit 0 when every probe answered 2xx"
 }
@@ -232,14 +239,21 @@ case $1 in
     [ -f "$binding" ] || bad "the binding '$binding' is not a file"
     ;;
   secret)
-    [ $# -eq 2 ] || bad "secret takes one argument, secret <name>, got $(($# - 1))"
+    [ $# -eq 2 ] || [ $# -eq 3 ] || bad "secret takes one or two arguments, secret <name> [<key>], got $(($# - 1))"
     action=secret
     secret_name=$2
+    secret_key=${3-}
     case $secret_name in
       -* | *- | *[!a-z0-9-]*) bad "the secret name '$secret_name' is not a DNS label (a-z, 0-9, - inside)" ;;
     esac
     [ "${#secret_name}" -ge 1 ] && [ "${#secret_name}" -le 63 ] ||
       bad "the secret name '$secret_name' is not 1 to 63 characters"
+    if [ $# -eq 3 ]; then
+      case $secret_key in
+        '' | . | .. | *[!A-Za-z0-9._-]*) bad "the key '$secret_key' is not 1 to 253 letters, digits, -, _ and . (not . or ..)" ;;
+      esac
+      [ "${#secret_key}" -le 253 ] || bad "the key '$secret_key' is longer than 253 characters"
+    fi
     ;;
   probe)
     [ $# -le 2 ] || bad "probe takes at most one argument, probe [<name>@<version>], got $(($# - 1))"
@@ -985,9 +999,9 @@ EOF
 # $granted_parts.
 grant_steps() {
   granted= granted_parts=
-  grants=$(json '.architecture.parts | to_entries[] | .key as $part | (.value.grants // [])[] | "\($part) \(.secret) \(.target)"' "$submitted")
+  grants=$(json '.architecture.parts | to_entries[] | .key as $part | (.value.grants // [])[] | "\($part) \(.secret) \(.target) \(.key // "value")"' "$submitted")
   backend_id=
-  while IFS=' ' read -r part secret target; do
+  while IFS=' ' read -r part secret target secret_key; do
     [ -n "$secret" ] || continue
     case $secret in
       -* | *- | *[!a-z0-9-]*) fail "the submission grants '$secret' to $part, and it is not a DNS label (a-z, 0-9, - inside)" ;;
@@ -1013,7 +1027,7 @@ grant_steps() {
       [ -n "$secret_id" ] || fail "no secret_id for the secret $secret: $answer"
       keep "secret_$key" "$secret_id"
     fi
-    say "secret $secret: the submission grants it to $part as $target"
+    say "secret $secret: the submission grants it to $part as $target, key $secret_key; enter its value with tools/local-weft.sh secret $secret $secret_key"
   done <<EOF
 $grants
 EOF
@@ -1338,8 +1352,8 @@ invoke() {
 secret() {
   scope=$(sed -n 's/^scope_id=//p' "$dir/tenant.env" 2> /dev/null)
   [ -n "$scope" ] || fail "$dir/tenant.env names no scope_id: run tools/local-weft.sh apply first"
-  say "enter the value of $secret_name with (it reads standard input; a terminal does not echo):"
-  echo "$dir/bin/weft secret set $secret_name --control $url --scope $scope"
+  say "enter the value of $secret_name${secret_key:+ under the key $secret_key} with (it reads standard input; a terminal does not echo):"
+  echo "$dir/bin/weft secret set $secret_name${secret_key:+ --key $secret_key} --control $url --scope $scope"
   say "it prints the secret's name and version only; a provider reads it at once, a secret the submission grants reaches its part at the next apply"
 }
 

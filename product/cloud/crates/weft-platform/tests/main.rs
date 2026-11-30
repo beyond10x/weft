@@ -3,6 +3,8 @@
 mod fake_processes;
 mod gpu;
 mod host_workloads;
+mod images;
+mod objects;
 mod port_observation;
 
 /// `exec`: one process of an instance runs through the `Exec` port of the local adapter as one

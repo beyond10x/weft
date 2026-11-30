@@ -45,7 +45,11 @@
 //! - each secret a process part's `grants` names (cloudspec 7cc0c24: a variable of a host process
 //!   from a secret is a grant on its part) must be an `Active` secret of the plan's scope, of kind
 //!   `Platform` in the scope marked as the platform's, else `Scope`; else `422` `{"refusal":
-//!   "GrantSecretMissing", "part", "secret"}` and no command runs ([`grants`]);
+//!   "GrantSecretMissing", "part", "secret"}` and no command runs ([`grants`]); each grant names the
+//!   key the submission's grant names (cloudspec 48a2311), the key `value` when it names none (a
+//!   submission of an older pin), and a secret whose latest version lacks that key is `422`
+//!   `{"refusal": "KeyNotInVersion", "part", "secret", "key"}` and no command runs, as
+//!   `GrantSecret`'s `key-not-in-latest` would refuse it inside the unit;
 //! - a process part's profile adds (`story:slot-node-single-rules`) its `limits`, its `priority`
 //!   as the workload's `process_priority`, its `environment_files`, its `upgrade` and its `checks`
 //!   ([`checks`]); a process part in a scope an architecture's `parity` names, with no `per`,
@@ -65,7 +69,7 @@
 //!   after the key (a component of the formation with that name is reused),
 //!   `weft.workloads.DefineWorkload` with the profile, `weft.architecture.AssignWorkload` to the
 //!   plan's revision and environment, `weft.secrets.GrantSecret` of each of its grants to the
-//!   part's workload identity (one already `Active` for that secret, identity and target is kept,
+//!   part's workload identity (one already `Active` for that secret, key, identity and target is kept,
 //!   [`grant_secret`]); then, as `weft.actors.ReleaseController` of the plan's
 //!   scope, `weft.deployments.AddReleaseStep` (`Rollout`, position n, the key, 1 replica, the
 //!   workload: `story:release-later-steps`);
@@ -84,7 +88,7 @@
 //! A command that refuses makes the unit commit nothing, and the route answers its refusal.
 //! Otherwise the route answers `202` `{"outcome": "applied", "release_id", "parts": [...],
 //! "links": [...], "border": [...], "claims": [...],
-//! "grants": [{"part", "secret", "target", "grant_id"}], "retired": [{"workload_id", "component"}],
+//! "grants": [{"part", "secret", "key", "target", "grant_id"}], "retired": [{"workload_id", "component"}],
 //! "stopped": [<instance_id>]}`. A release of the environment that still applies makes
 //! `StartRelease` refuse (`release-in-progress`), so nothing is retired then.
 //! Steps after position 1 stay `Pending` here; the ReleaseController starts each once the steps
@@ -98,9 +102,9 @@ use weft_cloudspec::{Placement, Submission};
 use weft_impl::behaviour::{
     AssignmentStorage, ComponentStorage, ComponentWorkloadStorage, DeploymentSourceStorage,
     InstanceStorage, NodePoolStorage, NodeStorage, PlanStorage, RuntimeStorage, ScopeStorage,
-    SecretGrantStorage, SecretStorage, WorkloadStorage,
+    SecretGrantStorage, SecretStorage, SecretVersionStorage, WorkloadStorage,
 };
-use weft_impl::context::{mint, CallerAttributes};
+use weft_impl::context::{instant, mint, CallerAttributes};
 use weft_impl::placement::{self, Nodes};
 use weft_impl::quota::live;
 use weft_impl::Ports;
@@ -112,7 +116,7 @@ use weft_types::infrastructure::{NodePoolState, NodeState};
 use weft_types::nodes::AssignmentState;
 use weft_types::primitives::Uuid;
 use weft_types::secrets::{SecretGrantState, SecretScope, SecretState};
-use weft_types::shared::{LinkId, PlanId, ScopeId};
+use weft_types::shared::{LinkId, PlanId, ScopeId, SecretId};
 use weft_types::workloads::{RuntimeState, WorkloadState};
 
 /// The path of an apply is `<PLANS><plan_id><APPLY>`.
@@ -563,6 +567,9 @@ struct Grant {
     secret: String,
     /// The `Active` secret of that name in the plan's scope.
     secret_id: String,
+    /// `weft.secrets.SecretKey`: the key the grant names (cloudspec 48a2311), `value` when it
+    /// names none.
+    key: String,
     /// `weft.secrets.DeliveryMode`.
     mode: String,
     /// The variable (`EnvVar`) or the path (`File`).
@@ -576,6 +583,12 @@ struct Grant {
 /// scope marked as the platform's, else of kind `Scope`. The first grant whose secret the scope
 /// does not hold is the route's `422` `{"refusal": "GrantSecretMissing", "part", "secret"}`, and
 /// no command runs: a grant is never left out silently, and weft makes no secret of its own.
+/// Each grant names the key its entry names (cloudspec 48a2311), else the key `value` (a
+/// submission of an older pin, whose secrets hold one value under that key). The first grant
+/// whose secret's latest version holds no value under its key is the route's `422`
+/// `{"refusal": "KeyNotInVersion", "part", "secret", "key"}`, and no command runs: the check of
+/// `GrantSecret`'s `key-not-in-latest` ([`latest_lacks`]), made before the unit so the refusal
+/// names the part and the secret.
 fn grants(
     ports: &Ports,
     submission: &Submission,
@@ -621,9 +634,21 @@ fn grants(
                             .to_string(),
                     ));
                 };
+                let secret_key = Some(text("key"))
+                    .filter(|named| !named.is_empty())
+                    .unwrap_or_else(|| "value".to_owned());
+                if latest_lacks(ports, &found.data.secret_id, &secret_key) {
+                    return Err(Response::new(
+                        422,
+                        http::JSON,
+                        json!({"refusal": "KeyNotInVersion", "part": key, "secret": secret, "key": secret_key})
+                            .to_string(),
+                    ));
+                }
                 list.push(Grant {
                     secret_id: found.data.secret_id.0 .0.clone(),
                     secret,
+                    key: secret_key,
                     mode: text("mode"),
                     target: text("target"),
                     pin: text("pin"),
@@ -637,13 +662,33 @@ fn grants(
     Ok(out)
 }
 
+/// Whether a newest version of `secret_id` (one no version of the secret was created after) holds
+/// no value under `key`; `false` for a secret with no version. The rule of `GrantSecret`'s
+/// `key-not-in-latest` for a grant following `Latest`, which every grant of a submission does.
+fn latest_lacks(ports: &Ports, secret_id: &SecretId, key: &str) -> bool {
+    let versions: Vec<_> = SecretVersionStorage::list(ports)
+        .into_iter()
+        .filter(|version| version.data.secret_id == *secret_id)
+        .collect();
+    versions.iter().any(|version| {
+        let created = instant(&version.data.created_at);
+        let newer = versions.iter().any(|other| {
+            instant(&other.data.created_at)
+                .zip(created)
+                .is_some_and(|(other, this)| other > this)
+        });
+        !newer && !version.data.keys.iter().any(|held| held.0 == key)
+    })
+}
+
 /// `weft.secrets.GrantSecret` of `grant` to the workload identity `identity` of part `key`, as
 /// the caller, after its workload is defined (a `Platform` secret reaches only a `Defined`
-/// workload of the platform's scope); an `Active` grant of the same secret to the same identity
-/// and target, from an earlier apply, is kept and not sent again. The grant names the key
-/// `value`: a grant of the submission names no key (cloudspec af65fd2), and a secret weft holds
-/// has one value under that key. The entry of the route's
-/// `grants`: `{"part", "secret", "target", "grant_id"}`.
+/// workload of the platform's scope); an `Active` grant of the same secret and key to the same
+/// identity and target, from an earlier apply, is kept and not sent again (one of another key
+/// holds the target, which `GrantSecret` refuses as `target-taken`). The grant names the key
+/// [`Grant::key`]. The entry of the route's `grants`: `{"part", "secret", "key", "target",
+/// "grant_id"}`, its `key` the one the `SecretGranted` event names (the kept grant's, when one is
+/// kept).
 fn grant_secret(
     sender: &mut Sender<'_, '_, '_>,
     scope_id: &str,
@@ -656,29 +701,36 @@ fn grant_secret(
         .find(|row| {
             row.state == SecretGrantState::Active
                 && row.data.secret_id.0 .0 == grant.secret_id
+                && row.data.key.0 == grant.key
                 && row.data.identity.0 == identity
                 && row.data.target.0 == grant.target
         });
-    let grant_id = match kept {
-        Some(row) => row.data.grant_id.0 .0,
-        None => published(
-            &sender.send(
+    let (grant_id, granted_key) = match kept {
+        Some(row) => (row.data.grant_id.0 .0, row.data.key.0),
+        None => {
+            let answer = sender.send(
                 "weft.secrets.GrantSecret",
                 json!({
                     "secret_id": grant.secret_id,
                     "scope_id": scope_id,
-                    "key": "value",
+                    "key": grant.key,
                     "identity": identity,
                     "mode": grant.mode,
                     "target": grant.target,
                     "pin": grant.pin,
                     "pinned_version_id": null,
                 }),
-            )?,
-            "grant_id",
-        ),
+            )?;
+            (published(&answer, "grant_id"), published(&answer, "key"))
+        }
     };
-    Ok(json!({"part": key, "secret": grant.secret, "target": grant.target, "grant_id": grant_id}))
+    Ok(json!({
+        "part": key,
+        "secret": grant.secret,
+        "key": granted_key,
+        "target": grant.target,
+        "grant_id": grant_id,
+    }))
 }
 
 /// The served port that carries one link: its name on the serving end, its TCP port (0 for a

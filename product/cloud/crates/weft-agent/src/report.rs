@@ -25,7 +25,9 @@
 //!   workload ([`Report::refused`]); an instance of an isolation level the agent holds no
 //!   adapter of the `workloads` port for adds the field it is refused on,
 //!   `{"instance_id": "...", "refusal": "not-served", "field": "isolation"}`
-//!   (`story:node-workloads-by-isolation`, [`Report::refused_on`]);
+//!   (`story:node-workloads-by-isolation`, [`Report::refused_on`]); an artifact the `images`
+//!   port refused for good and the control host recorded rejected writes `"refusal":
+//!   "digest-mismatch"` or `"kind-not-served"` (`story:ports-node-images-local`);
 //! - for a process workload run through the `workloads` port (`story:slot-node-process`), each
 //!   with `"process": "<name>"`: a start that did not reach running, `"failed": "prestart"` with
 //!   `step` and `exit_code` or `"failed": "command"` with `reason` ([`Report::process_failed`]);
