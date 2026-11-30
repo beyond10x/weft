@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T08:32:05Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-service-parts",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "epic container-runtime wave 2, after wave 1 merged as weft#84 (d2353df): the cloudspec commits it waited on are on main (e3d24e0 secret keys, af65fd2 contract-port-addresses), and node-workloads-by-isolation is in"
+  }
+}

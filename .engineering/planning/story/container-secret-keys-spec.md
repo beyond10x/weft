@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:container-secret-keys-spec
 kind: story
-status: draft
+status: active
 title: 'Spec, cloudspec first: the keys of a secret in the secrets block; weft pins it'
 relations:
 - decomposes: epic:container-runtime
@@ -18,7 +18,10 @@ scope:
   path: product/cloud/crates/weft-impl/src/behaviours
 - confidence: cited
   path: quality/spec-diff-acknowledgements.json
-revision: 5
+revision: 7
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 6}
+- {from: "proposed", to: "active", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Epic
 
