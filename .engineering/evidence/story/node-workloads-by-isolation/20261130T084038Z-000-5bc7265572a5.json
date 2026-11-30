@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-30T08:40:38Z",
+  "actor": "human:operator",
+  "artifact": "story:node-workloads-by-isolation",
+  "kind": "story",
+  "revision": 5,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "CI gate on weft#84, merged d2353df; main Gate run 46382401563 success",
+    "reference": "https://github.com/beyond10x/weft/actions/runs/46382401563"
+  }
+}

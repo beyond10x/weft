@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T08:32:05Z",
+  "actor": "human:operator",
+  "artifact": "dependency-blocker:cloudspec-contract-port-address",
+  "kind": "dependency-blocker",
+  "revision": 2,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "cloudspec af65fd218fdc799fee04a51d31f2ac10393ce82c (PR #80, contract-port-addresses) on main: Link.from_port, <PORT>_ADDRESS, refusals contract_port_unnumbered, ess_port_number, address_variable_form; weft coverage rows CONTRACT_PORT, PORT_ADDRESS, EXTERNAL_PORT"
+  }
+}

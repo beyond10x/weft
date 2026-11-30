@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:node-workloads-by-isolation
 kind: story
-status: active
+status: implemented
 title: The node agent starts each instance through the workloads adapter of its isolation level, and a workload spec names its image
 relations:
 - decomposes: epic:container-runtime
@@ -14,10 +14,11 @@ scope:
   path: product/cloud/crates/weft-platform/src/node.rs
 - confidence: inferred
   path: product/cloud/crates/weft-testkit/tests
-revision: 5
+revision: 6
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T07:08:11Z", actor: "human:operator", revision: 4}
 - {from: "proposed", to: "active", at: "2026-11-30T07:08:12Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T08:41:12Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
