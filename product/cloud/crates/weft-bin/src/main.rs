@@ -4,7 +4,7 @@
 //! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
 //!      [--secret-store <dir>] [--objects <dir>]
-//! weft secret set <name> --control <url> --scope <scope_id>
+//! weft secret set <name> [--key <key>] --control <url> --scope <scope_id>
 //! weft runpod pods|start|stop|terminate …
 //! ```
 //!
@@ -63,9 +63,9 @@
 //! ([`weft_controllers::buckets`]). A directory that cannot be made stops the start (exit 2).
 //! Without it no bucket is provisioned.
 //!
-//! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
-//! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
-//! version only.
+//! `weft secret set <name> [--key <key>] --control <url> --scope <scope_id>` reads a value from
+//! standard input (no echo on a terminal), sends `weft.secrets.AddSecretVersion` with the value
+//! under `<key>` (`value` without `--key`) and prints the secret's name and version only.
 //!
 //! `weft runpod pods|start|stop|terminate` lists, starts, stops and removes a pod on Runpod's
 //! secure cloud whose vLLM server takes an API key ([`weft_bin::runpod`]); the Runpod key comes
@@ -248,7 +248,7 @@ fn main() -> ExitCode {
         Ok(options) => options,
         Err(error) => {
             eprintln!(
-                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>] [--objects <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
+                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>] [--objects <dir>]\n       weft secret set <name> [--key <key>] --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
             );
             return ExitCode::from(2);
         }

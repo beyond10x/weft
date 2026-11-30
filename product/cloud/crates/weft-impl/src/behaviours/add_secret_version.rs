@@ -1,9 +1,12 @@
 //! `weft.secrets.AddSecretVersion` (`ess/cloud/6-platform/secrets.yaml`,
 //! `story:ports-cloud-secret-store-local`; the keys of a version, cloudspec e3d24e0,
 //! `story:container-secret-keys-spec`), in declaration order: `empty-map` (no key),
-//! `keys-values-mismatch` (not one value per key), `key-not-admitted` (a key of no character, of
+//! `keys-values-mismatch` (not one value per key), `too-many-keys` (more than 64 keys, cloudspec
+//! 48a2311), `key-not-admitted` (a key of no character, of
 //! more than 253, or `.` or `..`), `key-twice`, `empty-value` and `value-too-large` (over 65536
-//! bytes of UTF-8), each for every value, `not-callers-scope`, `no-such-secret`,
+//! bytes of UTF-8), each for every value, `values-too-large` (the external rule of cloudspec
+//! 48a2311, decided here from the input alone: the UTF-8 bytes of every value together over
+//! 983040), `not-callers-scope`, `no-such-secret`,
 //! `secret-of-other-scope`, `secret-deleted`, `granted-key-missing` (an `Active` grant of the
 //! secret following `Latest` names a key the value lacks); `unavailable` decided by the port
 //! `secret-store`: the secret's backend must be a `ClusterStore` the control host set a store
@@ -33,7 +36,8 @@ use weft_types::secrets::{
     AddSecretVersion, AddSecretVersionOutcome, BackendUnavailable, EmptyMap, EmptyValue,
     GrantedKeyMissing, KeyNotAdmitted, KeyTwice, KeysValuesMismatch, NoSuchSecret,
     SecretBackendKind, SecretGrantState, SecretState, SecretValueRef, SecretVersionAdded,
-    SecretVersionData, SecretVersionSnapshot, SecretVersionState, ValueTooLarge, VersionPin,
+    SecretVersionData, SecretVersionSnapshot, SecretVersionState, TooManyKeys, ValueTooLarge,
+    ValuesTooLarge, VersionPin,
 };
 use weft_types::shared::SecretVersionId;
 
@@ -42,6 +46,13 @@ use crate::Ports;
 
 /// The most bytes a value holds (`weft.secrets.SecretValue`).
 const MAX_VALUE_BYTES: usize = 65536;
+
+/// The most keys a version holds (`too-many-keys`, the rule at `weft.secrets.SecretKey`).
+const MAX_KEYS: usize = 64;
+
+/// The most bytes the values of a version hold together (`values-too-large`, the rule at
+/// `weft.secrets.SecretKey`: 960 KiB).
+const MAX_VALUES_BYTES: usize = 983_040;
 
 impl AddSecretVersionBehavior for Ports {
     #[allow(clippy::too_many_lines)]
@@ -57,6 +68,9 @@ impl AddSecretVersionBehavior for Ports {
             return Ok(O::KeysValuesMismatch {
                 error: KeysValuesMismatch,
             });
+        }
+        if input.keys.len() > MAX_KEYS {
+            return Ok(O::TooManyKeys { error: TooManyKeys });
         }
         if input.keys.iter().any(key_not_admitted) {
             return Ok(O::KeyNotAdmitted {
@@ -77,6 +91,17 @@ impl AddSecretVersionBehavior for Ports {
         {
             return Ok(O::ValueTooLarge {
                 error: ValueTooLarge,
+            });
+        }
+        if input
+            .values
+            .iter()
+            .map(|value| value.0.len())
+            .sum::<usize>()
+            > MAX_VALUES_BYTES
+        {
+            return Ok(O::ValuesTooLarge {
+                error: ValuesTooLarge,
             });
         }
         if Context::caller_scope_id(self).as_ref() != Some(&input.scope_id) {

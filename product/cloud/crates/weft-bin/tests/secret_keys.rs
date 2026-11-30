@@ -476,3 +476,120 @@ fn a_version_and_a_grant_stored_before_keys_read_the_key_value() {
     let grant = SecretGrantStorage::get(&ports, &grant_id).expect("the grant reads");
     assert_eq!(grant.data.key, SecretKey("value".to_owned()));
 }
+
+/// `story:cloudspec-pin-48a2311`, Acceptance 5 (cloudspec 48a2311, `too-many-keys`): a version
+/// holds at most 64 keys. 65 keys answer `TooManyKeys`, after `keys-values-mismatch` and ahead of
+/// `key-not-admitted`; 64 keys pass the rule (and are `Unavailable` on the cluster store, which
+/// holds one value per version). Nothing is stored.
+#[test]
+fn a_version_of_65_keys_answers_too_many_keys() {
+    let (mut ports, scope_id, secret_id) = world("too-many-keys", SecretScope::Scope);
+    let names: Vec<String> = (0..65).map(|n| format!("k{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let values = vec!["1"; 65];
+    assert_eq!(
+        named(&add(&mut ports, &scope_id, &secret_id, &names, &values)),
+        "TooManyKeys"
+    );
+    assert_eq!(
+        named(&add(
+            &mut ports,
+            &scope_id,
+            &secret_id,
+            &names,
+            &values[..64]
+        )),
+        "KeysValuesMismatch"
+    );
+    let mut dotted = names.clone();
+    dotted[0] = ".";
+    assert_eq!(
+        named(&add(&mut ports, &scope_id, &secret_id, &dotted, &values)),
+        "TooManyKeys"
+    );
+    assert_eq!(
+        named(&add(
+            &mut ports,
+            &scope_id,
+            &secret_id,
+            &names[..64],
+            &values[..64]
+        )),
+        "Unavailable"
+    );
+    assert!(SecretVersionStorage::list(&ports).is_empty());
+}
+
+/// `story:cloudspec-pin-48a2311`, Acceptance 5 (cloudspec 48a2311, `values-too-large`, external
+/// with `before_row`): the values of a version together hold at most 983040 bytes of UTF-8. 16
+/// values of 61442 bytes (30721 two-byte characters each, under the single-value limit of 65536
+/// bytes; 491536 characters together) answer `ValuesTooLarge`, also for a caller of another
+/// scope (the rule reads the input alone, ahead of every row check), and after
+/// `value-too-large`; 16 values of 61440 bytes, 983040 together, pass the rule. Nothing is
+/// stored.
+#[test]
+fn values_over_983040_bytes_together_answer_values_too_large() {
+    let (mut ports, scope_id, secret_id) = world("values-too-large", SecretScope::Scope);
+    let names: Vec<String> = (0..16).map(|n| format!("k{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let over = "\u{e9}".repeat(30721);
+    assert_eq!(over.len(), 61442);
+    let values = vec![over.as_str(); 16];
+    assert_eq!(
+        named(&add(&mut ports, &scope_id, &secret_id, &names, &values)),
+        "ValuesTooLarge"
+    );
+    let other = ScopeId(Uuid(mint()));
+    assert_eq!(
+        named(&add(&mut ports, &other, &secret_id, &names, &values)),
+        "ValuesTooLarge"
+    );
+    let single = "v".repeat(65537);
+    let mut one_too_large = values.clone();
+    one_too_large[0] = single.as_str();
+    assert_eq!(
+        named(&add(
+            &mut ports,
+            &scope_id,
+            &secret_id,
+            &names,
+            &one_too_large
+        )),
+        "ValueTooLarge"
+    );
+    let at_bound = "v".repeat(61440);
+    let values = vec![at_bound.as_str(); 16];
+    assert_eq!(
+        named(&add(&mut ports, &scope_id, &secret_id, &names, &values)),
+        "Unavailable"
+    );
+    assert!(SecretVersionStorage::list(&ports).is_empty());
+}
+
+/// `story:cloudspec-pin-48a2311`, Outcome 5 (cloudspec 48a2311: `weft.secrets.SecretGranted`
+/// carries `key`): the event of `GrantSecret` names the key the grant names, and the event of
+/// `GrantPlatformSecret` the key `value`, as their stored grants do.
+#[test]
+fn the_granted_event_names_the_key_of_its_grant() {
+    let (mut ports, scope_id, secret_id) = world("event-key", SecretScope::Scope);
+    version(&mut ports, &secret_id, &["api_key"], "2026-11-30T10:00:00Z");
+    let GrantSecretOutcome::Granted { secret_granted } = grant(
+        &mut ports, &scope_id, &secret_id, "api_key", "API_KEY", None,
+    ) else {
+        panic!("not granted");
+    };
+    assert_eq!(secret_granted.key, Some(SecretKey("api_key".to_owned())));
+    let row = SecretGrantStorage::get(&ports, &secret_granted.grant_id).expect("the grant row");
+    assert_eq!(row.data.key, SecretKey("api_key".to_owned()));
+
+    let (mut ports, scope_id, secret_id) = world("platform-event-key", SecretScope::Platform);
+    let gateway = WorkloadIdentity(format!("{}/gateway", scope_id.0 .0));
+    part(&mut ports, &scope_id, &gateway);
+    version(&mut ports, &secret_id, &["value"], "2026-11-30T10:00:00Z");
+    let GrantPlatformSecretOutcome::Granted { secret_granted } =
+        grant_platform(&mut ports, &gateway, "TOKEN")
+    else {
+        panic!("not granted");
+    };
+    assert_eq!(secret_granted.key, Some(SecretKey("value".to_owned())));
+}

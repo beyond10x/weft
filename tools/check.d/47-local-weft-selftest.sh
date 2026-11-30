@@ -6,7 +6,9 @@
 # port that is no number exit 2 with the usage; help exits 0 with it; status with no unit running
 # exits 3, names the four units as inactive, the control host's address, the console's environment
 # for the control host, the gateway and the pool, and that the control host does not
-# answer. apply: without its two arguments, with one, with a third, with an architecture that is
+# answer. secret <name> prints the command weft secret set with the address and scope, secret
+# <name> <key> the same with --key <key> (story secret-set-key); a key that is not admitted and a
+# third argument exit 2. apply: without its two arguments, with one, with a third, with an architecture that is
 # no path in cloudspec's tree (absolute, or leaving it by ..), and with a binding that does not
 # exist exit 2 with the usage; with both arguments and no unit running it exits 1 and says to run
 # up first; with no ollama on PATH, or a model store that is no directory, it exits 1 before it
@@ -35,7 +37,9 @@
 # its two models as claude-token-c.<model>, and claude-acct0 of a member named by account,
 # provider_id claude) to the copied members file once, and, for each secret the submission grants
 # (model-credential-a/b to gateway, cloudspec 7cc0c24), sends CreateSecret of kind Platform once
-# and no GrantSecret (the apply grants them), writing each identity to tenant.env, and names each
+# and no GrantSecret (the apply grants them), writing each identity to tenant.env, prints the key
+# each grant asks for (its key, value when it names none) with the command secret <name> <key>
+# (story secret-set-key), and names each
 # member's secret once, as granted with the Active grant it holds or as not granted yet: the
 # control host grants it (story claude-member-secrets), and this script sends no grant of it;
 # a second apply sends none of them and adds no member again; an Enabled
@@ -199,7 +203,22 @@ run "secret prints the command" 0 secret model-credential-a && {
   has "secret prints the command" \
     "$fx/state/bin/weft secret set model-credential-a --control http://127.0.0.1:7480 --scope s-1" "$out"
   lacks "secret prints the command" "secret set" "$(cat "$fx/calls")"
+  lacks "secret prints the command" "--key" "$out"
 }
+# story secret-set-key: secret <name> <key> prints the command with --key <key>, the key a grant
+# of the submission names (cloudspec 48a2311, MODEL_CREDENTIAL_A in the secrets golden); a key
+# the control host does not admit and a third argument exit 2.
+run "secret with a key prints the command with --key" 0 secret model-credential-a MODEL_CREDENTIAL_A && {
+  has "secret with a key prints the command with --key" \
+    "$fx/state/bin/weft secret set model-credential-a --key MODEL_CREDENTIAL_A --control http://127.0.0.1:7480 --scope s-1" "$out"
+  lacks "secret with a key prints the command with --key" "secret set" "$(cat "$fx/calls")"
+}
+run "secret with a key that is not admitted" 2 secret model-credential-a 'a/key' &&
+  has "secret with a key that is not admitted" "the key 'a/key'" "$err"
+run "secret with the key .." 2 secret model-credential-a .. &&
+  has "secret with the key .." "the key '..'" "$err"
+run "secret with a third argument" 2 secret model-credential-a MODEL_CREDENTIAL_A extra &&
+  has "secret with a third argument" "secret <name> [<key>]" "$err"
 rm -rf "$fx/state"
 run "apply without its arguments" 2 apply && {
   has "apply without its arguments" "apply <architecture> <binding>" "$err"
@@ -294,7 +313,7 @@ mkdir -p "$state/cloudspec/src/.git" "$state/cloudspec/src/architectures" "$stat
 printf 'cloud_id=c-1\nnode_pool_id=np-1\nnode_id=n-1\njoin_token=t\n' > "$state/node.env"
 printf '%s\n' cluster_id=k-1 tenant_id=t-1 account_id=a-1 scope_id=s-1 quota_id=q-1 principal_id=pr-1 \
   formation_id=f-1 pinned=k-1 environment_id=e-1 artifact=sha256:x runtime_id=rt-1 egress_class=egress > "$state/tenant.env"
-submission='{"format": "cloudspec-weft-submission/1", "architecture": {"architecture": "model-gateway-host", "parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}], "grants": [{"secret": "model-credential-a", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest"}, {"secret": "model-credential-b", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_B", "pin": "Latest"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "binding": null, "coverage": {"steps": []}}'
+submission='{"format": "cloudspec-weft-submission/1", "architecture": {"architecture": "model-gateway-host", "parts": {"workstation": {"kind": "scope"}, "gateway": {"kind": "process", "environment_files": [{"path": "${home}/.config/model-gateway/credentials.env"}], "grants": [{"secret": "model-credential-a", "key": "MODEL_CREDENTIAL_A", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_A", "pin": "Latest"}, {"secret": "model-credential-b", "mode": "EnvVar", "target": "MODEL_CREDENTIAL_B", "pin": "Latest"}]}, "local-models": {"kind": "process"}, "pool": {"kind": "process"}}}, "binding": null, "coverage": {"steps": []}}'
 # The digests cloudspec writes: "sha256:" and the SHA-256 of each member's canonical JSON (keys
 # sorted, no white space: jq -S -c), as in its goldens under tests/fixtures/cloudspec/.
 member_digest() { printf 'sha256:%s' "$(jq -S -c -j ".$1" "$2" | sha256sum | cut -d' ' -f1)"; }
@@ -337,6 +356,12 @@ run "apply makes the granted secrets" 0 apply "$architecture" "$binding" && {
   has "apply makes the granted secrets" "CreateTrustDomain: created" "$out"
   has "apply makes the granted secrets" "secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A" "$out"
   has "apply makes the granted secrets" "secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B" "$out"
+  # story secret-set-key: each grant's line names the key it asks for and the command that enters
+  # a value under it; a grant with no key (a submission of an older pin) asks for the key value.
+  has "apply names the key each grant asks for" \
+    "secret model-credential-a: the submission grants it to gateway as MODEL_CREDENTIAL_A, key MODEL_CREDENTIAL_A; enter its value with tools/local-weft.sh secret model-credential-a MODEL_CREDENTIAL_A" "$out"
+  has "apply names the key each grant asks for" \
+    "secret model-credential-b: the submission grants it to gateway as MODEL_CREDENTIAL_B, key value; enter its value with tools/local-weft.sh secret model-credential-b value" "$out"
   has "apply makes the granted secrets" "not submitted again" "$out"
   has "apply makes the granted secrets" "part gateway: started" "$out"
   # The credentials members of the providers file, added to the pool's members file; no grant of
@@ -463,7 +488,7 @@ run "an apply with a pod named" 0 apply "$architecture" "$binding" && {
 }
 pod_grants=$(jq -c -S '[.architecture.parts.gateway.grants[] | select(.target | startswith("RUNPOD") or startswith("MODEL"))]' \
   "$state/apply/model-gateway-host.submission.json" 2> /dev/null)
-[ "$pod_grants" = '[{"mode":"EnvVar","pin":"Latest","secret":"model-credential-a","target":"MODEL_CREDENTIAL_A"},{"mode":"EnvVar","pin":"Latest","secret":"model-credential-b","target":"MODEL_CREDENTIAL_B"},{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"}]' ] ||
+[ "$pod_grants" = '[{"key":"MODEL_CREDENTIAL_A","mode":"EnvVar","pin":"Latest","secret":"model-credential-a","target":"MODEL_CREDENTIAL_A"},{"mode":"EnvVar","pin":"Latest","secret":"model-credential-b","target":"MODEL_CREDENTIAL_B"},{"mode":"EnvVar","pin":"Latest","secret":"runpod-api-key","target":"RUNPOD_API_KEY"}]' ] ||
   { echo "FAIL: an apply with a pod named: the gateway's grants are $pod_grants"; fail=1; }
 for command in CreateSecret:1 GrantSecret:0 PlanFromSource:1; do
   got=$(sent "${command%:*}")
