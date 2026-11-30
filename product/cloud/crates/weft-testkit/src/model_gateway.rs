@@ -63,7 +63,10 @@
 //! `pod_resumed` also names `providers_digest`, the digest of the providers file the request was
 //! routed by. The Runpod key is the gateway's variable of the provider's `secret`
 //! ([`variable_of`]). Without `scale_down`, or with `enabled: false`, the gateway never calls
-//! Runpod. It never creates or removes a pod.
+//! Runpod. It never creates or removes a pod. A build with debug assertions, the one the tests
+//! run, takes a shorter second for `idle_seconds` and `resume_seconds` and a shorter
+//! [`POD_TICK`] from its environment when they are set ([`Pacing`],
+//! `story:test-step-timer-waits`); a release build never reads them.
 //!
 //! The gateway follows `--providers` while it runs (`story:gateway-reloads-pods`, [`Followed`]):
 //! it reads the file again before each request and every [`POD_TICK`], and changed bytes take
@@ -224,6 +227,8 @@ pub struct Followed {
     last: Mutex<Option<Result<Vec<u8>, String>>>,
     /// The routes of the last bytes taken.
     routes: Mutex<Arc<Routes>>,
+    /// The clock of the pods' scale-down and of the following thread.
+    pacing: Pacing,
 }
 
 /// The SHA-256 of `bytes`, in lower-case hex.
@@ -248,16 +253,18 @@ impl Followed {
                 digest: "-".to_owned(),
                 ..Routes::default()
             })),
+            pacing: Pacing::default(),
         }
     }
 
-    /// The providers file at `path`, read now (one log line `providers_read`).
+    /// The providers file at `path`, read now (one log line `providers_read`), its pods paced by
+    /// `pacing`.
     ///
     /// # Errors
     ///
     /// A file that does not read, or one the control host's parser refuses
     /// ([`providers_file::parse`]).
-    pub fn open(path: &str) -> io::Result<Self> {
+    pub fn open(path: &str, pacing: Pacing) -> io::Result<Self> {
         let bytes = std::fs::read(path)
             .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
         let read = providers_file::parse(path, &bytes)?;
@@ -265,13 +272,14 @@ impl Followed {
         eprintln!("providers_read digest={digest}");
         let routes = Routes {
             providers: provider_routes(&read),
-            pods: pod_routes(&read, &BTreeMap::new()),
+            pods: pod_routes(&read, &BTreeMap::new(), pacing),
             digest,
         };
         Ok(Self {
             path: Some(path.to_owned()),
             last: Mutex::new(Some(Ok(bytes))),
             routes: Mutex::new(Arc::new(routes)),
+            pacing,
         })
     }
 
@@ -311,7 +319,7 @@ impl Followed {
             }
         };
         let mut routes = locked(&self.routes);
-        let pods = pod_routes(&read, &routes.pods);
+        let pods = pod_routes(&read, &routes.pods, self.pacing);
         for (model, route) in &routes.pods {
             if !pods.values().any(|kept| kept.pod.id == route.pod.id) {
                 eprintln!("pod_route_dropped pod={} model={model}", route.pod.id);
@@ -1088,6 +1096,87 @@ fn chat_completion(
 
 /// How often the gateway checks its pods for idle time.
 const POD_TICK: Duration = Duration::from_millis(200);
+
+/// The variable a test build of the gateway reads the length of one of `idle_seconds` and
+/// `resume_seconds` from, in whole milliseconds ([`Pacing::test_timers`]); a release build never
+/// reads it.
+pub const SECOND_VARIABLE: &str = "WEFT_GATEWAY_TEST_SECOND_MS";
+
+/// The variable a test build of the gateway reads its [`POD_TICK`] from, in whole milliseconds
+/// ([`Pacing::test_timers`]); a release build never reads it.
+pub const POD_TICK_VARIABLE: &str = "WEFT_GATEWAY_TEST_POD_TICK_MS";
+
+/// The gateway's clock of scale-down (`story:test-step-timer-waits`): how long one of a
+/// provider's `idle_seconds` and `resume_seconds` lasts, and how often the one following thread
+/// reads the providers file again and checks the pods ([`start_following`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pacing {
+    /// One of `idle_seconds` and `resume_seconds`: a second.
+    pub second: Duration,
+    /// The pause between two runs of the following thread: [`POD_TICK`].
+    pub tick: Duration,
+}
+
+impl Default for Pacing {
+    fn default() -> Self {
+        Self {
+            second: Duration::from_secs(1),
+            tick: POD_TICK,
+        }
+    }
+}
+
+impl Pacing {
+    /// This pacing with the test timers `lookup` names: the second from [`SECOND_VARIABLE`] and
+    /// the tick from [`POD_TICK_VARIABLE`], each in whole milliseconds above 0; a timer `lookup`
+    /// does not name keeps its value. [`run`] calls it with its environment only in a build with
+    /// debug assertions, the build of the tests, so a release build keeps the product's.
+    ///
+    /// # Errors
+    ///
+    /// A named value that is not a positive whole number of milliseconds.
+    pub fn test_timers(mut self, lookup: impl Fn(&str) -> Option<String>) -> io::Result<Self> {
+        let millis = |name: &str| -> io::Result<Option<Duration>> {
+            lookup(name)
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|ms| *ms > 0)
+                        .map(Duration::from_millis)
+                        .ok_or_else(|| {
+                            usage(&format!(
+                                "{name}={value:?} is not a positive whole number of milliseconds"
+                            ))
+                        })
+                })
+                .transpose()
+        };
+        if let Some(second) = millis(SECOND_VARIABLE)? {
+            self.second = second;
+        }
+        if let Some(tick) = millis(POD_TICK_VARIABLE)? {
+            self.tick = tick;
+        }
+        Ok(self)
+    }
+
+    /// `count` of [`Pacing::second`]: `count` seconds at the product's pacing.
+    fn seconds(&self, count: u64) -> Duration {
+        if self.second == Duration::from_secs(1) {
+            return Duration::from_secs(count);
+        }
+        u32::try_from(count)
+            .ok()
+            .and_then(|count| self.second.checked_mul(count))
+            .unwrap_or_else(|| Duration::from_secs(count))
+    }
+
+    /// `elapsed` in whole [`Pacing::second`]s: its whole seconds at the product's pacing.
+    fn whole(&self, elapsed: Duration) -> u128 {
+        elapsed.as_millis() / self.second.as_millis().max(1)
+    }
+}
 /// How long one call of Runpod's API may take.
 const RUNPOD_LIMIT: Duration = Duration::from_secs(30);
 /// The pause between two checks whether a resumed pod answers.
@@ -1137,6 +1226,8 @@ pub struct PodRoute {
     key: Option<(String, String)>,
     /// The idle time and the resume wait; `None` when the pod is never stopped or resumed.
     scale_down: Option<(Duration, Duration)>,
+    /// The clock its idle seconds are counted and logged in.
+    pacing: Pacing,
     /// Whether the scale-down thread read the pod's status ([`PodRoute::read_status`]) yet.
     status_read: AtomicBool,
     state: Mutex<PodState>,
@@ -1160,10 +1251,12 @@ impl fmt::Debug for PodRoute {
 /// `settings.pods`, by its model, with the provider's `scale_down` when it is enabled. A model a
 /// pod of an earlier provider serves keeps that pod. A route of `previous` (the routes of the last
 /// read) for the same model whose pod, endpoint, Runpod endpoint, keys and `scale_down` are the
-/// same is kept, with its state; any other route starts as at the gateway's start.
+/// same is kept, with its state; any other route starts as at the gateway's start. `idle_seconds`
+/// and `resume_seconds` count [`Pacing::second`]s of `pacing`.
 pub fn pod_routes(
     providers: &[providers_file::Provider],
     previous: &BTreeMap<String, Arc<PodRoute>>,
+    pacing: Pacing,
 ) -> BTreeMap<String, Arc<PodRoute>> {
     let mut routes = BTreeMap::new();
     for provider in providers
@@ -1173,7 +1266,7 @@ pub fn pod_routes(
         let scale_down = provider
             .scale_down
             .active()
-            .map(|(idle, resume)| (Duration::from_secs(idle), Duration::from_secs(resume)));
+            .map(|(idle, resume)| (pacing.seconds(idle), pacing.seconds(resume)));
         for pod in &provider.pods {
             if routes.contains_key(&pod.model) {
                 continue;
@@ -1193,6 +1286,7 @@ pub fn pod_routes(
                     .as_deref()
                     .map(|secret| (secret.to_owned(), variable_of(secret))),
                 scale_down,
+                pacing,
                 status_read: AtomicBool::new(false),
                 state: Mutex::new(PodState {
                     phase: Phase::Running,
@@ -1235,7 +1329,7 @@ pub fn start_following(followed: Arc<Followed>) {
             }
         }
         drop(routes);
-        std::thread::sleep(POD_TICK);
+        std::thread::sleep(followed.pacing.tick);
     });
 }
 
@@ -1417,7 +1511,7 @@ impl PodRoute {
                 state.phase = Phase::Stopped;
                 eprintln!(
                     "pod_stopped pod={id} model={model} reason=idle idle_seconds={}",
-                    idle.as_secs()
+                    self.pacing.whole(idle)
                 );
             }
             Err(detail) => {
@@ -1483,7 +1577,7 @@ impl PodRoute {
                     }
                     eprintln!(
                         "pod_resumed pod={id} model={model} reason=request idle_seconds={} providers_digest={digest}",
-                        idle.as_secs()
+                        self.pacing.whole(idle)
                     );
                     break;
                 }
@@ -1971,8 +2065,17 @@ fn end_session(
 /// # Errors
 ///
 /// Arguments that do not read (`--local-models` without `--local` among them), a providers file
-/// that does not read at start, or an address that does not bind.
+/// that does not read at start, an address that does not bind, or, in a build with debug
+/// assertions, a test timer of the environment that does not read ([`Pacing::test_timers`]).
 pub fn run(args: &[String]) -> io::Result<()> {
+    // The build of the tests (debug assertions) takes the clock of its pods from its environment
+    // when the harness names it (story:test-step-timer-waits); a release build keeps the
+    // product's.
+    let pacing = if cfg!(debug_assertions) {
+        Pacing::default().test_timers(|name| std::env::var(name).ok())?
+    } else {
+        Pacing::default()
+    };
     let mut listen = None;
     let mut pool = None;
     let mut provider = None;
@@ -1993,7 +2096,7 @@ pub fn run(args: &[String]) -> io::Result<()> {
             "--listen" => listen = Some(value()?),
             "--pool" => pool = Some(value()?),
             "--provider" => provider = Some(value()?),
-            "--providers" => routes = Some(Followed::open(&value()?)?),
+            "--providers" => routes = Some(Followed::open(&value()?, pacing)?),
             "--local" => local = Some(value()?),
             "--local-models" => local_models.extend(parse_local_models(&value()?)?),
             "--max-input-bytes" => {

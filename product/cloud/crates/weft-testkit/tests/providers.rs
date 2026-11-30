@@ -458,7 +458,8 @@ fn a_reload_applies_changed_bytes_and_reports_each_refusal_once() {
 
 // The control host binary (the test build), started with `--providers <file>`.
 
-/// The test build of `weft` with `args`, on a state file in `dir`; killed on drop.
+/// The test build of `weft` with `args`, on a state file in `dir`, reading its providers file
+/// every [`weft_testkit::PROVIDER_RELOAD_MS`]; killed on drop.
 struct Host {
     child: Child,
     address: SocketAddr,
@@ -470,6 +471,8 @@ impl Host {
             .arg("--state")
             .arg(dir.path().join("state.db"))
             .args(["--placement", weft_testkit::PLACEMENT, "--port", "0"])
+            .arg("--provider-reload-ms")
+            .arg(weft_testkit::PROVIDER_RELOAD_MS.to_string())
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

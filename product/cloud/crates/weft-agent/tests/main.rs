@@ -460,9 +460,13 @@ mod join {
         assert_eq!(arrivals.lock().expect("the arrivals lock").len(), 1);
     }
 
-    /// A `hello` whose connection is lost, unanswered, is sent again after the redial delay of
-    /// the protocol model (3000 ms; `lose-transport-dialing`, `redial`), and no line is reported
-    /// for it.
+    /// A `hello` whose connection is lost, unanswered, is sent again after the redial delay, and
+    /// no line is reported for it. The product's delay is the protocol model's 3000 ms
+    /// (`lose-transport-dialing`, `redial`; [`weft_agent::agent::REDIAL`], pinned by
+    /// `join_adversary::the_test_timers_replace_the_pass_and_the_redial_delay_only_when_named`);
+    /// the agent of the tests waits the lower delay the harness gives it
+    /// ([`weft_testkit::node_agent::REDIAL_MS`]), so the second `hello` comes after that delay
+    /// and before the protocol's.
     #[test]
     fn a_hello_whose_connection_is_lost_is_sent_again_after_the_redial_delay() {
         let (control, arrivals, _) =
@@ -476,9 +480,14 @@ mod join {
         let arrivals = arrivals.lock().expect("the arrivals lock").clone();
         assert_eq!(arrivals.len(), 2, "{arrivals:?}");
         let gap = arrivals[1] - arrivals[0];
+        let lowered = Duration::from_millis(weft_testkit::node_agent::REDIAL_MS);
         assert!(
-            gap >= Duration::from_millis(3000),
-            "the hello after the lost connection came {gap:?} later, before the redial delay"
+            gap >= lowered,
+            "the hello after the lost connection came {gap:?} later, before the redial delay {lowered:?}"
+        );
+        assert!(
+            gap < weft_agent::agent::REDIAL,
+            "the hello after the lost connection came {gap:?} later: the agent waited the protocol's delay, not the harness's {lowered:?}"
         );
     }
 }
@@ -519,6 +528,74 @@ mod join_adversary {
             Some(std::path::Path::new("/sys/fs/cgroup/daemon-root"))
         );
         assert!(weft_agent::agent::USAGE.contains("--host-processes"));
+    }
+
+    /// `story:test-step-timer-waits`: the parsed options carry the product's pass (500 ms) and
+    /// redial delay (the protocol model's 3000 ms); the test timers
+    /// ([`Options::test_timers`], which a build with debug assertions reads from its
+    /// environment) replace them only when named, in whole milliseconds, and refuse any other
+    /// value. The usage line names neither.
+    #[test]
+    fn the_test_timers_replace_the_pass_and_the_redial_delay_only_when_named() {
+        use std::time::Duration;
+        use weft_agent::agent::{PASS_VARIABLE, REDIAL_VARIABLE};
+
+        let options = Options::parse(
+            [
+                "--control",
+                "http://127.0.0.1:1",
+                "--node-id",
+                "n",
+                "--join-token",
+                "t",
+                "--substrate",
+                "s",
+                "--report",
+                "r",
+            ]
+            .map(str::to_owned),
+        )
+        .expect("the arguments parse");
+        assert_eq!(options.pass, Duration::from_millis(500));
+        assert_eq!(options.redial, Duration::from_millis(3000));
+        assert_eq!(weft_agent::agent::REDIAL, Duration::from_millis(3000));
+
+        let unnamed = options
+            .clone()
+            .test_timers(|_| None)
+            .expect("no timer is named");
+        assert_eq!(
+            (unnamed.pass, unnamed.redial),
+            (options.pass, options.redial)
+        );
+
+        let named = options
+            .clone()
+            .test_timers(|name| match name {
+                PASS_VARIABLE => Some("20".to_owned()),
+                REDIAL_VARIABLE => Some("300".to_owned()),
+                _ => None,
+            })
+            .expect("both timers are whole milliseconds");
+        assert_eq!(named.pass, Duration::from_millis(20));
+        assert_eq!(named.redial, Duration::from_millis(300));
+
+        for bad in ["", "3s", "-1", "0.5"] {
+            let refused = options
+                .clone()
+                .test_timers(|name| (name == REDIAL_VARIABLE).then(|| bad.to_owned()));
+            assert!(refused.is_err(), "{REDIAL_VARIABLE}={bad:?} was taken");
+        }
+        let usage = weft_agent::agent::USAGE;
+        assert!(!usage.contains(PASS_VARIABLE) && !usage.contains(REDIAL_VARIABLE));
+        assert_eq!(
+            (PASS_VARIABLE, REDIAL_VARIABLE),
+            (
+                weft_testkit::node_agent::PASS_VARIABLE,
+                weft_testkit::node_agent::REDIAL_VARIABLE
+            ),
+            "the harness names other variables than the agent reads"
+        );
     }
 
     /// The usage line names the control URL `http://<host>:<port>`. Where `localhost` resolves

@@ -13,6 +13,10 @@
 //! run as its host processes (`weft_platform::local::workloads::HostWorkloads`, as the daemon's
 //! user, read once from its socket); without either, the agent runs exec-only. Exit 2 on bad
 //! arguments, 1 on a failure.
+//!
+//! A build with debug assertions, the one the tests run, also reads its pass and its redial delay
+//! from `WEFT_AGENT_TEST_PASS_MS` and `WEFT_AGENT_TEST_REDIAL_MS` when they are set
+//! ([`Options::test_timers`]); a release build never reads them.
 
 use std::process::ExitCode;
 
@@ -50,6 +54,20 @@ fn main() -> ExitCode {
             eprintln!("weft-agent: {error}\n{}", agent::USAGE);
             return ExitCode::from(2);
         }
+    };
+    // The build of the tests (debug assertions) takes its pass and redial delay from its
+    // environment when the harness names them (story:test-step-timer-waits); a release build
+    // keeps the product's.
+    let options = if cfg!(debug_assertions) {
+        match options.test_timers(|name| std::env::var(name).ok()) {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("weft-agent: {error}");
+                return ExitCode::from(2);
+            }
+        }
+    } else {
+        options
     };
     let local = match Confine::connect(&options.substrate) {
         Ok(local) => local,

@@ -212,7 +212,17 @@ none is written before the specification of what it implements.
   run held to one thread, not a slow test. The control hosts of the tests tick every
   `weft_testkit::TICK_MS` (50 ms, the binary's default is 200 ms) and an in-process node agent
   passes every 20 ms (`weft_agent::agent::Options::pass`); a case that needs the binary's timing
-  names `--tick-ms` itself.
+  names `--tick-ms` itself. The other product timers the tests wait on are lowered by the harness
+  in the test build only, with the product default unchanged (story test-step-timer-waits): the
+  control host's providers reload (`--provider-reload-ms`, taken only with feature
+  `test-callers`; `weft_testkit::PROVIDER_RELOAD_MS`), the `weft-agent` binary's pass and redial
+  delay (`WEFT_AGENT_TEST_PASS_MS`, `WEFT_AGENT_TEST_REDIAL_MS`, read only with debug assertions;
+  `weft_testkit::node_agent`), and the model gateway's second of `idle_seconds` and
+  `resume_seconds` and its pod tick (`WEFT_GATEWAY_TEST_SECOND_MS`,
+  `WEFT_GATEWAY_TEST_POD_TICK_MS`, same rule). A case that waits on a product value no harness
+  can lower (substrate's least lease of 1 s, a workload's least delay or period of 1 s) says so
+  in its comment. The substrate daemon of the tests keeps its state file on the tmpfs beside its
+  socket: substrate commits with `synchronous=FULL`.
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks
