@@ -343,6 +343,15 @@ entities:
       # among them; absent on a link that names the port by number.
       - name: to_port
         type: Optional<String>
+      # story:contract-port-addresses: the out port of the caller the link carries (a `use`,
+      # `usage` or `need` port by its name). A port's address is the target's internal name on
+      # the formation's private network and the port's number (its `published` number, else its
+      # `tcp`; on an ESS system the port its runtime serves); a target gives the caller that
+      # address under a name made of this field (docs/layers/composition.md § Addresses of
+      # contract ports).
+      - name: from_port
+        type: Optional<String>
+        summary: The out port of the caller the link carries; the caller gets the address of the target's port under a name made of it. Absent on a row stored before the field and on a link that names no out port, read as no out port, so the caller is given no address.
       # story:data-links: absent on a link that moves no data set.
       - name: data
         type: Optional<weft.architecture.DataDirection>
@@ -796,6 +805,7 @@ events:
       - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
       - {name: port, type: Optional<weft.edge.Port>}
       - {name: to_port, type: Optional<String>}
+      - {name: from_port, type: Optional<String>}
   # weft@6798e7d:ess/4-applications/formations.yaml:638
   - name: weft.architecture.LinkRemoved
     fields:
@@ -1625,6 +1635,8 @@ commands:
       - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
       - {name: port, type: Optional<weft.edge.Port>}
       - {name: to_port, type: Optional<String>}
+      # story:contract-port-addresses: the out port of the caller (see Link.from_port).
+      - {name: from_port, type: Optional<String>}
       - {name: data, type: Optional<weft.architecture.DataDirection>}
       # story:journeys-single-point-of-failure (see Link.criticality).
       - {name: criticality, type: Optional<weft.architecture.LinkCriticality>}
@@ -1697,6 +1709,7 @@ commands:
           protocol: input.protocol
           port: input.port
           to_port: input.to_port
+          from_port: input.from_port
           data: input.data
           criticality: input.criticality
           on_failure: input.on_failure
@@ -1711,6 +1724,7 @@ commands:
             protocol: input.protocol
             port: input.port
             to_port: input.to_port
+            from_port: input.from_port
 
   # Section 3, `Link`: "Components without a link cannot reach each other": removing the link
   # takes the reach away.
@@ -2939,6 +2953,7 @@ views:
       - {name: protocol, type: Optional<weft.architecture.LinkProtocol>}
       - {name: port, type: Optional<weft.edge.Port>}
       - {name: to_port, type: Optional<String>}
+      - {name: from_port, type: Optional<String>}
 
   # Reachability of a component, inside (section 3, `Link` and `InternalName`): every component that
   # may call it, on which protocol and port. No row, no reach.

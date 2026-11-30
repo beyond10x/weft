@@ -7,7 +7,7 @@ use weft_cloudspec::digest;
 use crate::{fixtures, root, scratch};
 
 /// The commit of cloudspec the goldens are taken from.
-const COMMIT: &str = "8d47f020bae584f446e989fba0661da7a2401ba7";
+const COMMIT: &str = "af65fd218fdc799fee04a51d31f2ac10393ce82c";
 
 /// The lock of `dir`: its commit, and `(sha256 hex, file)` per golden in the lock's order.
 fn lock(dir: &Path) -> (String, Vec<(String, String)>) {
@@ -118,7 +118,7 @@ fn each_golden_matches_its_lock_line() {
     let (_, files) = lock(&fixtures());
     let expected = [
         "cce9243d7595e1aa31adb9d5a99315aaf9aa1f19fedbc962f59649c24c3fe33f",
-        "afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25",
+        "0bef057ea7b15db7b85700e1eb6d023e5ee1b776fda3a7b89d6a4b763f2923dc",
         "79e3bb1fb4f70ff01c9495a4307a083aa1d1f24905460128d615867a61f3f4ed",
         "040ac92b744ba15587e10ba9eb0891b7dc76e358747427ec3654a433e80d632a",
         "a062e78e5d4896c08329e7d714b960a7f566b9a994a95a0921ac97d48ff5d821",

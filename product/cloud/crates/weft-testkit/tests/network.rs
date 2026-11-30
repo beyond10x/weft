@@ -383,6 +383,7 @@ fn planning_one_port(instance_id: &str, node_id: &str) -> Row {
         udp: None,
         tcp_udp: None,
         udp_range: None,
+        from: None,
     }]);
     Row::Instance(instance)
 }

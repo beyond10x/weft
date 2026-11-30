@@ -109,7 +109,7 @@ fn workstation_is_accepted_with_its_split_binding() {
     assert_eq!(unbound, ["parts.gateway.needs[0]"]);
     assert_eq!(
         s.source_digest(),
-        "sha256:afe0af2760357b628fd09dbb8266153e1c0044e6c360e382ec19578e78cd6f25"
+        "sha256:0bef057ea7b15db7b85700e1eb6d023e5ee1b776fda3a7b89d6a4b763f2923dc"
     );
 }
 

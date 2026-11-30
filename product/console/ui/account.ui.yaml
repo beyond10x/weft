@@ -932,7 +932,9 @@ pages:
         component: form
         title: New secret version
         does: weft.secrets.AddSecretVersion
-        fields: [{field: value, as: secret, help: {text: Sent once to the secret backend; weft never shows it again.}}]
+        fields:
+          - {field: keys, label: Key, as: tags, help: {text: "The key of the value; value for a secret of one value."}}
+          - {field: values, label: Value, as: secret, help: {text: Sent once to the secret backend; weft never shows it again.}}
         submit: {label: Add version}
       grant:
         kind: drawer
@@ -941,6 +943,7 @@ pages:
         does: weft.secrets.GrantSecret
         fields:
           - {field: identity, label: Workload identity}
+          - {field: key, help: {text: "The key of the secret it delivers; value for a secret of one value."}}
           - {field: mode, as: choice, choice: {component: choice, options: weft.secrets.DeliveryMode, style: segmented}}
           - {field: target, help: {text: A file path or an environment variable name.}}
           - {field: pin, as: choice, choice: {component: choice, options: weft.secrets.VersionPin, style: segmented}}

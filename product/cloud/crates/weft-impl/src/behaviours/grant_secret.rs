@@ -1,9 +1,12 @@
 //! `weft.secrets.GrantSecret` (`ess/cloud/6-platform/secrets.yaml`,
 //! `story:ports-cloud-secret-store-local`), in declaration order: the two pin guards, the target
-//! rules of a file and of a variable, `not-callers-scope`, `no-such-secret`, `no-such-version`,
+//! rules of a file and of a variable, `key-not-admitted` (the rule of `weft.secrets.SecretKey`,
+//! cloudspec e3d24e0), `not-callers-scope`, `no-such-secret`, `no-such-version`,
 //! `secret-of-other-scope`, `secret-deleted`, `grantee-not-platform-part` (a `Platform` secret only to a
 //! `Defined` workload of the platform's marked scope, cloudspec 7cc0c24), `version-of-other-secret`, `version-disabled`,
-//! `target-taken`; `identity-outside-scope` decided here: the identity's first segment is the
+//! `key-not-in-pinned` (the pinned version holds no value under the key), `key-not-in-latest` (a
+//! grant following `Latest`: the newest version by `created_at` holds none; a secret with no
+//! version refuses no key), `target-taken`; `identity-outside-scope` decided here: the identity's first segment is the
 //! secret's scope, and a formation or environment secret's path is a whole-segment prefix of the
 //! identity; `granted` otherwise.
 
@@ -15,14 +18,14 @@ use weft_types::primitives::Uuid;
 use weft_types::secrets::obligations::GrantSecretBehavior;
 use weft_types::secrets::{
     DeliveryMode, GrantSecret, GrantSecretOutcome, GranteeNotPlatformPart, IdentityOutsideScope,
-    NoSuchSecret, NoSuchVersion, PinMismatch, SecretGrantData, SecretGrantSnapshot,
-    SecretGrantState, SecretGranted, SecretScope, SecretState, SecretVersionState,
-    TargetNotAdmitted, TargetTaken, VersionDisabled, VersionPin,
+    KeyNotAdmitted, KeyNotInVersion, NoSuchSecret, NoSuchVersion, PinMismatch, SecretGrantData,
+    SecretGrantSnapshot, SecretGrantState, SecretGranted, SecretKey, SecretScope, SecretState,
+    SecretVersionState, TargetNotAdmitted, TargetTaken, VersionDisabled, VersionPin,
 };
-use weft_types::shared::{ScopeId, SecretGrantId, WorkloadIdentity};
+use weft_types::shared::{ScopeId, SecretGrantId, SecretId, WorkloadIdentity};
 use weft_types::workloads::WorkloadState;
 
-use crate::context::mint;
+use crate::context::{instant, mint};
 use crate::Ports;
 
 /// Whether `target` breaks the rule of a file target.
@@ -44,6 +47,34 @@ pub(crate) fn variable_not_admitted(target: &str) -> bool {
     target.is_empty()
         || target.contains(['/', '.', '-'])
         || target.starts_with(|first: char| first.is_ascii_digit())
+}
+
+/// Whether `key` breaks the rule of a key (`weft.secrets.SecretKey`, `key-not-admitted`): no
+/// character, more than 253, `.` or `..`, or a character outside the type's alphabet.
+pub(crate) fn key_not_admitted(key: &SecretKey) -> bool {
+    let count = key.0.chars().count();
+    !(1..=253).contains(&count)
+        || key.0 == "."
+        || key.0 == ".."
+        || key.broken_constraint().is_some()
+}
+
+/// Whether a newest version of `secret_id` (one no version of the secret was created after)
+/// holds no value under `key` (`key-not-in-latest`); `false` for a secret with no version.
+pub(crate) fn latest_lacks(ports: &Ports, secret_id: &SecretId, key: &SecretKey) -> bool {
+    let versions: Vec<_> = SecretVersionStorage::list(ports)
+        .into_iter()
+        .filter(|version| version.data.secret_id == *secret_id)
+        .collect();
+    versions.iter().any(|version| {
+        let created = instant(&version.data.created_at);
+        let newer = versions.iter().any(|other| {
+            instant(&other.data.created_at)
+                .zip(created)
+                .is_some_and(|(other, this)| other > this)
+        });
+        !newer && !version.data.keys.contains(key)
+    })
 }
 
 /// Whether `identity` is a part of the platform (`grantee-not-platform-part`, cloudspec 7cc0c24,
@@ -70,10 +101,10 @@ impl GrantSecretBehavior for Ports {
     fn grant_secret(&mut self, input: GrantSecret) -> Result<GrantSecretOutcome, UnmetObligation> {
         match (input.pin, input.pinned_version_id.is_some()) {
             (VersionPin::Pinned, false) => {
-                return Ok(GrantSecretOutcome::PinnedWithoutVersion { error: PinMismatch })
+                return Ok(GrantSecretOutcome::PinnedWithoutVersion { error: PinMismatch });
             }
             (VersionPin::Latest, true) => {
-                return Ok(GrantSecretOutcome::LatestWithVersion { error: PinMismatch })
+                return Ok(GrantSecretOutcome::LatestWithVersion { error: PinMismatch });
             }
             _ => {}
         }
@@ -86,6 +117,11 @@ impl GrantSecretBehavior for Ports {
         if input.mode == DeliveryMode::EnvVar && variable_not_admitted(target) {
             return Ok(GrantSecretOutcome::VariableTargetNotAdmitted {
                 error: TargetNotAdmitted,
+            });
+        }
+        if key_not_admitted(&input.key) {
+            return Ok(GrantSecretOutcome::KeyNotAdmitted {
+                error: KeyNotAdmitted,
             });
         }
         if Context::caller_scope_id(self).as_ref() != Some(&input.scope_id) {
@@ -104,7 +140,7 @@ impl GrantSecretBehavior for Ports {
                 None => {
                     return Ok(GrantSecretOutcome::NoSuchVersion {
                         error: NoSuchVersion,
-                    })
+                    });
                 }
             },
             None => None,
@@ -137,6 +173,16 @@ impl GrantSecretBehavior for Ports {
                     error: VersionDisabled,
                 });
             }
+            if !version.data.keys.contains(&input.key) {
+                return Ok(GrantSecretOutcome::KeyNotInPinned {
+                    error: KeyNotInVersion,
+                });
+            }
+        }
+        if input.pin == VersionPin::Latest && latest_lacks(self, &input.secret_id, &input.key) {
+            return Ok(GrantSecretOutcome::KeyNotInLatest {
+                error: KeyNotInVersion,
+            });
         }
         if SecretGrantStorage::list(self).iter().any(|row| {
             row.data.identity == input.identity
@@ -165,6 +211,7 @@ impl GrantSecretBehavior for Ports {
                 data: SecretGrantData {
                     grant_id: grant_id.clone(),
                     secret_id: input.secret_id.clone(),
+                    key: input.key.clone(),
                     identity: input.identity.clone(),
                     mode: input.mode,
                     target: input.target,

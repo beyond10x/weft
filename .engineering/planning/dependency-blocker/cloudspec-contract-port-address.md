@@ -2,11 +2,13 @@
 format: aep.planning-md/3
 id: dependency-blocker:cloudspec-contract-port-address
 kind: dependency-blocker
-status: open
+status: cleared
 title: cloudspec does not declare the address of a contract port of a container workload, nor how a linked caller reaches it
 relations:
 - blocks: story:container-network-spec
-revision: 2
+revision: 3
+transitions:
+- {from: "open", to: "cleared", at: "2026-11-30T08:32:06Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
 ---
 # cloudspec does not declare how a contract port of a container workload is reached
 

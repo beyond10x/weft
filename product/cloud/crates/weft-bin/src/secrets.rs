@@ -390,7 +390,8 @@ const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 /// that name, of kind `Platform` when the `Scopes` view marks the scope as the platform's (cloudspec
 /// 7cc0c24, `story:platform-secret`: a provider's token or a model credential), else of kind
 /// `Scope`; sends `weft.secrets.AddSecretVersion` as `weft.actors.AccountAdmin` of
-/// the scope. Answers the line to print: `secret <name> version <version_id>`.
+/// the scope, the value under the one key `value`. Answers the line to print:
+/// `secret <name> version <version_id>`.
 ///
 /// # Errors
 ///
@@ -462,10 +463,12 @@ pub fn cli(args: &[String]) -> Result<String, String> {
             published(&created, "secret_id")
         }
     };
+    // A secret of one value holds it under the key `value` (cloudspec e3d24e0, D-sec1 = B).
     let body = json!({
         "secret_id": secret_id,
         "scope_id": scope,
-        "value": value.reveal_for_delivery(),
+        "keys": ["value"],
+        "values": [value.reveal_for_delivery()],
     });
     let added = client.command("AddSecretVersion", &body)?;
     Ok(format!(
