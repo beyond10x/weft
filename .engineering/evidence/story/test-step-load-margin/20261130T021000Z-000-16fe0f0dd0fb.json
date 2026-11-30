@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T02:10:00Z",
+  "actor": "human:operator",
+  "artifact": "story:test-step-load-margin",
+  "kind": "story",
+  "revision": 6,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "beyond10x rule Tests stay fast: a step over the budget is a defect fixed before the next feature; the operator kept the 120 s limit"
+  }
+}

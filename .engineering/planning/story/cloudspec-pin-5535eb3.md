@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-5535eb3
 kind: story
-status: active
+status: implemented
 title: 'weft vendors cloudspec''s blocks at 5535eb3: secrets name the provider that manages them'
 relations:
 - decomposes: epic:cloud-blocks
@@ -28,10 +28,11 @@ scope:
   path: vendor/
 - confidence: cited
   path: website/docs/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:12:08Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-29T22:12:09Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:32Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:gateway-reloads-pods
 kind: story
-status: active
+status: implemented
 title: The model gateway follows the providers file while it runs; a removed pod is never resumed
 relations:
 - decomposes: epic:model-gateway
@@ -19,10 +19,11 @@ scope:
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
   path: website/docs/run/providers.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T00:33:36Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-30T00:33:36Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T02:09:03Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
