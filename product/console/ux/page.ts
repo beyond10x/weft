@@ -34,13 +34,24 @@ export async function prepare(page: Page, viewport: Viewport, theme: Theme): Pro
   await page.emulateMedia({ colorScheme: theme.name, reducedMotion: 'reduce' });
 }
 
+/** Most time `settle` waits for the page to show its ready mark and none of its not-ready mark, in ms. */
+export const SETTLE_WITHIN = 10_000;
+
 /**
  * Waits until the page shows `ready` and no `notReady` (its reads answered) and three reads of
- * where it stands, 40 ms apart, agree (at most about 6 s).
+ * where it stands, 40 ms apart, agree (at most about 6 s). A page not ready within `within` ms
+ * (`SETTLE_WITHIN` unless given) throws, naming both marks: a reader that went on would measure a
+ * page whose reads had not answered.
  */
-export async function settle(page: Page, wait: { ready: string; notReady: string }): Promise<void> {
+export async function settle(page: Page, wait: { ready: string; notReady: string; within?: number }): Promise<void> {
+  const { ready, notReady, within = SETTLE_WITHIN } = wait;
   await page.waitForLoadState('load');
-  await page.waitForFunction(({ ready, notReady }) => !!document.querySelector(ready) && !document.querySelector(notReady), wait, { timeout: 10_000 }).catch(() => undefined);
+  await page.waitForFunction((w) => !!document.querySelector(w.ready) && !document.querySelector(w.notReady), { ready, notReady }, { timeout: within }).catch(async (error: unknown) => {
+    if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+    const shown = await page.evaluate((w) => ({ ready: !!document.querySelector(w.ready), notReady: !!document.querySelector(w.notReady) }), { ready, notReady }).catch(() => null);
+    const what = !shown ? 'unknown' : [shown.ready ? '' : `no ${ready}`, shown.notReady ? `still ${notReady}` : ''].filter(Boolean).join(', ') || 'ready only now';
+    throw new Error(`settle: ${page.url()} not ready after ${within / 1000} s (ready mark ${ready}, not-ready mark ${notReady}): ${what}`);
+  });
   // The reads run in the page, in one call: 40 ms apart, until three agree (at most 150).
   await inPage(page, `(async () => {
     const signature = ${signature.toString()};
