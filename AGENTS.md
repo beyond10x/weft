@@ -198,6 +198,9 @@ none is written before the specification of what it implements.
   uses: one slot per worker, one for the build, the server and the browser.
   `tools/check.d/46-docs-site-tokens.sh` fails when a documented `--tokens` differs from the
   workers plus one. CI has no slot: `pages.yml` runs the ux run with the config's 2 workers.
+- A red step of the local gate is investigated before any rerun: read its failing lines and name
+  the cause first (story screen-only-ratchet-flake: a docs-site ratchet failure that passed on a
+  rerun of the same tree hid a harness wait that ended on time instead of on the page's state).
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks
