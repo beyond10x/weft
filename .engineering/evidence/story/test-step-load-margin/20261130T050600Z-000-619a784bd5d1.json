@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T05:06:00Z",
+  "actor": "human:operator",
+  "artifact": "story:test-step-load-margin",
+  "kind": "story",
+  "revision": 7,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's D3, taken on default C 2026-11-30 06:06 CET and noted by the operator: the bar is the step ending under 60 s at an effective parallelism of 2 (summed 85.8 s, about 43 s at 2); the summed 60 s moves to story test-control-host-start"
+  }
+}
