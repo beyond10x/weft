@@ -6,7 +6,7 @@ status: draft
 title: 'runbook as a workload runtime: a runbook daemon placed by weft, serving canon protocol bundles checked and named by digest'
 relations:
 - serves: vision:weft
-revision: 1
+revision: 2
 ---
 ## Goal
 
@@ -65,7 +65,6 @@ canon protocol bundle deployable, diffable, etc". A draft, spec first, not in th
 6. What the daemon needs from its host: files, secrets, egress, the user it runs as and the
    isolation it requires (process, or container once epic container-runtime lands).
 
-## Needed from cloudspec
+## From cloudspec
 
-Whether `generate weft` needs a part kind for a runbook daemon and for a bundle (or a field on an
-existing kind), and the package kind it maps to.
+cloudspec answered 2026-11-30 (its draft story protocol-bundle-workload, built when weft is ready to serve it, after the container wave): model it like `ess_system`. A new workload kind (proposal `protocol`, shape daemon) with package `{kind: protocol_bundle, digest: sha256:...}`, a new `PackageKind` variant `ProtocolBundle` (not `Bundle`, a plain kind of the original sketch), and a layer-1 contract the part needs (proposal `protocol_runtime/1`: checks the bundle before running, refuses one that does not check, runs it as a daemon, reports state); the binding maps the need to the runtime. `generate weft` maps it to a weft package kind once weft serves it and refuses it by name until then. The format names no runtime or bundle product.
