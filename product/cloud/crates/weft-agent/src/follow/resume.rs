@@ -12,9 +12,10 @@
 //! [`Follower::resume`] reads, before the first pass, the `Starting`, `Running` and `Paused`
 //! instances of this node's `Active` assignments and asks the place about each:
 //!
-//! - an instance whose processes the `workloads` port runs (a process workload, a `Service`
-//!   replica): [`Workloads::observe`] of each process's key. A key the place holds no workload
-//!   under is `unknown-workload`, a workload that does not run (`exited`, `failed`, `stopped`,
+//! - an instance whose processes the `workloads` port runs (a process workload, an image workload,
+//!   a `Service` replica): [`Workloads::observe`] of each process's key, through the adapter of
+//!   the instance's isolation level (`story:node-workloads-by-isolation`; without one, `not-held`).
+//!   A key the place holds no workload under is `unknown-workload`, a workload that does not run (`exited`, `failed`, `stopped`,
 //!   `unknown`) is `workload-<state>`; one that runs (`starting`, `running`, `restarting`) leaves
 //!   the instance as it is, and so does a place that does not answer (nothing is reported that
 //!   was not observed);
@@ -124,8 +125,13 @@ impl Follower<'_> {
         if processes.is_empty() {
             return None;
         }
-        let through_workloads = supervise::is_process(run) || !instance["service_id"].is_null();
-        let Some(workloads) = self.workloads.filter(|_| through_workloads) else {
+        let through_workloads =
+            supervise::is_process(run) || super::is_image(run) || !instance["service_id"].is_null();
+        // story:node-workloads-by-isolation: the adapter of its level, the one that started it.
+        let Some(workloads) = self
+            .adapter(super::level_of(instance))
+            .filter(|_| through_workloads)
+        else {
             return Some("not-held".to_owned());
         };
         let assignment = instance["assignment_id"].as_str().unwrap_or_default();

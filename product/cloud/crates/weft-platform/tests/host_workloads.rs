@@ -322,7 +322,8 @@ fn a_refused_renewal_is_reported_as_an_end() {
 /// Acceptance 1: each field substrate's host processes cannot keep is refused `NotServed` by its
 /// name before anything runs, and the fake server records no start: a host user other than the
 /// daemon's, a privileged prestart step, a kill of the main process only (`Main`: substrate's
-/// stop ends the whole cgroup), and an isolation other than `None` (or none named). A grace over
+/// stop ends the whole cgroup), an isolation other than `None` (or none named), and an image
+/// (`story:node-workloads-by-isolation`: a host process runs none). A grace over
 /// substrate's 10 s and the kill `Mixed` are served (`story:host-stop-grace`): the adapter keeps
 /// the grace itself.
 #[test]
@@ -356,6 +357,12 @@ fn each_field_substrate_cannot_keep_is_refused_by_name_and_nothing_starts() {
             "isolation",
         ),
         (unnamed, "isolation"),
+        // story:node-workloads-by-isolation: a host process runs no image.
+        (
+            base.clone()
+                .image("sha256:4f1d6a3b0c2e5f7a9b8c1d0e3f2a4b6c8d7e9f0a1b3c5d4e6f8a7b9c0d2e1f3a"),
+            "image",
+        ),
     ];
     for (spec, field) in cases {
         assert_eq!(
