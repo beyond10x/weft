@@ -2,7 +2,9 @@
 //! confined process that runs to its end, N2 [`NodeFacts`], what the node observes about
 //! itself, and N3 [`Workloads`], long-lived supervised workloads, served for isolation `None` by
 //! [`crate::local::workloads::HostWorkloads`] on substrate's host processes, and in memory by the
-//! stub of [`crate::local::stub`]. All are synchronous: `weft-agent` is a
+//! stub of [`crate::local::stub`]; and N6 [`Images`], an artifact's bytes to a root filesystem,
+//! served for kind `Snippet` by [`crate::local::images::LocalImages`]
+//! (`story:ports-node-images-local`). All are synchronous: `weft-agent` is a
 //! blocking program, and an adapter that needs a runtime keeps its own.
 
 use std::collections::BTreeMap;
@@ -929,4 +931,104 @@ pub trait Workloads {
             operation: "signal".to_owned(),
         }))
     }
+}
+
+/// The package kind `Snippet` of `weft.artifacts.ArtifactKind`: code run as the command of an
+/// exec, in the empty workspace the place gives every exec.
+pub const SNIPPET: &str = "Snippet";
+
+/// The root filesystem an adapter of the `images` port prepared for one digest: a name the
+/// adapter gives it and reads back in [`Images::release`]. Keyed by digest: the same digest gets
+/// the same reference.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RootRef(pub String);
+
+/// The refusals of the `images` port (cloudspec's `docs/platform-ports.md` § 5 N6), keyed by
+/// digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageRefusal {
+    /// The bytes the place holds for the digest have another digest; the node records it with
+    /// `weft.workloads.RecordArtifactRejected`.
+    DigestMismatch { digest: String, found: String },
+    /// The adapter serves no artifact of this package kind (a variant name of
+    /// `weft.artifacts.ArtifactKind`); the node records it with
+    /// `weft.workloads.RecordArtifactRejected`.
+    KindNotServed { kind: String },
+    /// The place holds no bytes for the digest, or no root of that reference.
+    NotFound,
+    /// The place did not answer; the same request may succeed later.
+    Unavailable { detail: String },
+}
+
+impl ImageRefusal {
+    /// The refusal's name, as the port names it: what the node writes into the `reason` of
+    /// `weft.workloads.RecordArtifactRejected`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::DigestMismatch { .. } => "DigestMismatch",
+            Self::KindNotServed { .. } => "KindNotServed",
+            Self::NotFound => "NotFound",
+            Self::Unavailable { .. } => "Unavailable",
+        }
+    }
+
+    /// The refusal says the artifact can never start on this node: `DigestMismatch` and
+    /// `KindNotServed`. `NotFound` and `Unavailable` may change.
+    pub const fn rejects(&self) -> bool {
+        matches!(
+            self,
+            Self::DigestMismatch { .. } | Self::KindNotServed { .. }
+        )
+    }
+}
+
+impl fmt::Display for ImageRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DigestMismatch { digest, found } => {
+                write!(
+                    f,
+                    "DigestMismatch: the bytes of {digest} have the digest {found}"
+                )
+            }
+            Self::KindNotServed { kind } => write!(f, "KindNotServed: kind {kind}"),
+            Self::NotFound => f.write_str("NotFound"),
+            Self::Unavailable { detail } => write!(f, "Unavailable: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ImageRefusal {}
+
+/// N6 `images`: an artifact's bytes to a root filesystem. The bytes come from the cloud port
+/// `objects` (C5) and their digest is checked on the node. An adapter names the package kinds it
+/// serves and refuses any other `KindNotServed`. Every operation is keyed by digest: a repeat
+/// answers the first outcome.
+pub trait Images {
+    /// Prepares the root filesystem of the artifact `digest` (`sha256:<hex>`) of package kind
+    /// `kind` (a variant name of `weft.artifacts.ArtifactKind`).
+    ///
+    /// # Errors
+    ///
+    /// [`ImageRefusal::KindNotServed`] for a kind the adapter does not serve,
+    /// [`ImageRefusal::NotFound`] for a digest whose bytes the place does not hold,
+    /// [`ImageRefusal::DigestMismatch`] for bytes of another digest,
+    /// [`ImageRefusal::Unavailable`].
+    fn prepare(&self, digest: &str, kind: &str) -> Result<RootRef, ImageRefusal>;
+
+    /// Releases the root filesystem `root`.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageRefusal::NotFound`] for a root the adapter does not hold,
+    /// [`ImageRefusal::Unavailable`].
+    fn release(&self, root: &RootRef) -> Result<(), ImageRefusal>;
+
+    /// The root filesystem the adapter holds for `digest`; none before a `prepare` and after its
+    /// `release`.
+    ///
+    /// # Errors
+    ///
+    /// [`ImageRefusal::Unavailable`].
+    fn observe(&self, digest: &str) -> Result<Option<RootRef>, ImageRefusal>;
 }

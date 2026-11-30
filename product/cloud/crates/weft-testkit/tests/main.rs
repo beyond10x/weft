@@ -13,6 +13,7 @@ mod formation_edit;
 mod gateway_reloads_pods;
 mod host_paths;
 mod https;
+mod images;
 mod job_run;
 mod machine_failure;
 mod member_grants;

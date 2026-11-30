@@ -3,6 +3,7 @@
 mod fake_processes;
 mod gpu;
 mod host_workloads;
+mod images;
 mod objects;
 mod port_observation;
 
