@@ -22,8 +22,10 @@ scope:
 - confidence: cited
   path: product/cloud/crates/weft-platform/src/node.rs
 - confidence: inferred
+  path: product/cloud/crates/weft-platform/tests
+- confidence: inferred
   path: product/cloud/crates/weft-testkit/tests
-revision: 9
+revision: 11
 ---
 ## Epic
 
@@ -78,23 +80,35 @@ this story does not wait on gap 5.
 - `product/cloud/crates/weft-impl/src/behaviours/` (cited: the behaviour of
   `RecordArtifactRejected`)
 - `product/cloud/crates/weft-testkit/tests/` (inferred)
+- `product/cloud/crates/weft-platform/tests/` (inferred: the test of the `local` adapter)
 
 ## Acceptance
 
-Each test runs the follower against a control host with a fake `images` port that records every
-call, over an instance of digest D of kind `Snippet`.
+Items 1 to 3 run the follower against a control host with a fake `images` port that records every
+call and serves kind `Snippet` only, over an instance of digest D whose run row (view
+`weft.workloads.NodeInstanceRuns`, `ess/4-applications/workloads.yaml:2106`) names
+`package_kind` `Snippet` unless the item says otherwise.
 
-1. The `images` port prepares D: the fake port got exactly one `prepare` of D, recorded before the
-   agent's `RecordArtifactVerified` for the instance; `observe(D)` then reads present; and the
-   instance reads `Starting`. Red today: the follower sends `RecordArtifactVerified` with no
-   prepare (`follow.rs:412-414`).
-2. The `images` port answers `DigestMismatch` for D: the instance reads `Failed` with
+1. `cargo nextest run -p weft-testkit -E 'test(follower_prepares_before_artifact_verified)'` exits
+   0 and runs one test: the fake port got exactly one `prepare` of D; inside that `prepare` the
+   fake reads the instance's row and it reads `Scheduled`; and afterwards the instance reads
+   `Starting`. Red today: the follower sends `RecordArtifactVerified` with no prepare
+   (`follow.rs:412-414`).
+2. `cargo nextest run -p weft-testkit -E 'test(follower_rejects_a_digest_mismatch)'` exits 0 and
+   runs one test: the fake port answers `DigestMismatch` for D; the instance reads `Failed` with
    `failure_reason` containing `DigestMismatch`, and the agent sent no `RecordArtifactVerified`
    for it.
-3. The instance names kind `Image` and the follower has no `Image` adapter, so the port answers
-   `KindNotServed`: the instance reads `Failed` with `failure_reason` containing
-   `KindNotServed`, and the agent sent no `RecordArtifactVerified` for it.
-4. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
+3. `cargo nextest run -p weft-testkit -E 'test(follower_rejects_a_kind_not_served)'` exits 0 and
+   runs one test: the instance's run row names `package_kind` `Image` (an `Instance` has no kind
+   field; the follower reads the run row's, `follow.rs:1099-1101`, field at
+   `workloads.yaml:2115-2117`), and the fake port answers `KindNotServed`; the instance reads
+   `Failed` with `failure_reason` containing `KindNotServed`, and the agent sent no
+   `RecordArtifactVerified` for it.
+4. `cargo nextest run -p weft-platform -E 'test(local_images_prepare_checks_the_digest)'` exits 0
+   and runs one test: the `local` `images` adapter, given bytes in the `local` `objects` port
+   (`story:ports-cloud-objects-local`) whose sha256 is not D, answers `DigestMismatch` for
+   `prepare(D, Snippet)`; with bytes whose sha256 is D, `prepare` answers a root reference.
+5. The gate exits 0 with items 1 to 4 in the run: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'`.
 
 ## Rules for this work
 

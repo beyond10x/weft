@@ -24,7 +24,7 @@ scope:
   path: product/cloud/crates/weft-platform/tests
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests
-revision: 6
+revision: 7
 ---
 ## Epic
 
@@ -38,7 +38,7 @@ of the control host). It reads nothing from `story:ports-spec-step-block`: the g
 - Operations: `create_bucket(bucket_id)`, `delete_bucket(bucket_id)` (refused while not empty),
   `is_empty(bucket_id)`, `put(bucket_id, key, bytes)`, `get(bucket_id, key)`, `list(bucket_id,
   prefix)`. The artifact store is a bucket of weft's own, keyed by digest; an artifact `put` of an
-  existing digest is a no-op.
+  existing digest is a no-op that answers `Existing` (a first one answers `Stored`).
 - Refusals: `NotEmpty`, `NameTaken`, `NotFound`, `QuotaExceeded`, `NotServed`, `Unavailable`.
 - `weft.claims.DeleteBucket` (`ess/cloud/5-workloads/claims.yaml:1045`) answers its not-empty
   branch (`:1094-1103`, error `weft.claims.BucketNotEmpty`) from the bucket's last reported
@@ -95,16 +95,21 @@ of the control host). It reads nothing from `story:ports-spec-step-block`: the g
 ## Acceptance
 
 1. `cargo nextest run -p weft-testkit -E 'test(delete_bucket_refuses_a_bucket_holding_an_object)'`
-   exits 0 and runs one test. The test runs the control host in-process with the `local`
-   `objects` port in a directory of its own: `CreateBucket` of two buckets, one tick, one object
-   `put` through the port into the first, one tick; then `DeleteBucket` of the first answers
-   outcome `not-empty` with error `weft.claims.BucketNotEmpty` and the bucket reads `Available`,
-   and `DeleteBucket` of the second moves it `Available` -> `Deleted`. Red today: nothing reports
-   the bucket, so the first reads `Provisioning` and `DeleteBucket` answers `cancelled`.
+   exits 0 and runs one test. The test starts the control host with `--objects {dir}/objects`
+   (as `product/cloud/crates/weft-testkit/tests/secret_store.rs:104` does with `--secret-store`),
+   so the `local` `objects` port sits in a directory of its own: `CreateBucket` of two buckets,
+   one tick, one object `put` through the port into the first, one tick; then `DeleteBucket` of
+   the first answers outcome `not-empty` with error `weft.claims.BucketNotEmpty` and the bucket
+   reads `Available`, and `DeleteBucket` of the second moves it `Available` -> `Deleted`. After
+   one more tick, `is_empty` of the second bucket answers `NotFound`; after the first bucket's
+   object is removed from the port's directory and one tick, the first bucket's `object_count`
+   reads 0. Red today: nothing reports the bucket, so the first reads `Provisioning` and
+   `DeleteBucket` answers `cancelled`.
 2. `cargo nextest run -p weft-platform -E 'test(objects_artifact_put_twice_holds_one_object)'`
-   exits 0 and runs one test: two `put`s of the same bytes under one digest into the artifact
-   store leave one object (`list` answers one key), and `get` of that digest answers those bytes.
-3. The gate: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'` exits 0.
+   exits 0 and runs one test: a first `put` of digest D into the artifact store answers `Stored`;
+   the second `put` of the same digest answers `Existing` and leaves the object's modification
+   time unchanged, `list` answers one key, and `get` of D answers those bytes.
+3. The gate exits 0 with items 1 and 2 in the run: `slot --tokens 7 --timeout 30m sh -c 'export TEST_STEP_THREADS=6; tools/test-setup.d/10-generated.sh && task check'`.
 
 ## Rules for this work
 

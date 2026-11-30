@@ -25,7 +25,7 @@ scope:
   path: product/cloud/crates/weft-testkit/tests
 - confidence: inferred
   path: tools/slow.d
-revision: 8
+revision: 9
 ---
 ## Epic
 
@@ -85,7 +85,13 @@ The `workloads` adapter of isolation `Container`:
    `failed` with the reason, `stopped`, `unknown`), and the process ids of its tree for the port
    observation;
 4. refuses a start whose digest is not present on the node, before anything runs, with a refusal
-   that names the digest; it never pulls an image or starts one by tag.
+   that names the digest; it never pulls an image or starts one by tag. "Present" is read from the
+   spec, not from a view: the adapter starts only a spec that carries a root reference for its
+   image digest, and `story:node-image-records` puts that reference on the `WorkloadSpec` only
+   after the `images` port prepared the digest and `RecordImagePresent` was sent (its Outcome, the
+   root reference handed to the `workloads` adapter; its scope, the root reference on the spec in
+   `node.rs`). The adapter reads no `weft.node.ImagesOfNode`; that is why this story depends on
+   `story:node-image-records`.
 
 The node reports `Container` in its isolation facts only while this adapter is connected and the
 daemon proves a rootless OCI run (`machine-proves-a-rootless-oci-run`), as `container()` proves the
@@ -121,12 +127,14 @@ and cached under `target/` by its digest, one container per check.
 
 ## Acceptance
 
-1. A test against the stand-in: a start of a spec naming present digest D with `cpu_millis` 500
+1. A test against the stand-in: a start of a spec naming digest D with the root reference the
+   `images` adapter answered for D, `cpu_millis` 500
    and `memory_mib` 64 sends one workload request that names D, no tag, and those limits, and ends
    `running`; `processes` answers the pids the stand-in reports; the stand-in's exit 3 reads
    `exited` with code 3; a refused start reads `failed` with the stand-in's reason; a stop reads
    `stopped` with `WithinGrace`.
-2. A test against the stand-in: a start naming a digest the node does not hold is refused naming
+2. A test against the stand-in: a start of a spec naming digest D with no root reference (D not
+   present: `story:node-image-records` put none on the spec) is refused naming
    the digest, and the stand-in got no request; the `images` adapter answers `DigestMismatch` for
    an artifact whose bytes differ from its digest and sends no blob, and `KindNotServed` for kind
    `Snippet`.
