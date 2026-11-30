@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-service-parts
 kind: story
-status: active
+status: implemented
 title: A cloudspec service part applies as a long-running workload
 relations:
 - decomposes: epic:model-gateway
@@ -18,10 +18,11 @@ scope:
   path: product/cloud/crates/weft-testkit/tests/parts_by_kind.rs
 - confidence: cited
   path: website/docs/run/cloudspec-submission.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T08:32:07Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-30T08:32:07Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T10:26:57Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
