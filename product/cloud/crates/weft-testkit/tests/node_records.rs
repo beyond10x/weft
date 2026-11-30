@@ -251,7 +251,7 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
     let seq = host.last_seq();
 
     let report = report_path("restart");
-    let options = weft_agent::agent::Options::parse([
+    let mut options = weft_agent::agent::Options::parse([
         "--control".to_owned(),
         format!("http://{}", host.address()),
         "--node-id".to_owned(),
@@ -264,6 +264,7 @@ fn the_control_host_records_the_restart_the_node_agent_makes() {
         report.to_string_lossy().into_owned(),
     ])
     .expect("the arguments parse");
+    options.pass = crate::host_paths::PASS;
     let stub: &'static StubWorkloads = Box::leak(Box::new(StubWorkloads::new()));
     let workloads: &'static (dyn Workloads + Sync) = stub;
     std::thread::spawn(move || {

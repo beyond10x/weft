@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:screen-only-ratchet-flake
 kind: story
-status: active
+status: implemented
 title: The screen-only user's counts are the same on every run of the same tree
 relations:
 - decomposes: epic:docs-fidelity
@@ -15,10 +15,11 @@ scope:
   path: website/playwright.config.ts
 - confidence: cited
   path: website/ux/
-revision: 6
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T01:35:12Z", actor: "human:operator", revision: 5}
 - {from: "proposed", to: "active", at: "2026-11-30T01:35:12Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T02:59:55Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

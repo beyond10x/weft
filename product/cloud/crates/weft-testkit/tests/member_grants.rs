@@ -311,9 +311,9 @@ fn a_member_named_by_account_makes_one_managed_secret_once() {
     };
     assert_eq!(created(&w), 1);
     let w = w.restart_with(&[]);
-    // A tick of the restarted host has passed once the grant step ran again (a request line of
+    // Ten ticks of the restarted host have passed once the grant step ran again (a request line of
     // any kind after the restart is not needed: the secret is there, so nothing is sent).
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     assert_eq!(platform_secrets(&w, "claude-acct0").len(), 1);
     assert_eq!(created(&w), 1, "the second load makes no secret");
 }

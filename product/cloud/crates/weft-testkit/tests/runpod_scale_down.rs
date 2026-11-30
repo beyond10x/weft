@@ -576,7 +576,9 @@ fn without_scale_down_or_with_it_disabled_no_pod_is_stopped_or_resumed() {
         let (status, answer) = host.invoke(model, "hi");
         assert_eq!(status, 200, "{model}: {answer}");
     }
-    std::thread::sleep(Duration::from_millis(2500));
+    // Past the idle time (1 s) and two checks of the gateway (every 200 ms): an enabled pod would
+    // have been stopped by then.
+    std::thread::sleep(Duration::from_millis(1500));
     for model in ["a@1", "d@1"] {
         let (status, answer) = host.invoke(model, "still there");
         assert_eq!(status, 200, "{model}: {answer}");
