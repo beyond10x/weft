@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:cloudspec-pin-8d47f02
 kind: story
-status: active
+status: implemented
 title: 'weft vendors cloudspec''s blocks at 8d47f02: package registries and the development category'
 relations:
 - decomposes: epic:cloud-blocks
@@ -27,10 +27,11 @@ scope:
   path: vendor/
 - confidence: cited
   path: website/docs/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T01:48:39Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-30T01:48:40Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T02:59:55Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
