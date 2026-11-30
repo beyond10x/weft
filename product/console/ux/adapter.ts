@@ -107,6 +107,9 @@ export const NOT_READY = '[aria-busy="true"], .skeleton';
 /** A selector present once a page has drawn its title. */
 export const READY = '#page-title';
 
+/** A selector present when a click's result shows it failed: the toast of a refused or failed command, a test request's answer that is not a success. */
+export const CLICK_FAILED = '.toast.tone-danger, .gw-probe-bad';
+
 type Obj = Record<string, unknown>;
 
 const yaml = (file: string): Obj => parse(readFileSync(file, 'utf8'), { maxAliasCount: -1 }) as Obj;
