@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T13:25:51Z",
+  "actor": "human:operator",
+  "artifact": "story:local-weft-providers-source",
+  "kind": "story",
+  "revision": 3,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator's order (2026-11-30): file the WEFT_LOCAL_PROVIDERS trap as a weft story; found live when an apply copied the committed example over the local weft's providers file and dropped its pod"
+  }
+}
