@@ -210,6 +210,25 @@ impl Host {
         Ok(store)
     }
 
+    /// Opens the `local` adapter of the port `objects` in `dir` for this host
+    /// (`story:ports-cloud-objects-local`): the provisioner of [`Host::tick`] makes, counts and
+    /// removes the buckets of `weft.resources.Bucket` in it.
+    ///
+    /// # Errors
+    ///
+    /// A directory the adapter cannot make or read.
+    pub fn open_objects(
+        &self,
+        dir: &Path,
+    ) -> Result<std::sync::Arc<weft_platform::local::objects::LocalObjects>, Error> {
+        let objects = std::sync::Arc::new(
+            weft_platform::local::objects::LocalObjects::open(dir)
+                .map_err(|refusal| Error(format!("--objects {}: {refusal}", dir.display())))?,
+        );
+        self.ports.set_objects(objects.clone());
+        Ok(objects)
+    }
+
     /// Runs `work` on the system as the request of `operation` sent by `actor`, in one
     /// transaction of the state file with its log lines: the request line, then one line per
     /// event `work` answers. The log file gets the lines after the commit.

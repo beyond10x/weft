@@ -4,7 +4,9 @@
 //! - [`Ports`]: the storage port on SQLite ([`storage`], one table per entity, one database file)
 //!   and the context port ([`context`]: the clock, identities minted as UUIDv4, the `external:`
 //!   decider, the caller's attributes). One `Ports` is shared by the three components of the
-//!   [`System`]; clones share one store and one context.
+//!   [`System`]; clones share one store and one context. The control host hands it the
+//!   cloud-layer ports it serves: `secret-store` ([`Ports::set_secret_store`]) and `objects`
+//!   ([`Ports::set_objects`]).
 //! - The obligations of `src/behaviours/`, one file each; every other obligation answers the
 //!   generated stub, `UnmetObligation` (`build.rs`).
 //! - [`links`]: the links of the formations (`weft.architecture.Link`), a table kept by hand: no
@@ -76,6 +78,9 @@ struct Shared {
     /// The backend of `ClusterStore` (the port `secret-store`); `None` until the control host
     /// sets one.
     secrets: Mutex<Option<Arc<dyn weft_platform::cloud::SecretStore>>>,
+    /// The port `objects` (the buckets and the artifact store); `None` until the control host
+    /// sets one.
+    objects: Mutex<Option<Arc<dyn weft_platform::cloud::Objects>>>,
 }
 
 impl Ports {
@@ -99,6 +104,7 @@ impl Ports {
                 store: storage::Store::open(state)?,
                 context: Mutex::new(context::State::new(clock)),
                 secrets: Mutex::new(None),
+                objects: Mutex::new(None),
             }),
         })
     }
@@ -139,6 +145,26 @@ impl Ports {
     pub fn secret_store(&self) -> Option<Arc<dyn weft_platform::cloud::SecretStore>> {
         self.shared
             .secrets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Sets the port `objects` (`story:ports-cloud-objects-local`): the provisioner of the
+    /// control host's tick makes and removes the buckets of `weft.resources.Bucket` in it and
+    /// counts their objects. Ports without one provision no bucket.
+    pub fn set_objects(&self, objects: Arc<dyn weft_platform::cloud::Objects>) {
+        *self
+            .shared
+            .objects
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(objects);
+    }
+
+    /// The port `objects`, when the control host set one.
+    pub fn objects(&self) -> Option<Arc<dyn weft_platform::cloud::Objects>> {
+        self.shared
+            .objects
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()

@@ -12,8 +12,8 @@
 //! per node of a placed scope), [`placement`] (the Scheduler's decision step), [`repair`] (R4
 //! level), [`release`] (R1 level: rollout steps completed, releases marked live),
 //! [`scale_refusal`] (the level step of component `control` of cloudspec: the open scale requests
-//! of a pool whose machine failed refused). A step that retries a subject waits between its
-//! attempts ([`waits`]).
+//! of a pool whose machine failed refused), [`buckets`] (the provisioner of buckets over the port
+//! `objects`). A step that retries a subject waits between its attempts ([`waits`]).
 
 use serde_json::Value;
 use weft_impl::{Ports, System};
@@ -22,6 +22,7 @@ use weft_server::weft_control;
 use weft_system::SystemEvent;
 use weft_types::actor::{Actor, Caller};
 
+pub mod buckets;
 pub mod per_node;
 pub mod placement;
 pub mod release;
@@ -69,6 +70,7 @@ pub fn tick(system: &mut System, context: &Context<'_>) -> Vec<Sent> {
     sent.extend(repair::tick(system, context));
     sent.extend(release::tick(system, context));
     sent.extend(scale_refusal::tick(system, context));
+    sent.extend(buckets::tick(system, context));
     sent
 }
 

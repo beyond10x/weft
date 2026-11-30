@@ -3,7 +3,7 @@
 //! ```text
 //! weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>]
 //!      [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>]
-//!      [--secret-store <dir>]
+//!      [--secret-store <dir>] [--objects <dir>]
 //! weft secret set <name> --control <url> --scope <scope_id>
 //! weft runpod pods|start|stop|terminate …
 //! ```
@@ -56,6 +56,12 @@
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
 //! instance through an environment file of mode 0600. A store that does not open stops the start
 //! (exit 2).
+//!
+//! With `--objects <dir>` the port `objects` is the `local` adapter in `<dir>`
+//! ([`weft_platform::local::objects::LocalObjects`]): each tick makes the `Provisioning` buckets
+//! there, reports their object counts and removes the `Deleted` ones
+//! ([`weft_controllers::buckets`]). A directory that cannot be made stops the start (exit 2).
+//! Without it no bucket is provisioned.
 //!
 //! `weft secret set <name> --control <url> --scope <scope_id>` reads a value from standard input
 //! (no echo on a terminal), sends `weft.secrets.AddSecretVersion` and prints the secret's name and
@@ -122,6 +128,7 @@ struct Options {
     docs: Option<PathBuf>,
     providers: Option<PathBuf>,
     secret_store: Option<PathBuf>,
+    objects: Option<PathBuf>,
 }
 
 fn options() -> Result<Options, String> {
@@ -135,6 +142,7 @@ fn options() -> Result<Options, String> {
     let mut docs = None;
     let mut providers = None;
     let mut secret_store = None;
+    let mut objects = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().ok_or_else(|| format!("{name} needs a value"));
@@ -153,6 +161,7 @@ fn options() -> Result<Options, String> {
             "--docs-dir" => docs = Some(PathBuf::from(value("--docs-dir")?)),
             "--providers" => providers = Some(PathBuf::from(value("--providers")?)),
             "--secret-store" => secret_store = Some(PathBuf::from(value("--secret-store")?)),
+            "--objects" => objects = Some(PathBuf::from(value("--objects")?)),
             "--port" => {
                 let text = value("--port")?;
                 port = text
@@ -201,6 +210,7 @@ fn options() -> Result<Options, String> {
         docs,
         providers,
         secret_store,
+        objects,
     })
 }
 
@@ -238,7 +248,7 @@ fn main() -> ExitCode {
         Ok(options) => options,
         Err(error) => {
             eprintln!(
-                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
+                "weft: {error}\nusage: weft --state <path> --placement <Local|Hosts|Aws|Kubernetes> [--log <path>] [--port <n>] [--listen <address>] [--tick-ms <n>] [--docs-dir <dir>] [--providers <file>] [--secret-store <dir>] [--objects <dir>]\n       weft secret set <name> --control <url> --scope <scope_id>\n       weft runpod pods|start|stop|terminate …"
             );
             return ExitCode::from(2);
         }
@@ -293,6 +303,12 @@ fn main() -> ExitCode {
         };
         let source = StoreSecrets::new(host.ports().clone(), store);
         let _ = late.0.set(Arc::new(source));
+    }
+    if let Some(dir) = options.objects.as_deref() {
+        if let Err(error) = host.open_objects(dir) {
+            eprintln!("weft: {error}");
+            return ExitCode::from(2);
+        }
     }
     let listener = match TcpListener::bind(&addresses[..]) {
         Ok(listener) => listener,
