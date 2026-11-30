@@ -132,7 +132,7 @@ count does not show there.
 
 | Setting | Default | Means |
 |---|---|---|
-| `base_url` | `https://api.runpod.io/graphql` | Where the queries and mutations go. |
+| `base_url` | `https://api.runpod.io/graphql` | Where the queries and mutations go. A pod create goes to `/v2/pods` on the same scheme, host and port (Runpod's REST API v2, `https://api.runpod.io/v2/pods`). |
 | `image` | `vllm/vllm-openai:v0.29.0` | The image a pod serves its model with. No spaces, quotes or control characters. |
 | `cloud_type` | (none) | Only `SECURE` is accepted. Any other value is refused at start. |
 | `pods` | none | The pods the model gateway routes a model to. See [Pod routes and scale-down](#pod-routes-and-scale-down). |
@@ -147,34 +147,64 @@ account's pods (`list_pods`). The operator's command `weft runpod` calls them (b
 The gateway's scale-down stops and resumes a pod the operator named (below). A start costs money,
 and a live start needs the owner's word.
 
-| Call | Mutation |
+| Call | Request |
 |---|---|
-| Start | `podFindAndDeployOnDemand(input: {cloudType: SECURE, gpuTypeId, gpuCount, name, imageName, dockerArgs: "<model> --port 8000 [--max-model-len <n>] [--gpu-memory-utilization <f>]", env: [{key: "MODEL_NAME", value: "<model>"}, {key: "VLLM_API_KEY", value: "<key>"}], ports: "8000/http", volumeInGb, containerDiskInGb, volumeMountPath: "/workspace"}) { id desiredStatus imageName machineId costPerHr machine { gpuDisplayName } }` |
+| Start | `POST /v2/pods` of Runpod's REST API v2 (`story:runpod-pod-entrypoint`) with `{"name", "image", "cloud": "SECURE", "gpu": {"id", "count"}, "entrypoint": [<argv>], "cmd": [], "env": {"MODEL_NAME": "<model>", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "HF_HOME": "/workspace/huggingface", "VLLM_API_KEY": "<key>"}, "ports": ["8000/http"], "disk": <container disk>, "mounts": {"persistent": {"size": <volume>, "path": "/workspace"}}}`; answers `201` with the pod (`id`, `status`, `cost`, `gpu`). |
 | Stop | `podStop(input: {podId}) { id desiredStatus }`: frees the GPU and keeps the volume. |
 | Remove | `podTerminate(input: {podId})`: answers no fields. |
 | List | `query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }`: read-only. |
 
 A start request names `gpu_type_id` (a machine type's id) and `model`, both required. It may also
-name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (50), `container_disk_gb` (20),
-`max_model_len` (a positive whole number) and `gpu_memory_utilization` (above 0, at most 1); the
-last two become vLLM's arguments of the same name, and without them vLLM uses its own defaults.
-The model is a Hugging Face repository or a path in the pod. It goes into the start command, so a
-space, a quote or a control character in it is refused.
+name `name` (default `weft-model`), `gpu_count` (1), `volume_gb` (80; 0 asks for no volume),
+`container_disk_gb` (20), `max_model_len` and `max_num_seqs` (positive whole numbers) and
+`gpu_memory_utilization` (above 0, at most 1); the last three become vLLM's arguments of the same
+name, and without them vLLM uses its own defaults. The model is a Hugging Face repository or a path
+in the pod. It goes into the argv, so a space, a quote or a control character in it is refused.
+
+The container's argv is the `entrypoint` of the create, the whole command of vLLM's server, and
+`cmd` is `[]`, so whatever `ENTRYPOINT` and `CMD` the image has take no part:
+
+```text
+vllm serve <model> --host 0.0.0.0 --port 8000 --served-model-name <model>
+     [--max-model-len <n>] [--max-num-seqs <n>] [--gpu-memory-utilization <f>]
+     --generation-config vllm
+```
+
+Runpod's documentation of the create
+([Create a pod](https://docs.runpod.io/api-reference-v2/pods/create-a-pod), read 2026-11-29)
+names `entrypoint` "Container ENTRYPOINT in exec form, overriding the image's own" and `cmd`
+"Container CMD in exec form ... Send `[]` to clear". The GraphQL `dockerArgs` weft sent before is
+documented only as "Overrides the container's default start command"; the first live pod, started
+with `dockerArgs: "<model> --port 8000 ..."`, restarted again and again and never served. The form
+of the argv and its environment follow a start of the same image and model that served
+(`github.com/beyond10x/llm-gateway`, crate `llm-runpod`). `PYTORCH_CUDA_ALLOC_CONF` lets PyTorch's
+CUDA allocator grow its segments, which leaves less of the GPU's memory unused between them.
+
+The served model name is the model (`PodSpec::served_model_name`). The gateway calls a pod of
+`settings.pods` with the `<name>` of its `model: <name>@<version>` (below), so a pod started for
+`<model>` is named `model: <model>@<version>` in the providers file.
+
+Every pod's environment sets `HF_HOME` to `/workspace/huggingface`, under the volume, so vLLM keeps
+the downloaded model on the volume and not on the container disk (`story:runpod-model-on-volume`).
+Runpod resets the container disk when a pod stops and keeps the volume, so a resume after a stop
+reads the model from the volume. The default volume of 80 GB holds the weights of
+`Qwen/Qwen3.8-27B-FP8` (about 30 GB) with room for a second download; the container disk keeps its
+default of 20 GB.
 
 The pod's vLLM server takes an API key: `start_pod_with_key` writes it as the pod's environment
 variable `VLLM_API_KEY`, which vLLM's OpenAI server reads when no `--api-key` argument is given,
 and then answers `401` to a request under `/v1` without `Authorization: Bearer <key>`. The key is
-not in `dockerArgs`: Runpod passes `dockerArgs` to the image's entrypoint without a shell, so an
-argument cannot refer to the variable, and the variable alone keeps the key out of the start
-command. Runpod stores it with the pod's environment, where the account's key can read it. A key
-that is empty or holds a space, a quote or a control character is refused before any call.
+not in the argv: the exec form runs without a shell, so an argument cannot refer to the variable,
+and the variable alone keeps the key out of the command. Runpod stores it with the pod's
+environment, where the account's key can read it. A key that is empty or holds a space, a quote or
+a control character is refused before any call.
 
 #### `weft runpod`
 
 ```text
 weft runpod pods [--key-file <file>] [--base-url <url>]
 weft runpod start --gpu <type id> --model <hf model> --vllm-key-file <file> [--name <name>]
-     [--max-model-len <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
+     [--max-model-len <n>] [--max-num-seqs <n>] [--gpu-memory-utilization <f>] [--volume-gb <n>]
      [--container-disk-gb <n>] [--image <image>] [--key-file <file>] [--base-url <url>]
 weft runpod stop <pod id> [--key-file <file>] [--base-url <url>]
 weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
@@ -182,13 +212,14 @@ weft runpod terminate <pod id> [--key-file <file>] [--base-url <url>]
 
 - The Runpod key is read from the file `--key-file` names, else from standard input (one line,
   without echo on a terminal). It is never an argument. `--base-url` defaults to
-  `https://api.runpod.io/graphql`.
+  `https://api.runpod.io/graphql`; the pod create of `start` goes to `/v2/pods` on its host.
 - `pods` prints a header and one tab-separated line per pod: id, name, GPU, GPU count, status, cost
   per hour in US dollars, and `secure` or `community` (`-` where Runpod answers nothing).
-- `start` sends one deploy through `start_pod_with_key`, so every guard below holds: no argument
-  names a cloud. `--vllm-key-file` is required: the file's key is the pod's `VLLM_API_KEY`.
-  `--image` is the image (default the entry default, `vllm/vllm-openai:v0.29.0`). It prints four
-  lines: `pod <id>`, `gpu <name>`, `cost_per_hr <dollars>` and `url https://<id>-8000.proxy.runpod.net`.
+- `start` sends one pod create through `start_pod_with_key`, so every guard below holds: no
+  argument names a cloud. `--vllm-key-file` is required: the file's key is the pod's
+  `VLLM_API_KEY`. `--image` is the image (default the entry default, `vllm/vllm-openai:v0.29.0`).
+  It prints four lines: `pod <id>`, `gpu <GPU type>`, `cost_per_hr <dollars>` and
+  `url https://<id>-8000.proxy.runpod.net`.
 - `stop` prints `pod <id> <desired status>`. `terminate` removes the pod and its volume and prints
   `pod <id> terminated`.
 - No output holds a key or an argument's value. Arguments that do not read, an empty key file, and
@@ -200,20 +231,52 @@ Every pod runs on Runpod's secure cloud. Four things hold that:
 - a start request has no field that chooses the cloud;
 - a `cloud_type` of anything but `"SECURE"` in a request or in the settings is refused before any
   call (`cloud-type-refused`);
-- the deploy always writes `cloudType: SECURE`;
-- the mutation text is checked last: it must name `cloudType` exactly once, as `SECURE`.
+- the create always writes `"cloud": "SECURE"` (the REST API v2 field; its default is `SECURE`
+  too, and its only other value `COMMUNITY`);
+- the body is checked last (`secure_create`): its `cloud` must be the string `SECURE`, and it must
+  not name `cloudType`.
 
-Runpod's public GraphQL documentation (read 2026-11-29) shows the mutation names and input fields
-above. It does not show:
+Runpod's public documentation (read 2026-11-29) shows the GraphQL mutations and the REST API v2
+create above. It does not show that the image's vLLM reads `VLLM_API_KEY` (vLLM's documentation and
+source say it does). The create's answer was not seen from Runpod; its fields follow the documented
+`Pod` of the REST API v2. No live pod was started with this create yet.
 
-- the enum value `SECURE` in GraphQL. The GraphQL examples show only `ALL`; Runpod's REST APIs name
-  `SECURE` and `COMMUNITY`, and its schema reference did not load;
-- that `dockerArgs` reaches the image's entrypoint (`vllm serve`) as its arguments;
-- that the deploy answers `costPerHr` and `machine { gpuDisplayName }`. The list query answered
-  those fields of a pod on 2026-11-29; the deploy's answer is taken to be the same pod type.
+### Presets
 
-None of these was checked against a live pod, and neither was that the image's vLLM reads
-`VLLM_API_KEY` (vLLM's documentation and source say it does).
+`story:runpod-model-presets`. A preset is an approved model with its GPU types in order of
+preference, the least memory per GPU, the image, the vLLM settings (`--max-model-len`,
+`--max-num-seqs`, `--gpu-memory-utilization`, and `vllm_args`, which follow the fixed arguments of
+`PodSpec::argv` in the create's `entrypoint`), the disks and a price ceiling per hour in US dollars.
+The catalogue is committed data, `product/cloud/crates/weft-platform/src/providers/runpod/presets.json`
+(format `weft-runpod-presets/1`), read by `runpod::presets`. It is not in the ESS model: the
+registry is not either, and an offering's price is a field of the route's row only. A preset's
+`served_model` is `<model>@<version>` of its own model, since a pod serves the model under the
+model's name (`PodSpec::served_model_name`); `vllm_args` may not name an argument weft sets
+(`--served-model-name`, `--generation-config` and the others), and may hold quotes, since the
+argv runs without a shell.
+
+The first preset is `Qwen/Qwen3.8-27B-FP8`, routed as `Qwen/Qwen3.8-27B-FP8@fp8`, with a ceiling
+of 2.00 USD per hour for an owner's bound of under 2 EUR. Its settings are llm-gateway's documented
+48 GB profile (`docs/model-profiles.md` of that repository, "Default: broad availability, 32k
+context"): image `vllm/vllm-openai:v0.27.1`, L40S then A40 (48 GB), max model length 32768, 8
+sequences, 0.90 of the GPU's memory, an 80 GB volume holding the model; thinking off
+(`--default-chat-template-kwargs {"enable_thinking":false}`) with the model card's non-thinking
+sampling (`--override-generation-config` with temperature 0.7, top_p 0.8, top_k 20 and
+presence_penalty 1.5), then the profile's flags.
+
+- `settings.presets` lists the ids an entry offers, and an unknown id is refused at parse.
+  `settings.pod_key_secret` names the secret of the started pods' API key.
+- The listing sends one price query per GPU type:
+  `gpuTypes(input: {id}) { id memoryInGb securePrice lowestPrice(input: {gpuCount, secureCloud: true}) { uninterruptablePrice stockStatus } }`.
+  Each preset is an offering with `price {model, machine, per_hr_usd, ceiling_per_hr_usd}`. The
+  machine is the first type that is in stock (`stockStatus` not `null`), priced at or under the
+  ceiling, and not stated below the memory.
+- `POST /weft/providers/<name>/start {"preset"}` (cluster operator only) and
+  `weft runpod start --preset` read the prices again and create the pod through
+  `start_pod_with_key`, so `secure_create` holds. When no type fits, they refuse with the prices
+  and send no create. The
+  route adds the pod to the entry's `settings.pods` in the providers file. The gateway reads that
+  file at its start only.
 
 ### Pod routes and scale-down
 
@@ -347,15 +410,20 @@ A member may name an account label instead of a secret:
 ```
 
 Its secret is `claude-<account>`. The control host creates that secret once, as a `Platform`
-secret of the platform's scope with no value (`weft.secrets.CreateSecret` as
-`weft.actors.ControlPlane`). If a secret of that name already exists, it is used as it is. The
-operator enters the value as for any secret. The provider manages the secret. `GET
-/weft/managed-secrets` lists the managed secrets as `{"rows": [{"name": "claude-acct0",
-"managed_by": "claude"}]}`, for `weft.actors.ClusterOperator` and for a caller acting in the
-platform's scope. Every other caller gets `403`. The list holds names only, never a value. The
-secrets page of the account console hides these secrets until **Show managed secrets** is on, and
-then names the provider of each under Managed by. `tools/local-weft.sh apply` adds an account
-member to the pool's members file with the secret `claude-<account>`.
+secret of the platform's scope with no value and `managed_by` set to the provider's name
+(`weft.secrets.CreateSecret` as `weft.actors.ControlPlane`). If a secret of that name already
+exists, it is used as it is; a secret the operator made has no `managed_by` and stays so. The
+operator enters the value as for any secret. `managed_by` is a field of `weft.secrets.Secret`
+(cloudspec 5535eb3): only `CreateSecret` sets it, no command changes it, and the view
+`weft.secrets.Secrets` shows it. weft does not derive it from the providers file. `GET
+/weft/managed-secrets` lists the secrets of the platform's scope that are not `Deleted` and whose
+`managed_by` names a provider, as `{"rows": [{"name": "claude-acct0", "managed_by": "claude"}]}`,
+for `weft.actors.ClusterOperator` and for a caller acting in the platform's scope. Every other
+caller gets `403`. The list holds names only, never a value. A secret stays listed after its
+member leaves the file. The secrets page of the account console reads `managed_by` from the rows
+of `weft.secrets.Secrets`, hides these secrets until **Show managed secrets** is on, and then names
+the provider of each under Managed by. `tools/local-weft.sh apply` adds an account member to the
+pool's members file with the secret `claude-<account>`.
 
 ## Route
 
@@ -368,15 +436,15 @@ member to the pool's members file with the secret `claude-<account>`.
 ```
 
 A claude row of `credentials` lists its members, each with `member_id`, `secret`, `model`, `cap`,
-`state`, `reason`, `account` (the label, or `null`) and `managed` (`true` for a member named by
-account). `secret` is `null` when the entry names none:
+`state`, `reason` and `account` (the label, or `null`). Whether a provider manages a secret is the
+secret's `managed_by`, not a member's field. `secret` is `null` when the entry names none:
 
 ```json
 {"name": "claude", "adapter": "claude", "contributes": ["credentials"], "secret": null,
  "state": "Registered", "reason": "secret-missing", "machines": [], "offerings": [],
  "members": [{"member_id": "claude-token-a", "secret": "claude-token-a",
    "model": "claude-sonnet-4-5", "cap": 4, "state": "Registered", "reason": "secret-missing",
-   "account": null, "managed": false}]}
+   "account": null}]}
 ```
 
 It answers only the caller `weft.actors.ClusterOperator` (`403` for any other caller and for no
@@ -402,10 +470,6 @@ operation.
   `provider_id` (the provider's name), and pool and gateway read this file with `--providers`
   (`story:provider-members-in-pool`). The pool takes a provider of the file as Ready; the
   registry's state does not reach it.
-- OPEN: `managed_by` ([Member secrets](#member-secrets)). cloudspec's `weft.secrets.Secret` has
-  no field that names the provider that manages a secret. weft therefore derives it from the
-  providers file and does not store it. The field is asked of cloudspec: an optional `managed_by`
-  on `Secret`, an input of `CreateSecret`, and a column of the view `Secrets`.
 - OPEN: whether Runpod's GraphQL API takes the key as a bearer header for these queries. Runpod
   documents the `api_key` query parameter, which would put the key into URLs. Verify this with a
   real key before Ready is relied on.

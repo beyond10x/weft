@@ -1,7 +1,7 @@
 version: '3'
 
 vars:
-  CLOUDSPEC_REV: 6f71abf1dbe69b8c13958359d25fc5728a8a5f4c
+  CLOUDSPEC_REV: 9b2cd64c315d3e15e18fc14bc65eb4c5d46f0f6c
   CLOUDSPEC_SIM: target/cloudspec-sim/bin/cloudspec-sim
 
 tasks:
@@ -88,7 +88,7 @@ tasks:
       - npm --prefix website run build -- --out-dir '{{.ROOT_DIR}}/target/website-docs'
 
   docs-site:
-    desc: The documentation site as the forge's docs job (Build documentation of .github/workflows/pages.yml) builds and checks it, with tools/docs-site.sh. npm ci in website/ (website/.npmrc lets npm 12 fetch the git dependency, as npm 10 of the forge does), the Playwright browser, the build with baseUrl /weft/, the ux run (layout, accessibility, screen-only user, baseline ratchet; killed at 120 s) and the typecheck. task check runs it through tools/check.d/45-docs-site.sh when website/ changed. Run as slot --timeout 15m task docs-site.
+    desc: The documentation site as the forge's docs job (Build documentation of .github/workflows/pages.yml) builds and checks it, with tools/docs-site.sh. npm ci in website/ (website/.npmrc lets npm 12 fetch the git dependency, as npm 10 of the forge does), the Playwright browser, the build with baseUrl /weft/, the ux run (layout, accessibility, screen-only user, baseline ratchet; killed at 120 s) and the typecheck. The ux run starts 6 workers outside CI (UX_WORKERS; the forge keeps 2). task check runs it through tools/check.d/45-docs-site.sh when website/ changed. Run as slot --tokens 7 --timeout 15m task docs-site (one slot per worker and one for the build, the server and the browser; tools/check.d/46-docs-site-tokens.sh).
     cmds:
       - tools/docs-site.sh
 

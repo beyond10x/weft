@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:docs-site-ux-budget
 kind: story
-status: active
+status: implemented
 title: 'The docs-site ux suite ends under 75 s: the provider sections get a page of their own'
 relations:
 - decomposes: epic:docs-fidelity
@@ -16,10 +16,11 @@ scope:
   path: website/docs/run/
 - confidence: cited
   path: website/ux/
-revision: 7
+revision: 8
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:27:08Z", actor: "human:operator", revision: 6}
 - {from: "proposed", to: "active", at: "2026-11-29T21:27:08Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T22:46:06Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

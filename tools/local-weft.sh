@@ -3,12 +3,13 @@
 # model provider, each a transient unit of the user's systemd manager, so they outlive the shell
 # that started them; and the apply of a cloudspec architecture with a binding onto it.
 #
-# Usage: tools/local-weft.sh up|down|status
+# Usage: tools/local-weft.sh up|down|status|catalog
 #        tools/local-weft.sh apply <architecture> <binding>
 #        tools/local-weft.sh secret <name>
 #        tools/local-weft.sh probe [<name>@<version>]
 #
-#   up      1. Exits 0 when the four units already run, after the gpu class of step 6.
+#   up      1. Exits 0 when the four units already run, after the gpu class and the catalog of
+#              step 6.
 #           2. Stops what is left of an earlier run and fails when anything else listens on the
 #              port.
 #           3. Builds the test build of the control host (weft-bin, feature test-callers), the
@@ -41,6 +42,7 @@
 #              (Compute, Count, not divisible, Exclusive, NodeLocal, lifetime Instance; inputs of
 #              the vendored inventory domain), so the agent's ReportDevice of a host GPU finds
 #              its class; exists, from an earlier up, counts as done.
+#              Then the catalog seed of catalog below, on every up too.
 #           7. The node agent as unit weft-local-agent with that node and token, the daemon's
 #              socket and --host-processes on the daemon's cgroup root, as this user. A restart on
 #              a node that joined before answers token-used and goes on. Ready at its first
@@ -49,6 +51,15 @@
 #              127.0.0.1:$provider_port, the provider a binding of the local weft names. No part
 #              of an architecture: cloudspec's model-gateway-host names the provider as external.
 #              Port 8402 is left to the part local-models, which an apply starts.
+#   catalog Seeds the catalog on the running control host (also a step of up, 6): the engine
+#           cortex (github.com/beyond10x/cortex, release $cortex_version) registered for the
+#           offering kind knowledge (RegisterEngine as ClusterOperator), unless EngineList holds a
+#           Registered cortex that serves knowledge; the offering knowledge published on it
+#           (PublishOffering; the control host files it under the category ai of its kind and
+#           answers published-ai, cloudspec 9b2cd64), unless OfferingEngines holds an offering of
+#           that name (name-taken counts as done). Then prints each offering of OfferingCatalog
+#           with its kind, its category (none on an offering published before 9b2cd64) and its
+#           engine. Needs jq; exits 1 when the control host does not answer.
 #   down    Stops the four units and keeps the state directory. The parts an apply started are
 #           host processes of the substrate daemon and end with it; after the next up the node
 #           agent records their instances failed when its session opens, and the next apply of
@@ -173,7 +184,7 @@ LC_ALL=C
 export LC_ALL
 
 usage() {
-  echo "usage: tools/local-weft.sh up|down|status"
+  echo "usage: tools/local-weft.sh up|down|status|catalog"
   echo "       tools/local-weft.sh apply <architecture> <binding>"
   echo "       tools/local-weft.sh secret <name>"
   echo "       tools/local-weft.sh probe [<name>@<version>]"
@@ -181,6 +192,8 @@ usage() {
   echo "          model provider as user units"
   echo "  down    stop the units, keep the state"
   echo "  status  print the units, the control host's address and its nodes"
+  echo "  catalog register the engine cortex and publish the offering knowledge (category ai) on"
+  echo "          the running control host, once; print the offerings with category and engine"
   echo "  apply   generate the submission of <architecture> (a path in cloudspec's tree at the"
   echo "          pinned CLOUDSPEC_REV) with <binding>, submit, plan and apply it, print each part"
   echo "          as started or refused"
@@ -202,7 +215,7 @@ fail() {
 
 [ $# -ge 1 ] || bad "expected an argument, got none"
 case $1 in
-  up | down | status)
+  up | down | status | catalog)
     [ $# -eq 1 ] || bad "$1 takes no argument, got $(($# - 1))"
     action=$1
     ;;
@@ -279,6 +292,9 @@ asset=substrate-daemon-$version-x86_64-unknown-linux-musl
 sha256=163b214aba056950c2be1519eb947371497916997b53de6e8363fcaa1ac95bd4
 release_url=https://github.com/beyond10x/substrate/releases/download/$version/$asset.tar.gz
 wait_limit=30
+# The engine of the offering knowledge (seed_catalog): a release of cortex.
+cortex_version=0.9.1
+knowledge_summary="A knowledge store: one EKR store per instance, fed on a schedule by the sources its spec connects."
 
 unit_state() {
   s=$(systemctl --user show -p ActiveState --value "$1.service" 2> /dev/null) || s=unknown
@@ -622,11 +638,65 @@ start_provider() {
   say "the stub provider listens on 127.0.0.1:$provider_port"
 }
 
+# The catalog of the local weft (story managed-catalog-ai): the engine cortex
+# (https://github.com/beyond10x/cortex, release $cortex_version: knowledge instances, each one EKR
+# store) for the offering kind knowledge, and the offering knowledge on it. The control host files
+# it under the category of its kind, ai (PublishOffering answers published-ai, cloudspec 9b2cd64).
+# Sent on every up after the operator steps and by catalog. An engine cortex that is Registered and
+# serves knowledge (EngineList) is used again; an offering named knowledge (OfferingEngines) is not
+# published again, and name-taken counts as done. Then each offering of OfferingCatalog is
+# printed with its category (none on an offering published before cloudspec 9b2cd64) and engine.
+seed_catalog() {
+  command -v jq > /dev/null 2>&1 || fail "jq is missing: the catalog seed reads the views with it"
+  engines=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/EngineList" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/EngineList: $engines"
+  engine_id=$(json '[.rows[] | select(.name == "cortex" and .state == "Registered"
+    and ((.kinds // []) | index("knowledge")))][0].engine_id // empty' "$engines")
+  if [ -n "$engine_id" ]; then
+    say "engine cortex: registered before ($engine_id)"
+  else
+    command_as_operator RegisterEngine \
+      "{\"name\": \"cortex\", \"version\": \"$cortex_version\", \"kinds\": [\"knowledge\"]}" registered
+    engine_id=$(published engine_id "$answer")
+    [ -n "$engine_id" ] || fail "RegisterEngine answered no engine_id: $answer"
+    say "engine cortex: registered ($engine_id)"
+  fi
+  offerings=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingEngines" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/OfferingEngines: $offerings"
+  if [ -n "$(json '[.rows[] | select(.name == "knowledge")][0].offering_id // empty' "$offerings")" ]; then
+    say "offering knowledge: published before"
+  else
+    command_as_operator PublishOffering \
+      "{\"name\": \"knowledge\", \"kind\": \"knowledge\", \"summary\": \"$knowledge_summary\", \"engine_id\": \"$engine_id\"}" \
+      'published-ai|name-taken'
+    offerings=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingEngines" 2>&1) ||
+      fail "the control host does not answer GET $url/weft/views/OfferingEngines: $offerings"
+  fi
+  engines=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/EngineList" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/EngineList: $engines"
+  catalog=$(curl -fsS --max-time 10 -H "$operator" "$url/weft/views/OfferingCatalog" 2>&1) ||
+    fail "the control host does not answer GET $url/weft/views/OfferingCatalog: $catalog"
+  listed=$(jq -rn --argjson c "$catalog" --argjson o "$offerings" --argjson e "$engines" '
+    ($e.rows | map({key: .engine_id, value: "\(.name) \(.version)"}) | from_entries) as $engine
+    | ($o.rows | map({key: .offering_id, value: .engine_id}) | from_entries) as $on
+    | $c.rows[] | "offering \(.name) (kind \(.kind)): category \(.category // "none"), engine \($engine[$on[.offering_id] // ""] // "unknown")"
+  ' 2>&1) || fail "the views of the catalog do not read: $listed"
+  printf '%s\n' "$listed" | while IFS= read -r line; do [ -z "$line" ] || say "$line"; done
+}
+
+# catalog: the seed on a control host that answers, the units' state aside.
+catalog() {
+  curl -fsS --max-time 5 -o /dev/null "$url/openapi.json" 2> /dev/null ||
+    fail "the control host does not answer on $url: run tools/local-weft.sh up first"
+  seed_catalog
+}
+
 up() {
   if all_active; then
     say "already running at $url"
     providers_file
     define_gpu_class
+    seed_catalog
     status
     exit 0
   fi
@@ -634,7 +704,7 @@ up() {
   if listens "$port"; then
     fail "something listens on port $port already: set WEFT_LOCAL_PORT to a free port"
   fi
-  for tool in systemd-run systemctl curl ss sha256sum /usr/bin/bwrap /usr/bin/socat; do
+  for tool in systemd-run systemctl curl jq ss sha256sum /usr/bin/bwrap /usr/bin/socat; do
     command -v "$tool" > /dev/null 2>&1 || fail "$tool is missing"
   done
   mkdir -p "$dir"
@@ -644,6 +714,7 @@ up() {
   start_control
   operator_steps
   define_gpu_class
+  seed_catalog
   start_agent
   start_provider
   status
@@ -890,6 +961,13 @@ pod_grants() {
       '.architecture.parts[$p].grants = ((.architecture.parts[$p].grants // []) + [{secret: $s, mode: "EnvVar", target: $t, pin: "Latest"}])' \
       "$submission" > "$submission.new" && mv -f "$submission.new" "$submission" ||
       fail "could not add the grant of $secret to $secret_reader to $submission"
+    # The control host refuses a submission whose digests.architecture is not the SHA-256 of the
+    # architecture's canonical JSON (keys sorted, no white space: jq -S -c), so the added grant
+    # writes the digest again.
+    arch_digest=sha256:$(jq -S -c -j '.architecture' "$submission" | sha256sum | cut -d' ' -f1)
+    jq -c --arg d "$arch_digest" '.digests.architecture = $d' "$submission" > "$submission.new" &&
+      mv -f "$submission.new" "$submission" ||
+      fail "could not write the architecture digest of $submission"
     submitted=$(cat "$submission")
   done <<EOF
 $pods
@@ -1305,4 +1383,5 @@ case $action in
   apply) apply ;;
   secret) secret ;;
   probe) probe ;;
+  catalog) catalog ;;
 esac

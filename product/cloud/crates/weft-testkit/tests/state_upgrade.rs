@@ -9,7 +9,8 @@
 //! as the platform's and moves its secrets to scope `Platform`, once, and logs each step.
 
 use weft_impl::behaviour::{
-    BindingStorage, BucketStorage, NodePoolStorage, ScopeStorage, SecretGrantStorage, SecretStorage,
+    BindingStorage, BucketStorage, NodePoolStorage, OfferingStorage, ScopeStorage,
+    SecretGrantStorage, SecretStorage,
 };
 use weft_impl::context::mint;
 use weft_impl::storage::codec::{Codec, Value};
@@ -25,15 +26,20 @@ use weft_types::secrets::{
     DeliveryMode, DeliveryTarget, SecretData, SecretGrantData, SecretGrantSnapshot,
     SecretGrantState, SecretName, SecretScope, SecretSnapshot, SecretState, VersionPin,
 };
+use weft_types::services::{
+    OfferingCategory, OfferingData, OfferingKind, OfferingSnapshot, OfferingState,
+};
 use weft_types::shared::{
-    BindingId, BucketId, ClaimId, CloudId, CpuArch, FilesystemId, NodePoolId, ScopeId,
-    SecretBackendId, SecretGrantId, SecretId, WorkloadIdentity, ZoneName,
+    BindingId, BucketId, ClaimId, CloudId, CpuArch, EngineId, FilesystemId, NodePoolId, OfferingId,
+    ScopeId, SecretBackendId, SecretGrantId, SecretId, WorkloadIdentity, ZoneName,
 };
 
 const NODE_POOL: &str = "weft.infrastructure.NodePool";
 const SCOPE: &str = "weft.scope.Scope";
 const BUCKET: &str = "weft.resources.Bucket";
 const BINDING: &str = "weft.claims.Binding";
+const SECRET: &str = "weft.secrets.Secret";
+const OFFERING: &str = "weft.services.Offering";
 
 /// A stored row as it is in the state file, whatever it holds.
 struct Raw(Value);
@@ -180,6 +186,7 @@ fn scope_secret(scope_id: &ScopeId, name: &str) -> (SecretId, Row) {
             path: None,
             name: SecretName(name.to_owned()),
             backend_id: SecretBackendId(uuid()),
+            managed_by: None,
         },
     });
     (secret_id, row)
@@ -505,5 +512,88 @@ fn bucket_and_binding_rows_from_before_3f39b49_read_their_new_members_absent() {
             binding.data.bucket_id
         ),
         (BindingState::Active, None, None)
+    );
+}
+
+/// cloudspec 5535eb3 (`story:cloudspec-pin-5535eb3`, outcome 5): a state file written before the
+/// pin holds secrets without `managed_by`. A control host of this build starts on it and reads the
+/// secret as not managed, the rest kept.
+#[test]
+fn a_secret_row_from_before_5535eb3_reads_managed_by_absent() {
+    let dir = TempDir::new();
+    let state = dir.path().join("state.db");
+    let secret_id = SecretId(uuid());
+    weft_testkit::seed(
+        &state,
+        vec![Row::Secret(SecretSnapshot {
+            state: SecretState::Active,
+            data: SecretData {
+                secret_id: secret_id.clone(),
+                scope_id: ScopeId(uuid()),
+                scope: SecretScope::Formation,
+                path: None,
+                name: SecretName("registry-pull".to_owned()),
+                backend_id: SecretBackendId(uuid()),
+                managed_by: Some("claude".to_owned()),
+            },
+        })],
+    );
+    let store = Store::open(&state).expect("the state file opens");
+    drop_members(&store, SECRET, &secret_id, &["managed_by"]);
+    drop(store);
+
+    let host = open_host(&dir, &state);
+    let secret = SecretStorage::get(host.ports(), &secret_id).expect("the secret");
+    assert_eq!(
+        (
+            secret.state,
+            secret.data.name.0.as_str(),
+            secret.data.managed_by
+        ),
+        (SecretState::Active, "registry-pull", None)
+    );
+}
+
+/// cloudspec 9b2cd64 (`story:managed-catalog-ai`): a state file written before the pin holds
+/// offerings without `category`. A control host of this build starts on it and reads the offering
+/// with the category absent (not yet categorised), the rest kept.
+#[test]
+fn an_offering_row_from_before_9b2cd64_reads_category_absent() {
+    let dir = TempDir::new();
+    let state = dir.path().join("state.db");
+    let offering_id = OfferingId(uuid());
+    weft_testkit::seed(
+        &state,
+        vec![Row::Offering(OfferingSnapshot {
+            state: OfferingState::Published,
+            data: OfferingData {
+                offering_id: offering_id.clone(),
+                name: "vectors".to_owned(),
+                kind: OfferingKind::Vector,
+                summary: "A vector index.".to_owned(),
+                engine_id: EngineId(uuid()),
+                category: Some(OfferingCategory::Ai),
+            },
+        })],
+    );
+    let store = Store::open(&state).expect("the state file opens");
+    drop_members(&store, OFFERING, &offering_id, &["category"]);
+    drop(store);
+
+    let host = open_host(&dir, &state);
+    let offering = OfferingStorage::get(host.ports(), &offering_id).expect("the offering");
+    assert_eq!(
+        (
+            offering.state,
+            offering.data.name.as_str(),
+            offering.data.kind,
+            offering.data.category
+        ),
+        (
+            OfferingState::Published,
+            "vectors",
+            OfferingKind::Vector,
+            None
+        )
     );
 }

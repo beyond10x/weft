@@ -28,8 +28,8 @@
 # slot job may run on a build node, which keeps the job's target directory between jobs but
 # removes every ignored path of the checkout outside it (website/node_modules among them) before
 # the next job, so an install in website/ never survived and npm ci ran in every gate. Runs the
-# builds and tests itself, so it runs under slot (`slot --timeout 15m task docs-site`, or inside
-# `slot task check`).
+# builds and tests itself, so it runs under slot (`slot --tokens 7 --timeout 15m task docs-site`, or inside
+# the gate, `slot --tokens 7 --timeout 30m sh -c '... task check'`).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 
@@ -109,6 +109,17 @@ if [ -z "${UX_PORT:-}" ]; then
   export UX_PORT
 fi
 echo "docs-site: ux serves on 127.0.0.1:$UX_PORT"
+# Workers of the ux run (website/playwright.config.ts). The forge's runner keeps the config's 2. A
+# build node of the pool shares its CPUs with every other job and holds no job to its slot count:
+# measured 2026-11-29 on a node at load 47 of 32 CPUs, 2 workers took 96 to 104 s against the run's
+# 105 s limit (with --tokens 1 and 4 alike), 4 took 67 to 73 s, 6 took 51 to 52 s. The gate holds
+# one slot per worker and one for the build, the server and the browser: slot --tokens 7
+# (AGENTS.md; tools/check.d/46-docs-site-tokens.sh holds the two numbers together).
+if [ "${CI:-}" != true ]; then
+  : "${UX_WORKERS:=6}"
+  export UX_WORKERS
+fi
+echo "docs-site: ux runs ${UX_WORKERS:-2} workers"
 step ux npm --prefix "$site" run ux
 step typecheck npm --prefix "$site" run typecheck
 echo "docs-site: total $(( $(date +%s) - start )) s"

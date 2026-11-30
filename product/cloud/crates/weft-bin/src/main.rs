@@ -42,13 +42,14 @@
 //! the open scope marked as the platform's (`weft.scope.Scope.platform`, opened by the cluster
 //! operator with `OpenScope {platform: true}`, cloudspec 7cc0c24; [`StoreSecrets`]); otherwise,
 //! and while no open scope is marked, every provider stays Registered with `secret-missing` and
-//! none is called. `GET /weft/providers` lists them for the cluster operator. The file is read
+//! none is called. `GET /weft/providers` lists them for the cluster operator, and `POST
+//! /weft/providers/<name>/start` starts a Runpod preset the entry offers. The file is read
 //! again every second.
 //!
 //! The member secrets of the providers' claude members are granted to the platform's part
 //! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
 //! named by account is made ([`weft_bin::member_grants`], `story:claude-member-secrets`); `GET
-//! /weft/managed-secrets` lists the secrets a provider manages.
+//! /weft/managed-secrets` lists the secrets a provider manages, by their `managed_by`.
 //!
 //! With `--secret-store <dir>` the backend `ClusterStore` is an encrypted file in `<dir>`
 //! ([`weft_bin::secrets`]): values entered with `weft secret set` are delivered to a starting
@@ -332,13 +333,12 @@ fn main() -> ExitCode {
             if let Some(reply) = site.as_ref().and_then(|site| site.answer(request)) {
                 reply
             } else if request.path == member_grants::PATH {
-                let answer =
-                    member_grants::answer(host.ports(), host.members(), request, TRUST_CALLERS);
+                let answer = member_grants::answer(host.ports(), request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
                 let actor = caller.as_ref().map(|caller| caller.actor.name());
                 host.log().request(None, actor, answer.status);
                 answer.into()
-            } else if request.path == providers::PATH {
+            } else if providers::serves(&request.path) {
                 let answer = providers.answer(request, TRUST_CALLERS);
                 let (caller, _) = weft_bin::authenticate(request, TRUST_CALLERS);
                 let actor = caller.as_ref().map(|caller| caller.actor.name());

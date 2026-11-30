@@ -4,11 +4,12 @@
 # below, made under target/docs-spec-pages-test/:
 #   component  ess/ with a fifth component (`weft-probe`, which takes `weft.metering`, its commands
 #              and its events over from weft-control): the components table misses a row;
-#   kind       ess/ with a twelfth variant of weft.services.OfferingKind (`ledger`, in the copy of
+#   kind       ess/ with a thirteenth variant of weft.services.OfferingKind (`ledger`, in the copy of
 #              the vendored file ess/cloud/8-services/services.yaml): the
 #              hand-written kinds table misses a row;
 #   mode       the pages with one binding mode taken out of the generated block;
-#   kind-no-text, catalog-owner, services-owner, cells, placement   see each case below.
+#   kind-no-text, kind-category, catalog-owner, services-owner, cells, placement   see each case
+#              below.
 # Besides the hook, it checks the component cells against the IR and, with
 # tools/docs-check.d/20-planned-banners.sh, that both pages keep their Planned banner.
 # Each case must also print the reason it names, so a hook that fails for another reason (an
@@ -67,7 +68,7 @@ mkdir -p "$work/kind" && cp -R ess "$work/kind/ess" || exit 2
 awk '
   /^  - name: weft\.services\.OfferingKind$/ { on = 1 }
   { print }
-  on && /^      - queue$/ { print "      - ledger"; on = 0; done = 1 }
+  on && /^      - \{name: queue, / { print "      - {name: ledger, attributes: {category: data}}"; on = 0; done = 1 }
   END { if (!done) exit 1 }
 ' ess/cloud/8-services/services.yaml > "$work/kind/ess/cloud/8-services/services.yaml" || exit 2
 DOCS_SPEC_ESS=$work/kind/ess DOCS_SPEC_PAGES=$pages expect kind 1 'kinds table: rows differ'
@@ -88,11 +89,22 @@ DOCS_SPEC_ESS=ess DOCS_SPEC_PAGES=$work/mode/pages expect mode 1 'generated bloc
 # and an empty second cell must fail the hook.
 mkdir -p "$work/kind-no-text/pages" && cp "$pages/components.md" "$pages/managed-services.md" "$work/kind-no-text/pages/" || exit 2
 awk '
-  /^\| `queue` \|/ && !done { print "| `queue` | |"; done = 1; next }
+  /^\| `queue` \|/ && !done { print "| `queue` | | `messaging` |"; done = 1; next }
   { print }
   END { if (!done) exit 1 }
 ' "$pages/managed-services.md" > "$work/kind-no-text/pages/managed-services.md" || exit 2
 DOCS_SPEC_ESS=ess DOCS_SPEC_PAGES=$work/kind-no-text/pages expect kind-no-text 1 'kinds table'
+
+# kind-category (story managed-catalog-ai): the last cell of a kinds row is the category its kind
+# names in weft.services.OfferingKind (attribute `category`, cloudspec 9b2cd64); a page that puts
+# `knowledge` in `data` must fail the hook.
+mkdir -p "$work/kind-category/pages" && cp "$pages/components.md" "$pages/managed-services.md" "$work/kind-category/pages/" || exit 2
+awk '
+  /^\| `knowledge` \|/ && !done { sub(/\| `ai` \|$/, "| `data` |"); done = 1 }
+  { print }
+  END { if (!done) exit 1 }
+' "$pages/managed-services.md" > "$work/kind-category/pages/managed-services.md" || exit 2
+DOCS_SPEC_ESS=ess DOCS_SPEC_PAGES=$work/kind-category/pages expect kind-category 1 'kinds table: categories differ'
 
 # move_owner <case> <domain> <component>: a copy of ess/ in which <domain> moves from weft-control
 # to the new <component>, and of both pages with the generator run on it, as an author would. The

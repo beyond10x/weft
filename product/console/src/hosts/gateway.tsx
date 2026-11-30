@@ -34,7 +34,7 @@ type Part = 'gateway' | 'pool' | 'control';
 const PART_NAME: Record<Part, string> = { gateway: 'The gateway', pool: 'The pool', control: 'The control host' };
 const PART_VARIABLE: Record<Part, string> = { gateway: 'WEFT_GATEWAY_URL', pool: 'WEFT_POOL_URL', control: 'WEFT_CONTROL_URL' };
 /** The actor GET /weft/providers answers (weft-bin's providers.rs). */
-const PROVIDER_READER = 'weft.actors.ClusterOperator';
+export const PROVIDER_READER = 'weft.actors.ClusterOperator';
 
 type Answer =
   | { state: 'loading'; address?: string }
@@ -76,7 +76,7 @@ function readServices(): ServicesConfig | undefined {
 }
 
 /** The answer of `part` to `GET <path>`: from the fixture in fixture mode, else through the console's server; asked again when `round` changes. */
-function useAnswer(part: Part, path: string, round = 0): Answer {
+export function useAnswer(part: Part, path: string, round = 0): Answer {
   const app = useApp();
   const services = useMemo(readServices, []);
   const fixture = !app.live && !services;
@@ -112,7 +112,7 @@ function useAnswer(part: Part, path: string, round = 0): Answer {
 }
 
 /** The answer drawn: a skeleton, the part as not configured or failed with its address, or `children`. */
-function Answered({ part, path, answer, children }: { part: Part; path: string; answer: Answer; children: (body: Json) => ReactNode }) {
+export function Answered({ part, path, answer, children }: { part: Part; path: string; answer: Answer; children: (body: Json) => ReactNode }) {
   if (answer.state === 'loading') return <Skeleton rows={3} />;
   if (answer.state === 'unconfigured') return <EmptyState title="Not configured" message={`${PART_NAME[part]} has no address: start the console's server with ${PART_VARIABLE[part]}.`} />;
   if (answer.state === 'failed') {

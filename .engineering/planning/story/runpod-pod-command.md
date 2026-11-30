@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-pod-command
 kind: story
-status: active
+status: implemented
 title: An operator starts, lists, stops and removes a secure Runpod pod with weft; the pod's vLLM takes an API key the gateway sends
 relations:
 - decomposes: epic:model-gateway
@@ -27,10 +27,11 @@ scope:
   path: tools/local-weft.sh
 - confidence: cited
   path: website/docs/run/
-revision: 12
+revision: 13
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T20:50:41Z", actor: "human:operator", revision: 11}
 - {from: "proposed", to: "active", at: "2026-11-29T20:50:41Z", actor: "human:operator", revision: 12, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T22:46:06Z", actor: "human:operator", revision: 13, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

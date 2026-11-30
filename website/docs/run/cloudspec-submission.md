@@ -26,7 +26,7 @@ cloudspec generate weft --from <bundle|architecture> [--binding <file>] --out su
 `--from` takes a `cloudspec-architecture/2` document or a bundle that cloudspec translates first.
 In that format each part names what it is by its `kind` alone and writes no `block`.
 The format is specified in cloudspec's
-[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/6f71abf1dbe69b8c13958359d25fc5728a8a5f4c/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11, Weft submission](https://github.com/beyond10x/cloudspec/blob/9b2cd64c315d3e15e18fc14bc65eb4c5d46f0f6c/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below.
 
 The file is one JSON object, format `cloudspec-weft-submission/1`, with exactly five members:
@@ -98,7 +98,7 @@ binding names its player in `needs.<contract>.<name>.engine`, a built-in service
 refused with the rule `contract_unbound`.
 
 The full table of rules is in cloudspec's
-[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/6f71abf1dbe69b8c13958359d25fc5728a8a5f4c/docs/layers/translation.md#11-weft-submission),
+[`docs/layers/translation.md` § 11](https://github.com/beyond10x/cloudspec/blob/9b2cd64c315d3e15e18fc14bc65eb4c5d46f0f6c/docs/layers/translation.md#11-weft-submission),
 at the commit of the goldens below. When the coverage refuses an object, `cloudspec generate weft`
 exits 1 and still writes the file.
 
@@ -108,7 +108,7 @@ exits 1 and still writes the file.
 holds seven submissions written by cloudspec. `goldens.lock` records the cloudspec commit they
 come from and the sha256 of each file. A test fails when a file differs from its line, or when
 the lock records another commit than `CLOUDSPEC_REV`. The goldens, the vendored blocks and
-`CLOUDSPEC_REV` are at cloudspec `6f71abf`, which writes `cloudspec-architecture/2`. That commit
+`CLOUDSPEC_REV` are at cloudspec `9b2cd64`, which writes `cloudspec-architecture/2`. That commit
 also writes `managed.submission.json`, a gateway part that needs the credential pool as the managed
 offering `weft.credential-pool`; weft does not copy it yet.
 

@@ -905,15 +905,15 @@ pages:
         search: {binds: state.search, placeholder: Search secrets}
       # story:claude-member-secrets: a secret a provider manages (claude-<account> of a claude
       # member named by account) is hidden until "Show managed secrets" is on, and names its
-      # provider. weft.secrets.Secret has no field for it (asked of cloudspec), and a client row
-      # filter admits `in` only over a literal list, so the list is a host slot: SecretList
-      # (src/hosts/secrets.tsx) joins the rows with the control host's GET /weft/managed-secrets and
-      # draws them as the collection it stands in for: name, scope, path, backend and state plus
+      # provider. The provider is the row's managed_by (story:cloudspec-pin-5535eb3, cloudspec
+      # 5535eb3), but ess-ui/1 has no switch that turns a row filter on and off and no count of the
+      # rows a filter hides, so the list is a host slot: SecretList (src/hosts/secrets.tsx) draws
+      # the rows as the collection it stands in for: name, scope, path, backend and state plus
       # Managed by, the grants of a secret on expand, and the row actions version and grant.
       - {name: list, remove: true}
       - name: rows
         host: SecretList
-        reason: "weft.secrets.Secret has no field naming the provider that manages a secret, and the control host's GET /weft/managed-secrets is no ESS view; managed secrets are hidden until the operator shows them"
+        reason: "ess-ui/1 has no switch that turns a row filter on and off, nor a count of the rows it hides; a secret whose managed_by names a provider is hidden until the operator shows it"
         stands_in_for: collection
         reads: {view: weft.secrets.Secrets, key: secret_id, params: {scope_id: actor.scope_id}}
     overlays:

@@ -81,3 +81,18 @@ control:
       rows:
         - {name: gpu-cloud, adapter: runpod, contributes: [machines, offerings], secret: GPU_CLOUD_API_KEY, state: Registered, reason: secret-missing, machines: [], offerings: []}
         - {name: model-cloud, adapter: runpod, contributes: [offerings], secret: MODEL_CLOUD_API_KEY, state: Ready, reason: null, machines: [], offerings: [{contract: model_endpoint, id: offering-1, name: assistant-large}]}
+        - name: preset-cloud
+          adapter: runpod
+          contributes: [machines, offerings]
+          secret: PRESET_CLOUD_API_KEY
+          state: Ready
+          reason: null
+          machines: [{id: gpu-48g, name: GPU 48 GB, device_kind: gpu-48g, count: null, memory_gb: 48}]
+          offerings:
+            - {contract: model_endpoint, id: chat-27b, name: chat-27b@fp8, price: {model: Example/Chat-27B-FP8, machine: gpu-48g, per_hr_usd: 1.09, ceiling_per_hr_usd: 2.0}}
+            - {contract: model_endpoint, id: chat-70b, name: chat-70b@fp8, price: {model: Example/Chat-70B-FP8, machine: null, per_hr_usd: null, ceiling_per_hr_usd: 2.0}}
+  # The answers of POST /weft/providers/<name>/start (the section Start a model on Runpod), per <provider>/<preset>.
+  starts:
+    preset-cloud/chat-27b:
+      status: 201
+      body: {provider: preset-cloud, preset: chat-27b, model: chat-27b@fp8, pod: pod-example-1, gpu: gpu-48g, per_hr_usd: 1.09, cost_per_hr_usd: 1.09, written: true}

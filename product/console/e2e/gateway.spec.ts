@@ -135,6 +135,37 @@ test('the page shows how to use the gateway, its models, capacity, members, sess
   expect([...gateway.seen, ...pool.seen].filter((s) => s.method !== 'GET')).toEqual([]);
 });
 
+// story runpod-model-presets, Acceptance 2. A control stub and a console of this test's own, so
+// the start it sends is not seen by the other tests.
+test('Start a model on Runpod: the provider, the model with its cost, then OK sends the start of that preset only', async ({ page }) => {
+  const own = await startControlStub();
+  const consoleServer = await serveConsole({ WEFT_CONTROL_URL: own.url, WEFT_GATEWAY_URL: gateway.url, WEFT_POOL_URL: pool.url });
+  try {
+    await page.goto(`${consoleServer.url}${PAGE}`);
+    await settled(page);
+    const section = page.getByRole('region', { name: 'Start a model on Runpod' });
+    await section.getByRole('combobox', { name: 'Provider' }).selectOption('rec-preset-cloud');
+    const models = section.getByRole('group', { name: 'Model' });
+    await expect(models).toContainText('0.59 USD/hr on rec-gpu-48');
+    // A preset with no GPU type in stock at or under its ceiling cannot be picked.
+    await expect(models).toContainText('No GPU type in stock at or under 2.00 USD/hr');
+    await expect(models.getByRole('radio', { name: /rec-large@fp8/ })).toBeDisabled();
+    const ok = section.getByRole('button', { name: 'OK' });
+    await expect(ok).toBeDisabled();
+    await models.getByRole('radio', { name: /rec-chat@fp8/ }).check();
+    await expect(section).toContainText('Starts one pod of rec-chat@fp8 on rec-gpu-48 at 0.59 USD/hr');
+    expect(own.seen.filter((s) => s.method === 'POST')).toEqual([]);
+    await ok.click();
+    await expect(section.getByRole('status')).toHaveText('Started pod rec-pod-7 on rec-gpu-48 at 0.59 USD/hr; rec-chat@fp8 is a pod of rec-preset-cloud');
+    expect(own.seen.filter((s) => s.method === 'POST')).toEqual([
+      { method: 'POST', path: '/weft/providers/rec-preset-cloud/start', query: {}, caller: expect.objectContaining({ actor: 'weft.actors.ClusterOperator' }), body: { preset: 'rec-preset-a' } },
+    ]);
+  } finally {
+    consoleServer.proc.kill();
+    await own.close();
+  }
+});
+
 // story gateway-probe-and-counters, Acceptance 3. A gateway stub and a console of this test's own,
 // so the POSTs it sends are not seen by the other tests, which check that nothing but GET is sent.
 test('"Send test request" shows the probe\'s route, status and member; the Requests section shows the counters; a POST to any other path is 405', async ({ page, request }) => {

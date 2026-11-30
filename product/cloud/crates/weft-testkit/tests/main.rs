@@ -1,6 +1,7 @@
 //! The one integration-test binary of weft-testkit.
 
 mod architecture_groups;
+mod catalog_seed;
 mod claude_cli;
 mod cloudspec_apply;
 mod cloudspec_apply_args;
@@ -32,6 +33,7 @@ mod release_later_steps;
 mod release_live;
 mod release_steps;
 mod runpod_pod_command;
+mod runpod_presets;
 mod runpod_scale_down;
 mod secret_store;
 mod short_dir;

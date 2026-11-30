@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-29T22:50:00Z",
+  "actor": "human:operator",
+  "artifact": "story:managed-catalog-ai",
+  "kind": "story",
+  "revision": 10,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the owner's catalog request relayed by the operator, 2026-11-29"
+  }
+}

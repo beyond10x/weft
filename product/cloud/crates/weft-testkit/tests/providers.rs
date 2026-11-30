@@ -631,25 +631,38 @@ const POD_GPU: &str = "AMD Instinct MI300X OAM";
 /// The model the pod tests serve.
 const POD_MODEL: &str = "Qwen/Qwen2.5-7B-Instruct";
 
-/// A stub of Runpod's pod mutations: records the GraphQL text of every request it is sent and
-/// answers the documented shapes of `podFindAndDeployOnDemand`, `podStop` and `podTerminate` to a
+/// What [`pod_stub`] records of a pod create of Runpod's REST API v2: this prefix, then the body.
+const CREATE: &str = "POST /v2/pods ";
+
+/// A stub of Runpod's pod calls: records the GraphQL text of every GraphQL request it is sent, and
+/// [`CREATE`] with the body of a pod create (`POST /v2/pods`), and answers the documented shapes of
+/// the create (`201` with the pod, its status `PROVISIONING`), `podStop` and `podTerminate` to a
 /// request with the bearer `SECRET_VALUE`.
 fn pod_stub() -> (String, Arc<Mutex<Vec<String>>>) {
     let queries = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&queries);
     let address = http_json::serve("127.0.0.1:0", move |request| {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-        let query = body["query"].as_str().unwrap_or_default().to_owned();
+        let create = (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/pods");
+        let query = if create {
+            format!("{CREATE}{body}")
+        } else {
+            body["query"].as_str().unwrap_or_default().to_owned()
+        };
         seen.lock().expect("the record locks").push(query.clone());
         let bearer = format!("Bearer {SECRET_VALUE}");
         if request.header("authorization") != Some(bearer.as_str()) {
             return recorded(401, UNAUTHORIZED);
         }
-        let answer = if query.contains("podFindAndDeployOnDemand") {
-            json!({"data": {"podFindAndDeployOnDemand": {
-                "id": POD_ID, "desiredStatus": "RUNNING", "imageName": "recorded-image",
-                "machineId": "m4x8q2"}}})
-        } else if query.contains("podStop") {
+        if create {
+            return http_json::Response::json(
+                201,
+                &json!({"id": POD_ID, "name": body["name"], "image": body["image"],
+                        "status": "PROVISIONING", "cloud": "SECURE",
+                        "gpu": {"id": body["gpu"]["id"], "count": 1, "vcpuCount": 8, "memory": 32}}),
+            );
+        }
+        let answer = if query.contains("podStop") {
             json!({"data": {"podStop": {"id": POD_ID, "desiredStatus": "EXITED"}}})
         } else if query.contains("podTerminate") {
             json!({"data": {"podTerminate": null}})
@@ -685,9 +698,20 @@ fn pod_request(extra: &Value) -> Value {
     request
 }
 
-/// Acceptance 2: a start through the stub sends one `podFindAndDeployOnDemand` whose input names
-/// the secure cloud, the GPU type and count, the vLLM image, the model, port 8000 and the volume;
-/// the answer's pod id comes back.
+/// The body of the one pod create of `queries`.
+fn the_create(queries: &[String]) -> Value {
+    assert_eq!(queries.len(), 1, "one request: {queries:?}");
+    let body = queries[0]
+        .strip_prefix(CREATE)
+        .unwrap_or_else(|| panic!("not a pod create: {}", queries[0]));
+    serde_json::from_str(body).expect("the create's body is JSON")
+}
+
+/// Acceptance 2 (`story:runpod-secure-pods`, `story:runpod-pod-entrypoint`): a start through the
+/// stub sends one pod create of Runpod's REST API v2 on the host of `base_url`, whose body names
+/// the secure cloud, the GPU type and count, the vLLM image, the vLLM argv as the container's
+/// entrypoint with an empty CMD, the model, port 8000 and the volume; the answer's pod id and
+/// status come back.
 #[test]
 fn a_pod_start_sends_the_secure_cloud_the_gpu_type_the_image_and_the_model() {
     let (base_url, queries) = pod_stub();
@@ -697,45 +721,70 @@ fn a_pod_start_sends_the_secure_cloud_the_gpu_type_the_image_and_the_model() {
         .start_pod(&spec, &Secret::new(SECRET_VALUE.to_owned()))
         .expect("the stub deploys");
     assert_eq!(pod.id, POD_ID);
-    assert_eq!(pod.desired_status.as_deref(), Some("RUNNING"));
+    assert_eq!(pod.desired_status.as_deref(), Some("PROVISIONING"));
+    assert_eq!(pod.gpu.as_deref(), Some(POD_GPU));
 
     let queries = queries.lock().expect("the record locks");
-    assert_eq!(queries.len(), 1, "one request: {queries:?}");
-    let mutation = &queries[0];
-    for part in [
-        "mutation",
-        "podFindAndDeployOnDemand(input: {",
-        "cloudType: SECURE",
-        &format!("gpuTypeId: {}", json!(POD_GPU)),
-        "gpuCount: 1",
-        &format!("imageName: {}", json!(runpod::DEFAULT_IMAGE)),
-        &format!("{{key: \"MODEL_NAME\", value: {}}}", json!(POD_MODEL)),
-        &format!("dockerArgs: {}", json!(format!("{POD_MODEL} --port 8000"))),
-        "ports: \"8000/http\"",
-        "volumeInGb: 60",
-        "containerDiskInGb: 30",
-        "name: \"weft-model-qwen\"",
-    ] {
-        assert!(
-            mutation.contains(part),
-            "the mutation lacks `{part}`: {mutation}"
-        );
-    }
+    let body = the_create(&queries);
     assert_eq!(
-        mutation.matches("cloudType").count(),
-        1,
-        "one cloud type: {mutation}"
+        body,
+        json!({
+            "name": "weft-model-qwen",
+            "image": runpod::DEFAULT_IMAGE,
+            "cloud": "SECURE",
+            "gpu": {"id": POD_GPU, "count": 1},
+            "entrypoint": ["vllm", "serve", POD_MODEL, "--host", "0.0.0.0", "--port", "8000",
+                           "--served-model-name", POD_MODEL, "--generation-config", "vllm"],
+            "cmd": [],
+            "env": {
+                "MODEL_NAME": POD_MODEL,
+                "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+                "HF_HOME": "/workspace/huggingface",
+            },
+            "ports": ["8000/http"],
+            "disk": 30,
+            "mounts": {"persistent": {"size": 60, "path": "/workspace"}},
+        })
     );
-    for other in ["COMMUNITY", "ALL"] {
-        assert!(
-            !mutation.contains(other),
-            "the mutation names {other}: {mutation}"
-        );
-    }
+    assert_eq!(spec.served_model_name(), POD_MODEL);
+    let sent = body.to_string();
+    assert!(!sent.contains("COMMUNITY"), "{sent}");
     assert!(
-        !mutation.contains(SECRET_VALUE),
+        !sent.contains(SECRET_VALUE),
         "the key is in the header only"
     );
+}
+
+/// Acceptance 2: the last guard before a pod create is sent refuses every body whose `cloud` is
+/// not exactly the string `SECURE`, and one that names `cloudType` besides.
+#[test]
+fn the_guard_before_a_create_refuses_every_cloud_but_secure() {
+    let body = |cloud: Value| {
+        let mut body = json!({"name": "p", "image": "i", "gpu": {"id": "g", "count": 1}});
+        if !cloud.is_null() {
+            body["cloud"] = cloud;
+        }
+        body
+    };
+    assert!(runpod::secure_create(&body(json!("SECURE"))).is_ok());
+    let mut both = body(json!("SECURE"));
+    both["cloudType"] = json!("COMMUNITY");
+    for refused in [
+        body(json!("COMMUNITY")),
+        body(json!("ALL")),
+        body(json!("secure")),
+        body(json!(["SECURE"])),
+        body(Value::Null),
+        both,
+    ] {
+        assert!(
+            matches!(
+                runpod::secure_create(&refused),
+                Err(runpod::StartError::CloudTypeRefused { .. })
+            ),
+            "{refused}"
+        );
+    }
 }
 
 /// The image is a setting: an entry that names `image` deploys that image.
@@ -749,10 +798,7 @@ fn a_pod_start_deploys_the_image_the_settings_name() {
         .start_pod(&spec, &Secret::new(SECRET_VALUE.to_owned()))
         .expect("the stub deploys");
     let queries = queries.lock().expect("the record locks");
-    assert!(
-        queries[0].contains(&format!("imageName: {}", json!(image))),
-        "{queries:?}"
-    );
+    assert_eq!(the_create(&queries)["image"], json!(image), "{queries:?}");
 }
 
 /// Acceptance 2: a start request that names the community cloud, or any cloud type but SECURE,

@@ -11,8 +11,9 @@
 #      owns and the number of commands it accepts, as the IR has them (read here, not through the
 #      generator);
 #   4. the first cells of the hand-written kinds table (the first table under `## Offering kinds`)
-#      are the variants of weft.services.OfferingKind, in their order, and no row has an empty
-#      second cell (what the kind is for);
+#      are the variants of weft.services.OfferingKind, in their order, no row has an empty
+#      second cell (what the kind is for), and the last cell of each row is the category its kind
+#      names (the attribute `category` of the variant, cloudspec 9b2cd64);
 #   5. the owners of the catalog and of the managed services are the ones the IR names: every
 #      component that managed-services.md names in backticks outside its generated blocks owns
 #      weft.services when its line holds "weft.services", and weft.catalog when its line holds
@@ -97,7 +98,8 @@ if ! cmp -s "$work/cells.want" "$work/cells.got"; then
 fi
 
 # 4. the hand-written kinds table
-jq -r '.types["weft.services.OfferingKind"].body.variants[]' "$work/ir.json" > "$work/kinds.want" 2> /dev/null && [ -s "$work/kinds.want" ] ||
+# A variant is a name, or an object with its name and its attributes (cloudspec 9b2cd64).
+jq -r '.types["weft.services.OfferingKind"].body.variants[] | if type == "string" then . else .name end' "$work/ir.json" > "$work/kinds.want" 2> /dev/null && [ -s "$work/kinds.want" ] ||
   { echo "30-docs-spec-pages: no weft.services.OfferingKind variants in $spec" >&2; exit 2; }
 rows "$pages/managed-services.md" '## Offering kinds' '## ' > "$work/kinds.rows" || exit 2
 cut -f1 "$work/kinds.rows" > "$work/kinds.got" || exit 2
@@ -110,6 +112,15 @@ awk -F '\t' 'NF < 2 || $2 == "" { print $1 }' "$work/kinds.rows" > "$work/kinds.
 if [ -s "$work/kinds.empty" ]; then
   echo "30-docs-spec-pages: $pages/managed-services.md: kinds table: no text of what the kind is for in the rows of:"
   sed 's/^/  /' "$work/kinds.empty"
+  failed=1
+fi
+# The last cell of each row is the category its kind names (attribute `category`).
+jq -r '.types["weft.services.OfferingKind"].body.variants[]
+  | if type == "string" then "\(.)\t" else "\(.name)\t\([.attributes[]? | select(.name == "category") | .value] | first // "")" end' "$work/ir.json" > "$work/categories.want" || exit 2
+awk -F '\t' '{ print $1 "\t" (NF >= 3 ? $NF : "") }' "$work/kinds.rows" > "$work/categories.got" || exit 2
+if ! cmp -s "$work/categories.want" "$work/categories.got"; then
+  echo "30-docs-spec-pages: $pages/managed-services.md: kinds table: categories differ from the attribute category of weft.services.OfferingKind (< specification, > page):"
+  diff "$work/categories.want" "$work/categories.got" | grep '^[<>]'
   failed=1
 fi
 

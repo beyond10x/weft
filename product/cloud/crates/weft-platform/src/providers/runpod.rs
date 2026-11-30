@@ -12,21 +12,33 @@
 //!   `model_endpoint`.
 //!
 //! Besides the registry's calls, the adapter starts, stops and removes an on-demand pod that serves
-//! one model with vLLM (`story:runpod-secure-pods`): [`Runpod::start_pod`] sends
-//! `podFindAndDeployOnDemand`, [`Runpod::stop_pod`] `podStop`, [`Runpod::terminate_pod`]
-//! `podTerminate`. Every pod runs on Runpod's secure cloud: a [`PodSpec`] has no cloud type, the
-//! deploy always writes [`CLOUD_TYPE`], a request or a setting that names another cloud type is
-//! refused ([`StartError::CloudTypeRefused`]), and [`secure_only`] checks the mutation text once
-//! more before it is sent. Neither the gateway nor the control host calls `start_pod` or
-//! `terminate_pod`.
+//! one model with vLLM (`story:runpod-secure-pods`): [`Runpod::start_pod`] sends the pod create of
+//! Runpod's REST API v2 (`POST /v2/pods`, [`Runpod::create_url`]), [`Runpod::stop_pod`] `podStop`,
+//! [`Runpod::terminate_pod`] `podTerminate`. Every pod runs on Runpod's secure cloud: a
+//! [`PodSpec`] has no cloud type, the create always writes [`CLOUD_TYPE`] as its `cloud`, a request
+//! or a setting that names another cloud type is refused ([`StartError::CloudTypeRefused`]), and
+//! [`secure_create`] checks the body once more before it is sent. Neither the gateway nor the
+//! control host calls `start_pod` or `terminate_pod`.
 //!
 //! The operator's command `weft runpod pods|start|stop|terminate` (`story:runpod-pod-command`)
 //! calls them, and [`Runpod::list_pods`] ([`PODS`]). Its `start` goes through
-//! [`Runpod::start_pod_with_key`]: the pod's vLLM server gets `--max-model-len` and
-//! `--gpu-memory-utilization` when given ([`PodSpec::docker_args`]) and an API key as the
-//! environment variable [`API_KEY_ENV`], which vLLM's server reads when `--api-key` is not given;
-//! the key is not in `dockerArgs`. A pod of `settings.pods` may name the secret of that key
-//! (`key_secret`), which the gateway sends to the pod as its bearer.
+//! [`Runpod::start_pod_with_key`]: the container's command is the whole argv of vLLM's server
+//! ([`PodSpec::argv`], `story:runpod-pod-entrypoint`), sent as the create's `entrypoint` with an
+//! empty `cmd`, so the image's own `ENTRYPOINT` and `CMD` take no part. The server gets an API key
+//! as the environment variable [`API_KEY_ENV`], which it reads when `--api-key` is not given; the
+//! key is not in the argv. A pod of `settings.pods` may name the secret of that key
+//! (`key_secret`), which the gateway sends to the pod as its bearer, and names the model the pod
+//! serves as `<name>@<version>`, whose `<name>` ([`PodRoute::name`]) is the model the gateway asks
+//! the pod for: a pod started for `<model>` serves it under [`PodSpec::served_model_name`],
+//! `<model>` itself. Every pod keeps its model on its volume (`story:runpod-model-on-volume`): the
+//! create's `env` sets [`MODEL_CACHE_ENV`] to [`MODEL_CACHE`], under [`VOLUME_MOUNT`], and the
+//! default volume ([`DEFAULT_VOLUME_GB`]) holds a model of about 30 GB with room for a second.
+//!
+//! A preset ([`presets`], `story:runpod-model-presets`) is an approved model with its GPU types,
+//! image, vLLM settings, disks and price ceiling, from the committed catalogue
+//! `runpod/presets.json`. An entry's `settings.presets` lists those it offers: each is an offering
+//! with the live secure price of the GPU type it would start on, and starts with
+//! [`Runpod::start_preset`] on the first GPU type in stock at or under its ceiling.
 //!
 //! The model gateway routes a model to a pod the operator named (`story:runpod-idle-scale-down`,
 //! `settings.pods`, [`PodRoute`]) and, with `settings.scale_down` enabled ([`ScaleDown`]), stops an
@@ -34,23 +46,30 @@
 //! (`podResume`, whose input is unverified). It never creates or removes a pod.
 //!
 //! The settings are `base_url` (default [`DEFAULT_BASE_URL`]; tests point it at a stub on
-//! loopback), `image` (default [`DEFAULT_IMAGE`]), the image a pod serves its model with, `pods`
+//! loopback; the pod create goes to [`CREATE_PATH`] on its scheme, host and port), `image` (default [`DEFAULT_IMAGE`]), the image a pod serves its model with, `pods`
 //! and `scale_down`. The adapter is called only once the provider's secret resolved.
 //!
-//! The pod mutations follow Runpod's public GraphQL documentation (the pages "Manage Pods" and
-//! "Configurations" of its GraphQL SDK, read 2026-11-29). Verified there: the mutation names, the
-//! input fields `cloudType`, `gpuTypeId`, `gpuCount`, `name`, `imageName`, `dockerArgs`, `env`
-//! (a list of `{key, value}`), `ports` (`"<port>/http"`), `volumeInGb`, `containerDiskInGb` and
-//! `volumeMountPath`, `podStop` and `podTerminate` taking `input: {podId}`, `podStop` answering
-//! `id desiredStatus`, and `podTerminate` answering no fields. Unverified: the enum value `SECURE`
-//! of `cloudType` in GraphQL (the GraphQL examples show only `ALL`; Runpod's REST APIs and its
-//! migration guide name `SECURE` and `COMMUNITY`, and its schema reference did not load), and that
-//! `dockerArgs` reaches the image's entrypoint as its arguments (documented as "overrides the
-//! container's default start command"; vLLM's image runs `vllm serve` with them). No live pod was
-//! started to check either. [`PODS`] answered on 2026-11-29 with the fields it names; that the
-//! deploy's answer carries the same `costPerHr` and `machine { gpuDisplayName }` of a pod is
-//! inferred from it, not checked, and that the image's vLLM reads [`API_KEY_ENV`] follows vLLM's
-//! documentation and source, not a started pod.
+//! The pod create follows Runpod's documentation of its REST API v2, "Create a pod"
+//! (<https://docs.runpod.io/api-reference-v2/pods/create-a-pod>, read 2026-11-29): `POST /v2/pods`
+//! on `https://api.runpod.io` with the key as the bearer; the body's `name`, `image`, `cloud`
+//! (`SECURE` or `COMMUNITY`), `gpu: {id, count}`, `entrypoint` ("Container ENTRYPOINT in exec form,
+//! overriding the image's own"), `cmd` ("Container CMD in exec form ... Send `[]` to clear"), `env`
+//! (an object of strings), `ports` (a list of `"<port>/http"`), `disk` (the container disk in GB)
+//! and `mounts.persistent: {size, path}`; the answer `201` with the pod (`id`, `status`, `cost`,
+//! `gpu`). The GraphQL deploy weft sent before set only `dockerArgs`, documented as "Overrides the
+//! container's default start command" (GraphQL SDK, "Configurations"); a live pod started that way
+//! restarted again and again and never served. The argv and the environment are those of a start
+//! of the same image and model that served (`github.com/beyond10x/llm-gateway`, crate
+//! `llm-runpod`).
+//!
+//! The other pod calls follow Runpod's public GraphQL documentation (the pages "Manage Pods" and
+//! "Configurations" of its GraphQL SDK, read 2026-11-29). Verified there: `podStop` and
+//! `podTerminate` taking `input: {podId}`, `podStop` answering `id desiredStatus`, and
+//! `podTerminate` answering no fields. [`PODS`] answered on 2026-11-29 with the fields it names.
+//! Unverified: the create's answer (no live pod was started with it); that the image's vLLM reads
+//! [`API_KEY_ENV`] follows vLLM's documentation and source, not a started pod; that it downloads
+//! the model under [`MODEL_CACHE_ENV`] follows Hugging Face's documentation of that variable, also
+//! not a started pod.
 
 use std::sync::Arc;
 
@@ -60,6 +79,8 @@ use super::{
     Adapter, ConfigError, Contribution, Failure, HttpClient, HttpRequest, Listing, MachineType,
     Offering, Secret, TransportError, MODEL_ENDPOINT,
 };
+
+pub mod presets;
 
 /// The adapter's name in a config entry.
 pub const ADAPTER: &str = "runpod";
@@ -99,11 +120,37 @@ pub const MODEL_ENV: &str = "MODEL_NAME";
 /// `401` to a request under `/v1` without `Authorization: Bearer <key>`.
 pub const API_KEY_ENV: &str = "VLLM_API_KEY";
 
+/// The path of the pod create of Runpod's REST API v2, served on the host of its GraphQL API
+/// (`https://api.runpod.io/v2/pods`).
+pub const CREATE_PATH: &str = "/v2/pods";
+
+/// The environment variable of PyTorch's CUDA allocator settings, and the value a pod gets:
+/// segments that grow, so less of the GPU's memory is left unused between them.
+pub const CUDA_ALLOC_ENV: &str = "PYTORCH_CUDA_ALLOC_CONF";
+
+/// The value of [`CUDA_ALLOC_ENV`] in a pod.
+pub const CUDA_ALLOC: &str = "expandable_segments:True";
+
 /// The pods of the account (answered on 2026-11-29 by Runpod's GraphQL API).
 pub const PODS: &str = "query { myself { pods { id name desiredStatus gpuCount costPerHr machine { gpuDisplayName secureCloud } } } }";
 
 /// Where the pod's volume is mounted.
 pub const VOLUME_MOUNT: &str = "/workspace";
+
+/// The environment variable of the Hugging Face cache, where vLLM downloads the model
+/// (`story:runpod-model-on-volume`).
+pub const MODEL_CACHE_ENV: &str = "HF_HOME";
+
+/// The Hugging Face cache of every pod, under [`VOLUME_MOUNT`]: Runpod resets the container disk
+/// when a pod stops and keeps the volume, so a resume reads the model from here.
+pub const MODEL_CACHE: &str = "/workspace/huggingface";
+
+/// The volume of a start request that names none, in GB: the weights of `Qwen/Qwen3.8-27B-FP8`
+/// (about 30 GB) with room for a second download.
+pub const DEFAULT_VOLUME_GB: u64 = 80;
+
+/// The container disk of a start request that names none, in GB. The model is on the volume.
+pub const DEFAULT_CONTAINER_DISK_GB: u64 = 20;
 
 /// The settings of a Runpod entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +163,12 @@ pub struct Settings {
     pub pods: Vec<PodRoute>,
     /// Whether and when the gateway stops an idle pod and resumes it on a request.
     pub scale_down: ScaleDown,
+    /// The presets of the catalogue the entry offers ([`presets`], `story:runpod-model-presets`),
+    /// by id: each is listed as an offering with its price, and only these start from the console.
+    pub presets: Vec<String>,
+    /// The name of the secret whose value is the API key of a pod started from a preset; never a
+    /// value.
+    pub pod_key_secret: Option<String>,
 }
 
 impl Default for Settings {
@@ -125,6 +178,8 @@ impl Default for Settings {
             image: DEFAULT_IMAGE.to_owned(),
             pods: Vec::new(),
             scale_down: ScaleDown::default(),
+            presets: Vec::new(),
+            pod_key_secret: None,
         }
     }
 }
@@ -421,14 +476,31 @@ impl Settings {
     /// A key other than `base_url`, `image`, `cloud_type`, `pods` and `scale_down`, a `base_url`
     /// that is not an `http://` or `https://` URL, an `image` that is empty or holds a space, a
     /// quote or a control character, a `cloud_type` other than `SECURE`, a pod [`read_pods`]
-    /// refuses, or a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
-    /// `idle_seconds` among them).
+    /// refuses, a `scale_down` [`ScaleDown::read`] refuses (`enabled: true` without
+    /// `idle_seconds` among them), `presets` [`presets::read_ids`] refuses, or a
+    /// `pod_key_secret` that is not a secret name.
     pub fn read(entry: usize, settings: &Map<String, Value>) -> Result<Self, ConfigError> {
         let mut read = Self::default();
         for (key, value) in settings {
             match key.as_str() {
                 "pods" => read.pods = read_pods(entry, value)?,
                 "scale_down" => read.scale_down = ScaleDown::read(entry, value)?,
+                "presets" => read.presets = presets::read_ids(entry, value)?,
+                "pod_key_secret" => {
+                    read.pod_key_secret = Some(
+                        value
+                            .as_str()
+                            .filter(|name| dns_label(name))
+                            .ok_or_else(|| {
+                                ConfigError::field(
+                                    entry,
+                                    "settings.pod_key_secret",
+                                    "a secret name: lower-case letters, digits and - inside",
+                                )
+                            })?
+                            .to_owned(),
+                    );
+                }
                 "image" => {
                     read.image = value
                         .as_str()
@@ -467,7 +539,8 @@ impl Settings {
                     return Err(ConfigError::field(
                         entry,
                         format!("settings.{other}"),
-                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down)",
+                        "not a setting of runpod (base_url, image, cloud_type, pods, scale_down, \
+                         presets, pod_key_secret)",
                     ));
                 }
             }
@@ -480,6 +553,13 @@ impl Settings {
 /// quote, no backslash, no control character.
 fn plain(c: char) -> bool {
     !(c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\' | '`' | '$'))
+}
+
+/// A character a further argument of `vllm serve` ([`PodSpec::extra_args`]) may hold: no space and
+/// no control character. Quotes are allowed: the argv is the create's `entrypoint` in exec form,
+/// run without a shell, so a JSON value such as `{"enable_thinking":false}` reaches vLLM as it is.
+fn argv_word(c: char) -> bool {
+    !(c.is_whitespace() || c.is_control())
 }
 
 /// Why a pod was not started, stopped or removed.
@@ -532,7 +612,7 @@ impl std::fmt::Display for StartError {
 impl std::error::Error for StartError {}
 
 /// The fields a start request may have ([`PodSpec::read`]).
-const POD_FIELDS: [&str; 9] = [
+const POD_FIELDS: [&str; 10] = [
     "name",
     "gpu_type_id",
     "gpu_count",
@@ -540,6 +620,7 @@ const POD_FIELDS: [&str; 9] = [
     "volume_gb",
     "container_disk_gb",
     "max_model_len",
+    "max_num_seqs",
     "gpu_memory_utilization",
     "cloud_type",
 ];
@@ -562,17 +643,23 @@ pub struct PodSpec {
     pub container_disk_gb: u64,
     /// vLLM's `--max-model-len`, the longest context it serves, when given; at least 1.
     pub max_model_len: Option<u64>,
+    /// vLLM's `--max-num-seqs`, the most sequences it runs at once, when given; at least 1.
+    pub max_num_seqs: Option<u64>,
     /// vLLM's `--gpu-memory-utilization`, the share of GPU memory it takes, when given; above 0
     /// and at most 1.
     pub gpu_memory_utilization: Option<f64>,
+    /// More arguments of `vllm serve`, after the others: those of a preset
+    /// ([`presets::Preset::pod_spec`]); none for a start request.
+    pub extra_args: Vec<String>,
 }
 
 impl PodSpec {
     /// The pod a start request (a JSON object) names: `gpu_type_id` and `model` (required),
-    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default 50),
-    /// `container_disk_gb` (default 20), `max_model_len` and `gpu_memory_utilization` (default:
-    /// vLLM's own). `cloud_type` may be given only as `"SECURE"`, and then means what its absence
-    /// means.
+    /// `name` (default `weft-model`), `gpu_count` (default 1), `volume_gb` (default
+    /// [`DEFAULT_VOLUME_GB`]; 0 asks for no volume), `container_disk_gb` (default
+    /// [`DEFAULT_CONTAINER_DISK_GB`]), `max_model_len`, `max_num_seqs` and
+    /// `gpu_memory_utilization` (default: vLLM's own). `cloud_type` may be given only as
+    /// `"SECURE"`, and then means what its absence means.
     ///
     /// # Errors
     ///
@@ -597,7 +684,8 @@ impl PodSpec {
             return Err(StartError::invalid(
                 key,
                 "not a field of a pod start (name, gpu_type_id, gpu_count, model, volume_gb, \
-                 container_disk_gb, max_model_len, gpu_memory_utilization, cloud_type)",
+                 container_disk_gb, max_model_len, max_num_seqs, gpu_memory_utilization, \
+                 cloud_type)",
             ));
         }
         let text = |field: &str, default: Option<&str>| match object.get(field) {
@@ -621,8 +709,8 @@ impl PodSpec {
                 gpu_type_id: text("gpu_type_id", None)?,
                 gpu_count: number("gpu_count", 1)?,
                 model: text("model", None)?,
-                volume_gb: number("volume_gb", 50)?,
-                container_disk_gb: number("container_disk_gb", 20)?,
+                volume_gb: number("volume_gb", DEFAULT_VOLUME_GB)?,
+                container_disk_gb: number("container_disk_gb", DEFAULT_CONTAINER_DISK_GB)?,
                 max_model_len: match object.get("max_model_len") {
                     None | Some(Value::Null) => None,
                     Some(value) => {
@@ -631,25 +719,35 @@ impl PodSpec {
                         })?)
                     }
                 },
+                max_num_seqs: match object.get("max_num_seqs") {
+                    None | Some(Value::Null) => None,
+                    Some(value) => Some(
+                        value
+                            .as_u64()
+                            .ok_or_else(|| StartError::invalid("max_num_seqs", "a whole number"))?,
+                    ),
+                },
                 gpu_memory_utilization: match object.get("gpu_memory_utilization") {
                     None | Some(Value::Null) => None,
                     Some(value) => Some(value.as_f64().ok_or_else(|| {
                         StartError::invalid("gpu_memory_utilization", "a number")
                     })?),
                 },
+                extra_args: Vec::new(),
             };
         spec.check()?;
         Ok(spec)
     }
 
-    /// Checks the values the deploy sends.
+    /// Checks the values the create sends.
     ///
     /// # Errors
     ///
     /// [`StartError::Invalid`] for an empty name, GPU type id or model, a name or GPU type id
     /// with a quote, a backslash or a control character, a model with a space, a quote or a
-    /// control character (it is an argument of the start command), a GPU count, container disk or
-    /// `max_model_len` of 0, a `gpu_memory_utilization` that is not above 0 and at most 1.
+    /// control character (it is an argument of the start command), a GPU count, container disk,
+    /// `max_model_len` or `max_num_seqs` of 0, a `gpu_memory_utilization` that is not above 0 and
+    /// at most 1.
     pub fn check(&self) -> Result<(), StartError> {
         let label = |c: char| !(c.is_control() || matches!(c, '"' | '\\'));
         if self.name.is_empty() || !self.name.chars().all(label) {
@@ -679,6 +777,9 @@ impl PodSpec {
         if self.max_model_len == Some(0) {
             return Err(StartError::invalid("max_model_len", "at least 1"));
         }
+        if self.max_num_seqs == Some(0) {
+            return Err(StartError::invalid("max_num_seqs", "at least 1"));
+        }
         if self
             .gpu_memory_utilization
             .is_some_and(|share| !(share > 0.0 && share <= 1.0))
@@ -688,22 +789,67 @@ impl PodSpec {
                 "a share above 0 and at most 1",
             ));
         }
+        if self
+            .extra_args
+            .iter()
+            .any(|arg| arg.is_empty() || !arg.chars().all(argv_word))
+        {
+            return Err(StartError::invalid(
+                "extra_args",
+                "non-empty arguments without spaces or control characters",
+            ));
+        }
         Ok(())
     }
 
-    /// The arguments of `vllm serve` (the image's entrypoint), as `dockerArgs`: the model, the
-    /// port [`MODEL_PORT`], then `--max-model-len` and `--gpu-memory-utilization` when given. The
-    /// API key is not among them: it is the environment variable [`API_KEY_ENV`], which vLLM's
-    /// server reads, so the start command shows no key.
-    pub fn docker_args(&self) -> String {
-        let mut args = format!("{} --port {MODEL_PORT}", self.model);
+    /// The name the pod's vLLM server serves the model under (`--served-model-name`): the model
+    /// itself. The gateway calls a pod of `settings.pods` with the `<name>` of its
+    /// `<name>@<version>` ([`PodRoute::name`]), so the pod started for `model` is named
+    /// `model: <model>@<version>` there.
+    pub fn served_model_name(&self) -> &str {
+        &self.model
+    }
+
+    /// The container's whole command, the create's `entrypoint` (`story:runpod-pod-entrypoint`):
+    /// `vllm serve <model> --host 0.0.0.0 --port 8000 --served-model-name <served>`, then
+    /// `--max-model-len`, `--max-num-seqs` and `--gpu-memory-utilization` when given, then
+    /// `--generation-config vllm` (vLLM's own sampling defaults, not the model's
+    /// `generation_config.json`), then [`PodSpec::extra_args`], a preset's further arguments
+    /// (`story:runpod-model-presets`). The form is that of a start of the same image and model
+    /// that served. The API key is not among them: it is the environment variable [`API_KEY_ENV`],
+    /// which vLLM's server reads, so the command shows no key.
+    pub fn argv(&self) -> Vec<String> {
+        let port = MODEL_PORT.to_string();
+        let mut argv: Vec<String> = [
+            "vllm",
+            "serve",
+            &self.model,
+            "--host",
+            "0.0.0.0",
+            "--port",
+            &port,
+            "--served-model-name",
+            self.served_model_name(),
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let mut option = |name: &str, value: String| {
+            argv.push(name.to_owned());
+            argv.push(value);
+        };
         if let Some(length) = self.max_model_len {
-            args.push_str(&format!(" --max-model-len {length}"));
+            option("--max-model-len", length.to_string());
+        }
+        if let Some(seqs) = self.max_num_seqs {
+            option("--max-num-seqs", seqs.to_string());
         }
         if let Some(share) = self.gpu_memory_utilization {
-            args.push_str(&format!(" --gpu-memory-utilization {share}"));
+            option("--gpu-memory-utilization", share.to_string());
         }
-        args
+        option("--generation-config", "vllm".to_owned());
+        argv.extend(self.extra_args.iter().cloned());
+        argv
     }
 }
 
@@ -733,7 +879,8 @@ pub struct Pod {
     pub desired_status: Option<String>,
     /// The hourly cost in US dollars, when Runpod answers `costPerHr`.
     pub cost_per_hr: Option<f64>,
-    /// The GPU's display name, when Runpod answers `machine { gpuDisplayName }`.
+    /// The GPU, when Runpod names it: the display name of a GraphQL answer's
+    /// `machine { gpuDisplayName }`, the GPU type id of the create's `gpu { id }`.
     pub gpu: Option<String>,
 }
 
@@ -761,8 +908,9 @@ fn literal(text: &str) -> String {
     Value::String(text.to_owned()).to_string()
 }
 
-/// The last check before a deploy is sent: `mutation` names `cloudType` exactly once, as the enum
-/// value [`CLOUD_TYPE`] and nothing longer.
+/// The check of a GraphQL deploy mutation's text: `mutation` names `cloudType` exactly once, as
+/// the enum value [`CLOUD_TYPE`] and nothing longer. The adapter sends no deploy mutation; a pod
+/// create is checked by [`secure_create`].
 ///
 /// # Errors
 ///
@@ -795,6 +943,27 @@ pub fn secure_only(mutation: &str) -> Result<(), StartError> {
     }
 }
 
+/// The last check before a pod create is sent: `body` is an object whose `cloud` is the string
+/// [`CLOUD_TYPE`], and that does not name `cloudType` besides.
+///
+/// # Errors
+///
+/// [`StartError::CloudTypeRefused`] for a body without `cloud`, with any other value (`COMMUNITY`,
+/// `ALL`, a list), or with a `cloudType`.
+pub fn secure_create(body: &Value) -> Result<(), StartError> {
+    let refused = |named: &str| StartError::CloudTypeRefused {
+        named: named.to_owned(),
+    };
+    if body.get("cloudType").is_some() {
+        return Err(refused("cloudType besides cloud"));
+    }
+    match body.get("cloud") {
+        Some(Value::String(cloud)) if cloud == CLOUD_TYPE => Ok(()),
+        Some(other) => Err(refused(&other.to_string())),
+        None => Err(refused("none")),
+    }
+}
+
 /// A pod id as a mutation names it.
 fn pod_id(id: &str) -> Result<String, StartError> {
     if id.is_empty()
@@ -822,11 +991,13 @@ impl Runpod {
         Self { settings, http }
     }
 
-    /// The `data` of the answer to `query`.
-    fn query(&self, query: &str, secret: &Secret) -> Result<Value, Failure> {
+    /// The JSON answer of a `POST` of `body` to `url` with the key as the bearer: `401` or `403` is
+    /// [`Failure::CredentialRefused`], any other status outside `2xx`, or a body that is not JSON,
+    /// [`Failure::UnexpectedAnswer`].
+    fn post(&self, url: String, body: &Value, secret: &Secret) -> Result<(u16, Value), Failure> {
         let request = HttpRequest {
             method: "POST",
-            url: self.settings.base_url.clone(),
+            url,
             headers: vec![
                 ("Content-Type".to_owned(), "application/json".to_owned()),
                 (
@@ -834,7 +1005,7 @@ impl Runpod {
                     format!("Bearer {}", secret.expose()),
                 ),
             ],
-            body: json!({ "query": query }).to_string().into_bytes(),
+            body: body.to_string().into_bytes(),
         };
         let answer = self.http.send(&request).map_err(|error| match error {
             TransportError::Unsupported { .. } => Failure::TransportUnsupported,
@@ -847,8 +1018,17 @@ impl Runpod {
         if !(200..300).contains(&answer.status) {
             return Err(Failure::UnexpectedAnswer);
         }
-        let body: Value =
-            serde_json::from_slice(&answer.body).map_err(|_| Failure::UnexpectedAnswer)?;
+        let body = serde_json::from_slice(&answer.body).map_err(|_| Failure::UnexpectedAnswer)?;
+        Ok((answer.status, body))
+    }
+
+    /// The `data` of the answer to `query`.
+    fn query(&self, query: &str, secret: &Secret) -> Result<Value, Failure> {
+        let (_, body) = self.post(
+            self.settings.base_url.clone(),
+            &json!({ "query": query }),
+            secret,
+        )?;
         if let Some(errors) = body["errors"]
             .as_array()
             .filter(|errors| !errors.is_empty())
@@ -895,7 +1075,7 @@ impl Runpod {
         let endpoints = data["myself"]["endpoints"]
             .as_array()
             .ok_or(Failure::UnexpectedAnswer)?;
-        endpoints
+        let mut offerings = endpoints
             .iter()
             .map(|endpoint| {
                 let id = endpoint["id"].as_str().ok_or(Failure::UnexpectedAnswer)?;
@@ -903,67 +1083,80 @@ impl Runpod {
                     contract: MODEL_ENDPOINT,
                     id: id.to_owned(),
                     name: endpoint["name"].as_str().unwrap_or(id).to_owned(),
+                    price: None,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>, Failure>>()?;
+        offerings.extend(self.preset_offerings(secret)?);
+        Ok(offerings)
     }
 
-    /// The `podFindAndDeployOnDemand` mutation that starts `spec` with the entry's image: on
-    /// [`CLOUD_TYPE`], the model as `MODEL_NAME` and as the first argument of `vllm serve`
-    /// ([`PodSpec::docker_args`]), port [`MODEL_PORT`] exposed over HTTP, the volume at
-    /// [`VOLUME_MOUNT`]; no API key.
-    pub fn deploy_mutation(&self, spec: &PodSpec) -> String {
-        self.deploy_text(spec, None)
+    /// Where a pod create goes: [`CREATE_PATH`] on the scheme, host and port of `base_url`
+    /// (`https://api.runpod.io/v2/pods` for the default; a stub on loopback in tests).
+    pub fn create_url(&self) -> String {
+        let url = &self.settings.base_url;
+        let host = url.find("://").map_or(0, |at| at + 3);
+        let end = url[host..].find('/').map_or(url.len(), |at| host + at);
+        format!("{}{CREATE_PATH}", &url[..end])
     }
 
-    /// The mutation of [`Runpod::deploy_mutation`], with `api_key` as the pod's [`API_KEY_ENV`]
-    /// when given. The text holds the key: it is sent and never kept or shown.
-    fn deploy_text(&self, spec: &PodSpec, api_key: Option<&Secret>) -> String {
-        let mut env = format!(
-            "{{key: {}, value: {}}}",
-            literal(MODEL_ENV),
-            literal(&spec.model)
-        );
+    /// The body of the pod create of Runpod's REST API v2 that starts `spec` with the entry's
+    /// image (`story:runpod-pod-entrypoint`): `cloud` [`CLOUD_TYPE`], the GPU type and count,
+    /// [`PodSpec::argv`] as the container's `entrypoint` and an empty `cmd`, so the image's own
+    /// `ENTRYPOINT` and `CMD` take no part (Runpod, "Create a pod": `entrypoint` is the
+    /// "Container ENTRYPOINT in exec form, overriding the image's own", and `cmd` `[]` clears the
+    /// CMD); the environment [`MODEL_ENV`], [`CUDA_ALLOC_ENV`] and [`MODEL_CACHE_ENV`] (the
+    /// Hugging Face cache [`MODEL_CACHE`] on the volume, `story:runpod-model-on-volume`); port
+    /// [`MODEL_PORT`] over HTTP; the container disk; the volume at [`VOLUME_MOUNT`] unless
+    /// `volume_gb` is 0. No API key.
+    pub fn create_body(&self, spec: &PodSpec) -> Value {
+        self.create_request(spec, None)
+    }
+
+    /// The body of [`Runpod::create_body`], with `api_key` as the pod's [`API_KEY_ENV`] when
+    /// given. The body holds the key: it is sent and never kept or shown.
+    fn create_request(&self, spec: &PodSpec, api_key: Option<&Secret>) -> Value {
+        let mut env = Map::new();
+        env.insert(MODEL_ENV.to_owned(), json!(spec.model));
+        env.insert(CUDA_ALLOC_ENV.to_owned(), json!(CUDA_ALLOC));
+        env.insert(MODEL_CACHE_ENV.to_owned(), json!(MODEL_CACHE));
         if let Some(key) = api_key {
-            env.push_str(&format!(
-                ", {{key: {}, value: {}}}",
-                literal(API_KEY_ENV),
-                literal(key.expose())
-            ));
+            env.insert(API_KEY_ENV.to_owned(), json!(key.expose()));
         }
-        format!(
-            "mutation {{ podFindAndDeployOnDemand(input: {{cloudType: {CLOUD_TYPE}, gpuTypeId: {gpu}, \
-             gpuCount: {count}, name: {name}, imageName: {image}, dockerArgs: {args}, \
-             env: [{env}], ports: {ports}, volumeInGb: {volume}, \
-             containerDiskInGb: {disk}, volumeMountPath: {mount}}}) \
-             {{ id desiredStatus imageName machineId costPerHr machine {{ gpuDisplayName }} }} }}",
-            gpu = literal(&spec.gpu_type_id),
-            count = spec.gpu_count,
-            name = literal(&spec.name),
-            image = literal(&self.settings.image),
-            args = literal(&spec.docker_args()),
-            ports = literal(&format!("{MODEL_PORT}/http")),
-            volume = spec.volume_gb,
-            disk = spec.container_disk_gb,
-            mount = literal(VOLUME_MOUNT),
-        )
+        let mut body = json!({
+            "name": spec.name,
+            "image": self.settings.image,
+            "cloud": CLOUD_TYPE,
+            "gpu": {"id": spec.gpu_type_id, "count": spec.gpu_count},
+            "entrypoint": spec.argv(),
+            "cmd": [],
+            "env": env,
+            "ports": [format!("{MODEL_PORT}/http")],
+            "disk": spec.container_disk_gb,
+        });
+        if spec.volume_gb > 0 {
+            body["mounts"] = json!({"persistent": {"size": spec.volume_gb, "path": VOLUME_MOUNT}});
+        }
+        body
     }
 
-    /// Starts `spec` on Runpod's secure cloud: one `podFindAndDeployOnDemand`, sent only after
-    /// [`PodSpec::check`] and [`secure_only`] passed. This costs money once Runpod places the pod.
+    /// Starts `spec` on Runpod's secure cloud: one pod create ([`Runpod::create_url`]), sent only
+    /// after [`PodSpec::check`] and [`secure_create`] passed. This costs money once Runpod places
+    /// the pod.
     ///
     /// # Errors
     ///
     /// [`StartError::Invalid`] or [`StartError::CloudTypeRefused`] before any call;
-    /// [`StartError::Failed`] for a call that failed or an answer without the pod's id (Runpod
-    /// answers an error when no machine of the type is free).
+    /// [`StartError::Failed`] for a call that failed (Runpod answers `400` when no machine of the
+    /// type is free), an answer other than `201` (`202` is a queued pod, which weft never asks
+    /// for), or one without the pod's id.
     pub fn start_pod(&self, spec: &PodSpec, secret: &Secret) -> Result<Pod, StartError> {
         self.start_pod_with_key(spec, None, secret)
     }
 
     /// [`Runpod::start_pod`], with `api_key` as the pod's [`API_KEY_ENV`] when given, so its vLLM
     /// server answers only a request that carries the key. The same guards hold: the key is
-    /// checked ([`check_api_key`]) and the mutation passes [`secure_only`] before it is sent.
+    /// checked ([`check_api_key`]) and the body passes [`secure_create`] before it is sent.
     ///
     /// # Errors
     ///
@@ -979,10 +1172,23 @@ impl Runpod {
         if let Some(key) = api_key {
             check_api_key(key)?;
         }
-        let mutation = self.deploy_text(spec, api_key);
-        secure_only(&mutation)?;
-        let data = self.query(&mutation, secret).map_err(StartError::Failed)?;
-        pod(&data["podFindAndDeployOnDemand"])
+        let body = self.create_request(spec, api_key);
+        secure_create(&body)?;
+        let (status, answer) = self
+            .post(self.create_url(), &body, secret)
+            .map_err(StartError::Failed)?;
+        if status != 201 {
+            return Err(StartError::Failed(Failure::UnexpectedAnswer));
+        }
+        let id = answer["id"]
+            .as_str()
+            .ok_or(StartError::Failed(Failure::UnexpectedAnswer))?;
+        Ok(Pod {
+            id: id.to_owned(),
+            desired_status: answer["status"].as_str().map(str::to_owned),
+            cost_per_hr: answer["cost"].as_f64(),
+            gpu: answer["gpu"]["id"].as_str().map(str::to_owned),
+        })
     }
 
     /// The pods of the account ([`PODS`]), read-only.
@@ -1119,7 +1325,7 @@ fn unknown_or_count(value: &Value) -> Result<Option<u64>, Failure> {
     }
 }
 
-/// The pod of an answer's `podFindAndDeployOnDemand`, `podStop`, `podResume` or `pod`.
+/// The pod of an answer's `podStop`, `podResume` or `pod`.
 fn pod(answer: &Value) -> Result<Pod, StartError> {
     let id = answer["id"]
         .as_str()
