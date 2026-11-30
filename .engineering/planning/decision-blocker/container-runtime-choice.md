@@ -2,11 +2,13 @@
 format: aep.planning-md/3
 id: decision-blocker:container-runtime-choice
 kind: decision-blocker
-status: open
+status: cleared
 title: Nobody has chosen the OCI runtime a weft node runs container workloads with, rootless or not
 relations:
 - blocks: story:container-runtime-adapter
-revision: 1
+revision: 2
+transitions:
+- {from: "open", to: "cleared", at: "2026-11-30T07:07:01Z", actor: "human:operator", revision: 2, decided_on: {"recorded":{"approval":1}}}
 ---
 # Nobody has chosen the container runtime a weft node runs container workloads with
 

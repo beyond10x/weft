@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T07:05:00Z",
+  "actor": "human:operator",
+  "artifact": "decision-blocker:secret-key-mapping",
+  "kind": "decision-blocker",
+  "revision": 2,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "the operator, D-sec1 = B, 2026-11-30 08:05 CET: a version's value is a map from key to text; a grant names one key (cloudspec builds it)"
+  }
+}

@@ -2,11 +2,13 @@
 format: aep.planning-md/3
 id: decision-blocker:secret-key-mapping
 kind: decision-blocker
-status: open
+status: cleared
 title: 'Nobody has decided how a secret''s keys map onto the secrets block (A: a secret per key; B: a version holds a map)'
 relations:
 - blocks: story:container-secret-keys-spec
-revision: 2
+revision: 3
+transitions:
+- {from: "open", to: "cleared", at: "2026-11-30T07:07:01Z", actor: "human:operator", revision: 3, decided_on: {"recorded":{"approval":1}}}
 ---
 # Nobody has decided how a secret's keys map onto the secrets block
 
