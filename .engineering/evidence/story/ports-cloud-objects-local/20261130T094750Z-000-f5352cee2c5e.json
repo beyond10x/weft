@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T09:47:50Z",
+  "actor": "human:operator",
+  "artifact": "story:ports-cloud-objects-local",
+  "kind": "story",
+  "revision": 8,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "plan critics, two rounds: design approved (one story: the provisioner is the port's only caller; the edge to ports-spec-step-block dropped); acceptance findings of round 2 applied as written (commit after 06e04ec0). First story of the chain to container-runtime-adapter (epic container-runtime, under the operator's D4 order to decompose and run its waves)"
+  }
+}
