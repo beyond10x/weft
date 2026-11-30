@@ -57,6 +57,7 @@ impl OpenScopeBehavior for Ports {
                     name: input.name.clone(),
                     placement: input.placement,
                     platform: Some(input.platform),
+                    tolerations: input.tolerations,
                 },
             },
         );

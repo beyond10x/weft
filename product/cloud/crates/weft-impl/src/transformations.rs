@@ -48,6 +48,7 @@ impl AccountOpensScopeTransformation for Transformations {
             // An account's scope is never the platform's (cloudspec 7cc0c24,
             // story:platform-scope-marker; the binding maps the literal false).
             platform: false,
+            tolerations: None,
         })
     }
 }
@@ -66,6 +67,7 @@ impl SubAccountOpensScopeTransformation for Transformations {
             // An account's scope is never the platform's (cloudspec 7cc0c24,
             // story:platform-scope-marker; the binding maps the literal false).
             platform: false,
+            tolerations: None,
         })
     }
 }

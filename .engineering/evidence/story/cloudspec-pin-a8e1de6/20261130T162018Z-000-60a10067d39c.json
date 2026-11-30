@@ -1,0 +1,12 @@
+{
+  "at": "2026-11-30T16:20:18Z",
+  "actor": "human:operator",
+  "artifact": "story:cloudspec-pin-a8e1de6",
+  "kind": "story",
+  "revision": 4,
+  "change": {
+    "change": "evidence",
+    "kind": "approval",
+    "source": "acceptance critic: Found claims checked true against cloudspec 48a23113..a8e1de69; its six findings applied as written (item 6 dropped as no transition, item 4 split to the digest literals, item 5 names the after digest, docs and behaviour items added, gap wording, local-weft.sh line cite)"
+  }
+}
