@@ -13,6 +13,9 @@ pub const PROCESS_ARTIFACT_DIGEST: &str = "sha256:weft-skeleton-process";
 /// The name of the runtime the apply's process profile runs on.
 pub const PROCESS_RUNTIME: &str = "process";
 
+/// The name of the runtime the apply's service profile runs on (`story:cloudspec-service-parts`).
+pub const SERVICE_RUNTIME: &str = "container";
+
 const RELEASE_CONTROLLER: &str = "weft.actors.ReleaseController";
 
 /// The bytes of the committed golden `tests/fixtures/cloudspec/<name>.submission.json`.
@@ -191,6 +194,58 @@ pub fn register_process_runtime(client: &Client) -> String {
                 "version": "1",
                 "package_kinds": ["Process"],
                 "minimum_isolation": "None",
+            }),
+        )
+        .expect("the control host answers");
+    assert_eq!(
+        answer.body["outcome"],
+        json!("registered"),
+        "{}",
+        answer.body
+    );
+    payload(&answer.body, "runtime_id")
+}
+
+/// `RegisterArtifact` as Deployer: the artifact of kind `Image` of `digest` in `scope_id`, the
+/// image a service part names (`story:cloudspec-service-parts`).
+pub fn register_image_artifact(client: &Client, caller: &Value, scope_id: &str, digest: &str) {
+    let answer = client
+        .command(
+            "weft.artifacts.RegisterArtifact",
+            DEPLOYER,
+            caller.clone(),
+            json!({
+                "artifact_digest": digest,
+                "scope_id": scope_id,
+                "kind": "Image",
+                "size_bytes": 1,
+                "signature": "sig",
+                "signer_key_id": "k1",
+                "built_from": null,
+            }),
+        )
+        .expect("the control host answers");
+    assert_eq!(
+        answer.body["outcome"],
+        json!("registered"),
+        "{}",
+        answer.body
+    );
+}
+
+/// `RegisterRuntime` as ClusterOperator: the runtime `container` of package kind `Image`, which
+/// runs a workload of isolation `Container` or stronger; its identity.
+pub fn register_container_runtime(client: &Client) -> String {
+    let answer = client
+        .command(
+            "weft.workloads.RegisterRuntime",
+            OPERATOR,
+            json!({}),
+            json!({
+                "name": SERVICE_RUNTIME,
+                "version": "1",
+                "package_kinds": ["Image"],
+                "minimum_isolation": "Container",
             }),
         )
         .expect("the control host answers");

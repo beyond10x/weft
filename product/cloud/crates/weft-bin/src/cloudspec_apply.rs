@@ -6,7 +6,10 @@
 //! The control host defines one workload per part with a fixed profile per part kind: the
 //! snippet's ([`SNIPPET`]) and the host process's ([`PROCESS`], `story:slot-node-process`: shape
 //! `Daemon`, isolation `None`, and the part's `run_as`, `prestart`, `stop`, `restart` and
-//! `volumes`); the `Main` process runs the part's `command` words followed by its `args`
+//! `volumes`) and the service's ([`SERVICE`], `story:cloudspec-service-parts`: package kind
+//! `Image` of the part's image digest, isolation `Container`, shape `Daemon`, the part's `ports`
+//! and its cpu claim, never a host process); the `Main` process runs the part's `command` words
+//! followed by its `args`
 //! (`story:cloudspec-apply-args`). Every part, link and border entry is read as the submission's
 //! coverage maps it: what the coverage marks `refused` (`parts.<key>`, `parts.<key>.volumes[0]`,
 //! `parts.<key>.ports[0]`, `links[4]`, `border.<part>`, ...) is neither checked nor applied
@@ -16,7 +19,10 @@
 //!   command runs (a plan the caller's scope does not hold is left to `ApplyPlan`'s refusal);
 //! - the file kept under the source's digest ([`weft_impl::documents`]) is read with
 //!   [`Submission::read`];
-//! - the placement of each process part's scope and of its `per` scope is resolved
+//! - a service part with an isolation other than `container`, `replicas` other than 1 or an
+//!   image that names no digest is answered `422` `{"refusal": "ServiceFieldUnsupported", "part",
+//!   "field"}` and no command runs ([`services`]);
+//! - the placement of each process and service part's scope and of its `per` scope is resolved
 //!   (`story:slot-node-pool-placement`, [`selectors`]): a pool by name (not `Deleted`), a host by
 //!   the node's name (`Node.name`, not `Gone`; `story:placement-host-by-name`, as
 //!   `PlanFromSource` checks it). A name that matches none is
@@ -51,8 +57,9 @@
 //!   with `weft.workloads.RetireWorkload` and each of its live instances stopped with
 //!   `weft.workloads.StopInstance`, as the caller, and an `Active` assignment holding one is
 //!   ordered stopped with `weft.nodes.Stop` as the Scheduler, before any workload is defined;
-//! - for each workload part ([`weft_cloudspec::is_workload`]) of `kind: snippet` or
-//!   `kind: process` whose `parts.<key>` the coverage does not mark `refused`, in key order, as
+//! - for each workload part ([`weft_cloudspec::is_workload`]) of `kind: snippet`,
+//!   `kind: process` or `kind: service` whose `parts.<key>` the coverage does not mark `refused`,
+//!   in key order, as
 //!   the caller:
 //!   `weft.architecture.AddComponent` named
 //!   after the key (a component of the formation with that name is reused),
@@ -140,6 +147,10 @@ pub struct Profile {
     /// A host process: the part's `run_as`, `prestart`, `stop` and `restart` are the workload's,
     /// and its `restart` sets the restart policy ([`restart_policy`]).
     pub host_process: bool,
+    /// An image (`story:cloudspec-service-parts`): the digest the part's `image` names is the
+    /// workload's artifact in place of [`Profile::artifact_digest`] ([`image_digest`]), its
+    /// `ports` are the workload's, and its `claims.cpu_millis` sets the cpu claimed ([`cpu`]).
+    pub image: bool,
 }
 
 /// The shape of a profile's workloads (`weft.workloads.ShapeKind`) and its settings
@@ -176,6 +187,7 @@ pub const SNIPPET: Profile = Profile {
     priority: "standard",
     process: "main",
     host_process: false,
+    image: false,
 };
 
 /// The process profile (`story:slot-node-process`): a program run on its node's host as a
@@ -193,10 +205,31 @@ pub const PROCESS: Profile = Profile {
     priority: "standard",
     process: "main",
     host_process: true,
+    image: false,
+};
+
+/// The service profile (`story:cloudspec-service-parts`, the operator's D4 = B): a long-running
+/// image under isolation `Container`, never a host process, on the runtime `container`. A
+/// `Daemon` like a process, so the level step of one instance per node makes its instance on its
+/// scope's placement; restarted `Always`. Its artifact is its image's digest; a part weft cannot
+/// run so is refused before any command runs ([`services`]).
+pub const SERVICE: Profile = Profile {
+    part_kind: "service",
+    runtime: "container",
+    artifact_digest: "",
+    package_kind: "Image",
+    isolation: "Container",
+    cpu: 1,
+    shape: Shape::Daemon,
+    restart_mode: "Always",
+    priority: "standard",
+    process: "main",
+    host_process: false,
+    image: true,
 };
 
 /// The profiles of the part kinds an apply defines workloads of.
-const PROFILES: [&Profile; 2] = [&SNIPPET, &PROCESS];
+const PROFILES: [&Profile; 3] = [&SNIPPET, &PROCESS, &SERVICE];
 
 /// The plan an apply path names: `Some` for `/cloudspec/plans/<plan_id>/apply`.
 pub fn plan_of(path: &str) -> Option<&str> {
@@ -247,6 +280,7 @@ pub fn apply(
         };
         let (selectors, network, grants) = match &submission {
             Some(submission) => {
+                services(submission)?;
                 mounts(submission)?;
                 activations(submission)?;
                 upgrades(submission)?;
@@ -289,7 +323,7 @@ pub fn apply(
     })
 }
 
-/// Defines, assigns and steps every snippet and process part of `submission` (a process part's
+/// Defines, assigns and steps every snippet, process and service part of `submission` (a daemon's
 /// `node_selector` from `selectors`), records its links on their carriers, its border and its
 /// egress claims (`network`), then starts the release and its first step: the route's answer, or
 /// the refusal of the command that refused.
@@ -1084,6 +1118,66 @@ fn mounts(submission: &Submission) -> Result<(), Response> {
     Ok(())
 }
 
+/// Refuses a service part weft cannot run (`story:cloudspec-service-parts`): the first, in key
+/// order, is the route's `422` `{"refusal": "ServiceFieldUnsupported", "part", "field"}`, before
+/// any command runs, its field the first of
+///
+/// - `isolation`, other than `container` (absent too: a service never runs as a host process,
+///   and isolation defaults to deny);
+/// - `replicas`, present and other than 1 (the apply rolls out one replica);
+/// - `image`, naming no `sha256` digest ([`image_digest`]: weft runs an image by its digest).
+///
+/// A field the coverage refuses is read as absent ([`parts`]).
+fn services(submission: &Submission) -> Result<(), Response> {
+    for (key, part) in parts(submission, &SERVICE) {
+        let isolation = part.get("isolation").and_then(Value::as_str).map(variant);
+        let field = if isolation.as_deref() != Some("Container") {
+            Some("isolation")
+        } else if part
+            .get("replicas")
+            .is_some_and(|replicas| replicas.as_i64() != Some(1))
+        {
+            Some("replicas")
+        } else if image_digest(&part).is_none() {
+            Some("image")
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            return Err(Response::new(
+                422,
+                http::JSON,
+                json!({"refusal": "ServiceFieldUnsupported", "part": key, "field": field})
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The digest a part's `image` names: the text after its last `@` (or the whole text), when it
+/// is `sha256:` and 64 lowercase hex digits; none for an image named by a tag alone.
+fn image_digest(part: &Value) -> Option<&str> {
+    let image = part.get("image")?.as_str()?;
+    let digest = image.rsplit_once('@').map_or(image, |(_, digest)| digest);
+    let hex = digest.strip_prefix("sha256:")?;
+    let lower_hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    (hex.len() == 64 && hex.bytes().all(lower_hex)).then_some(digest)
+}
+
+/// The cpu a workload of `profile` claims for `part`: for an image, the part's
+/// `claims.cpu_millis` rounded up to whole cpus (the class `cpu` counts cpus), at least 1;
+/// otherwise, and for an image whose claims name no cpu, the profile's.
+fn cpu(profile: &Profile, part: &Value) -> i64 {
+    part.get("claims")
+        .and_then(|claims| claims.get("cpu_millis"))
+        .and_then(Value::as_i64)
+        .filter(|_| profile.image)
+        .map_or(profile.cpu, |millis| {
+            millis.saturating_add(999).div_euclid(1000).max(1)
+        })
+}
+
 /// The commands of one apply, sent in its unit.
 struct Sender<'u, 'a, 'h> {
     unit: &'u mut Unit<'a>,
@@ -1270,17 +1364,23 @@ fn parts(submission: &Submission, profile: &Profile) -> Vec<(String, Value)> {
     parts
 }
 
-/// The `node_selector` of each process part of `submission` (by key, refused parts left out):
-/// the resolved placement of its scope (`in`) and of its `per` scope ([`placement::selector`]),
-/// empty for a part whose scope has no placement and no `per`. The first part, in key order,
-/// whose placement names no pool or node, or whose `per` scope has no placement, is the route's
-/// `422` refusal ([`refused`]).
+/// The `node_selector` of each part of a `Daemon` profile of `submission` (process and service
+/// parts, by key, refused parts left out): the resolved placement of its scope (`in`) and of its
+/// `per` scope ([`placement::selector`]), empty for a part whose scope has no placement and no
+/// `per`. The first part, in key order, whose placement names no pool or node, or whose `per`
+/// scope has no placement, is the route's `422` refusal ([`refused`]).
 fn selectors(
     ports: &Ports,
     submission: &Submission,
 ) -> Result<BTreeMap<String, BTreeMap<String, String>>, Response> {
     let mut selectors = BTreeMap::new();
-    for (key, part) in parts(submission, &PROCESS) {
+    let mut daemons: Vec<(String, Value)> = PROFILES
+        .iter()
+        .filter(|profile| matches!(profile.shape, Shape::Daemon))
+        .flat_map(|profile| parts(submission, profile))
+        .collect();
+    daemons.sort_by(|a, b| a.0.cmp(&b.0));
+    for (key, part) in daemons {
         let scope = |field: &str| part.get(field).and_then(Value::as_str);
         let own = match scope("in") {
             Some(name) => submission
@@ -1478,12 +1578,16 @@ fn define_workload(
         "identity": identity,
         "component": key,
         "package_kind": profile.package_kind,
-        "artifact_digest": profile.artifact_digest,
+        "artifact_digest": if profile.image {
+            image_digest(part).unwrap_or_default()
+        } else {
+            profile.artifact_digest
+        },
         "runtime_id": runtime_id,
         "isolation": profile.isolation,
         "shape": shape,
         "settings": settings,
-        "claims": [{"name": "cpu", "class": "cpu", "amount": profile.cpu, "selector": {}}],
+        "claims": [{"name": "cpu", "class": "cpu", "amount": cpu(profile, part), "selector": {}}],
         "processes": [{
             "name": profile.process,
             "role": "Main",
@@ -1505,6 +1609,9 @@ fn define_workload(
         input["process_priority"] = process_priority(part.get("priority"));
         input["environment_files"] = environment_files(part.get("environment_files"));
         input["upgrade"] = upgrade(part.get("upgrade"));
+    }
+    if profile.image {
+        input["ports"] = served_ports(part.get("ports"));
     }
     input
 }
@@ -1637,7 +1744,8 @@ fn command(part: &Value) -> Value {
 /// A part's `ports` as `weft.workloads.ServedPort`s, in list order (`story:slot-node-network`):
 /// `name`, the TCP `port`, the `unix` or `fifo` path unchanged (`${home}` and `${runtime_dir}` are
 /// written at instance creation), `protocol`, and `bind` and `activation` by their variant names
-/// (`loopback` is `Loopback`). No ports: none.
+/// (`loopback` is `Loopback`); a bare number, as a service part may write one, is that TCP
+/// `port`. No ports: none.
 fn served_ports(ports: Option<&Value>) -> Value {
     let Some(Value::Array(ports)) = ports else {
         return Value::Null;
@@ -1647,6 +1755,10 @@ fn served_ports(ports: Option<&Value>) -> Value {
     }
     ports
         .iter()
+        .map(|port| match port {
+            Value::Number(_) => json!({"port": port}),
+            other => other.clone(),
+        })
         .map(|port| {
             let word = |field: &str| port.get(field).and_then(Value::as_str).map(variant);
             json!({
