@@ -4,12 +4,16 @@
 #   1. refuses a WEFT_STEP_LIMIT outside 1..120;
 #   2. prints `${RUSTC:-rustc} -V` and `cargo-nextest --version` and fails when either differs from
 #      its pin: the channel of the root rust-toolchain.toml, nextest-version of .config/nextest.toml;
-#   3. runs the setup hooks (tools/test-setup.d), then the tests; both count against
+#   3. runs the setup hooks (tools/test-setup.d), then the tests on at least 6 threads
+#      (NEXTEST_TEST_THREADS, see threads_floor below); both count against
 #      WEFT_STEP_LIMIT seconds (default below), and the step ends at the limit with exit 124;
 #   4. runs the teardown hooks (tools/test-teardown.d, at most 30 s), also after a failed or
 #      killed run and after SIGINT, SIGTERM or SIGHUP, which end the setup hooks or the tests first;
 #   5. prints the ten slowest tests, time and name, from nextest's JUnit output and writes the same
-#      lines to target/nextest/slowest.txt; a step without JUnit output fails.
+#      lines to target/nextest/slowest.txt, then the count of tests, their summed time, the wall
+#      time of the tests and the quotient of the two (effective parallelism): a summed time near
+#      the wall time is a run held to one CPU by load, not a slow test. A step without JUnit
+#      output fails.
 # A step that ends past its limit, teardown included, fails. The test binaries are built before
 # this step (cargo nextest run --workspace --no-run). tools/test-gate-budget.sh reads the default
 # limit from this file and fails when it is over 120; the other variables exist for that self-test.
@@ -24,6 +28,19 @@ teardown_dir=${WEFT_TEARDOWN_DIR:-$root/tools/test-teardown.d}
 junit=${WEFT_JUNIT:-$root/target/nextest/${NEXTEST_PROFILE:-default}/junit.xml}
 slowest=${WEFT_SLOWEST:-$root/target/nextest/slowest.txt}
 [ "$#" -gt 0 ] || set -- cargo nextest run --workspace
+# The tests wait more than they compute: about 33 s of CPU in about 125 s of summed test time on
+# a quiet 32-CPU node, about 37 s in 280 to 365 s on a loaded one (story:test-step-load-margin).
+# So they run on at least threads_floor threads whatever width the pool gave the job at its start
+# (slot sets NEXTEST_TEST_THREADS to the node's free cores shared over the jobs that started with
+# it, 1 on a loaded node, and at 1 the step ran its tests one after another and stopped at its
+# limit). The floor is the workers of the docs site's ux run, under the gate's `--tokens 7`
+# (AGENTS.md); a larger NEXTEST_TEST_THREADS is kept.
+threads_floor=6
+case ${NEXTEST_TEST_THREADS:-} in
+  '' | *[!0-9]*) NEXTEST_TEST_THREADS=$threads_floor ;;
+  *) [ "$NEXTEST_TEST_THREADS" -ge "$threads_floor" ] || NEXTEST_TEST_THREADS=$threads_floor ;;
+esac
+export NEXTEST_TEST_THREADS
 
 case $limit in
   '' | *[!0-9]*) limit_ok=no ;;
@@ -83,6 +100,7 @@ past_limit() {
 
 rm -f "$junit"
 rc=0
+tests_wall=0
 for phase in setup tests; do
   [ "$rc" = 0 ] && [ -z "$signalled" ] || break
   s=$(left)
@@ -90,7 +108,9 @@ for phase in setup tests; do
   if [ "$phase" = setup ]; then
     run_bounded "$s" "$root/tools/run-hooks.sh" "$setup_dir" || rc=$?
   else
+    tests_start=$(date +%s)
     run_bounded "$s" "$@" || rc=$?
+    tests_wall=$(($(date +%s) - tests_start))
   fi
   case $rc in 124 | 137) if past_limit; then rc=124; fi ;; esac
 done
@@ -114,6 +134,13 @@ if [ -f "$junit" ]; then
   ' "$junit" | sort -rn | head -n 10 > "$slowest"
   echo "ten slowest tests (also in $slowest):"
   cat "$slowest"
+  awk -v wall="$tests_wall" '
+    /<testcase / && match($0, / time="[0-9.]*"/) { n++; v = substr($0, RSTART + 7, RLENGTH - 8); sum += v }
+    END {
+      p = (wall > 0) ? sprintf("%.2f", sum / wall) : "n/a"
+      printf "test-step: %d tests, summed test time %.3fs, wall time %ds, effective parallelism %s\n", n, sum, wall, p
+    }
+  ' "$junit"
 else
   echo "test-step: no JUnit output at $junit, so no ten slowest tests" >&2
   [ "$rc" != 0 ] || rc=1

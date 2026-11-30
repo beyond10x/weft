@@ -173,6 +173,39 @@ else
   cat "$work/slowest.log"; bad "the step (exit $rc) did not print rustc -V and the slowest tests to its output and its file"
 fi
 
+# The summed test time beside the wall time, so a load-bound run is told from a slow test: a
+# JUnit file of three tests (1.500 s, 2.250 s, 0.125 s) that the command writes.
+printf '%s\n' '<testsuites><testsuite name="s">' \
+  '<testcase name="one" classname="s" time="1.500"></testcase>' \
+  '<testcase name="two" classname="s" time="2.250"/>' \
+  '<testcase name="three" classname="s" time="0.125"/>' '</testsuite></testsuites>' > "$work/summed-src.xml"
+WEFT_SETUP_DIR=$work/empty.d WEFT_TEARDOWN_DIR=$work/empty.d \
+  WEFT_JUNIT=$work/summed-junit.xml WEFT_SLOWEST=$work/summed-slowest.txt \
+  tools/test-step.sh cp "$work/summed-src.xml" "$work/summed-junit.xml" > "$work/summed.log" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && grep -Eq '^test-step: 3 tests, summed test time 3\.875s, wall time [0-9]+s, effective parallelism ([0-9]+\.[0-9]+|n/a)$' "$work/summed.log"; then
+  ok "the step prints the summed test time of its tests beside its wall time"
+else
+  cat "$work/summed.log"; bad "the step (exit $rc) did not print 3 tests, a summed test time of 3.875s and its wall time"
+fi
+
+# The test threads: at least the floor of the step whatever width the pool gave the job (the
+# tests wait more than they compute), a larger count kept.
+for given in unset 1 12; do
+  case $given in 1 | unset) want=6 ;; *) want=$given ;; esac
+  if [ "$given" = unset ]; then set_threads="env -u NEXTEST_TEST_THREADS"; else set_threads="env NEXTEST_TEST_THREADS=$given"; fi
+  $set_threads WEFT_SETUP_DIR="$work/empty.d" WEFT_TEARDOWN_DIR="$work/empty.d" \
+    WEFT_JUNIT="$work/threads-junit.xml" WEFT_SLOWEST="$work/threads-slowest.txt" \
+    tools/test-step.sh sh -c "echo \"threads=\$NEXTEST_TEST_THREADS\"; cp '$work/summed-src.xml' '$work/threads-junit.xml'" \
+    > "$work/threads-$given.log" 2>&1
+  rc=$?
+  if [ "$rc" = 0 ] && grep -qx "threads=$want" "$work/threads-$given.log"; then
+    ok "the tests run on $want threads where the pool gave $given"
+  else
+    cat "$work/threads-$given.log"; bad "the step (exit $rc) did not run the tests on $want threads where the pool gave $given"
+  fi
+done
+
 printf '[toolchain]\nchannel = "0.0.1"\n' > "$work/other-toolchain.toml"
 WEFT_TOOLCHAIN_FILE=$work/other-toolchain.toml WEFT_SETUP_DIR=$work/empty.d WEFT_TEARDOWN_DIR=$work/empty.d \
   tools/test-step.sh touch "$work/tests-ran" > "$work/rustc.log" 2>&1

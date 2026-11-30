@@ -198,6 +198,15 @@ none is written before the specification of what it implements.
   uses: one slot per worker, one for the build, the server and the browser.
   `tools/check.d/46-docs-site-tokens.sh` fails when a documented `--tokens` differs from the
   workers plus one. CI has no slot: `pages.yml` runs the ux run with the config's 2 workers.
+- The root workspace's tests wait more than they compute (2026-11-30: about 33 s of CPU in about
+  125 s of summed test time on a quiet build node, 280 to 365 s summed on a loaded host), so
+  `tools/test-step.sh` runs them on at least 6 threads, the ux run's workers, whatever width slot
+  gave the job; at a width of 1 they ran one after another and the step stopped at 120 s. The step
+  prints the summed test time beside the wall time and their quotient: a quotient near 1 is a
+  run held to one thread, not a slow test. The control hosts of the tests tick every
+  `weft_testkit::TICK_MS` (50 ms, the binary's default is 200 ms) and an in-process node agent
+  passes every 20 ms (`weft_agent::agent::Options::pass`); a case that needs the binary's timing
+  names `--tick-ms` itself.
 - No Python in anything committed (`~/beyond10x/AGENTS.md`). Tools are POSIX sh or Rust.
 
 ## Vendored blocks

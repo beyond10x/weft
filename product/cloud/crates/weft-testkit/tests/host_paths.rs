@@ -40,7 +40,7 @@ use weft_types::nodes::Deployer;
 const LIMIT: Duration = Duration::from_secs(20);
 
 /// The time between two passes of the follower.
-const PASS: Duration = Duration::from_millis(20);
+pub(crate) const PASS: Duration = Duration::from_millis(20);
 
 /// The deployer's user name on the node.
 const USER: &str = "u";
@@ -674,8 +674,8 @@ fn a_node_without_a_deployer_gets_no_instance_and_the_refusal_names_why() {
         || format!("{:?}", w.instances_of(&tool)),
         || placed(&w.instances_of(&tool)),
     );
-    // Five more ticks of the controller loop (200 ms each) make none for the other node.
-    std::thread::sleep(Duration::from_millis(1_000));
+    // Ten more ticks of the controller loop make none for the other node.
+    std::thread::sleep(Duration::from_millis(10 * weft_testkit::TICK_MS));
     let rows = w.instances_of(&tool);
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(
