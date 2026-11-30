@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:ports-cloud-objects-local
 kind: story
-status: active
+status: implemented
 title: 'The `objects` port: buckets and the artifact store in a directory'
 relations:
 - decomposes: epic:platform-ports
@@ -24,10 +24,11 @@ scope:
   path: product/cloud/crates/weft-platform/tests
 - confidence: cited
   path: product/cloud/crates/weft-testkit/tests
-revision: 9
+revision: 10
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T09:47:52Z", actor: "human:operator", revision: 8}
 - {from: "proposed", to: "active", at: "2026-11-30T09:47:53Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T11:51:28Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Epic
 
