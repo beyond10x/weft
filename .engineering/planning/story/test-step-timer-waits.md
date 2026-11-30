@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:test-step-timer-waits
 kind: story
-status: proposed
+status: active
 title: 'The tests wait on lowered harness timers, not product timers: summed test time at most 60 s'
 relations:
 - decomposes: epic:kpi-ratchet
@@ -11,9 +11,10 @@ relations:
 scope:
 - confidence: cited
   path: product/cloud/crates/weft-testkit/
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T03:45:10Z", actor: "human:operator", revision: 3}
+- {from: "proposed", to: "active", at: "2026-11-30T04:10:10Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
 ---
 ## Found
 
