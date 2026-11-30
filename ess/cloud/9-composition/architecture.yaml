@@ -299,6 +299,13 @@ entities:
         type: weft.architecture.InternalName
       - name: on_border
         type: Boolean
+      # story:ess-runtime-companion: the component this one runs beside, a helper in each of its
+      # instances that shares their network and their lifetime. Absent, on every row stored
+      # before the field too: the component runs in instances of its own.
+      - name: beside_component_id
+        type: Optional<weft.shared.ComponentId>
+    relations:
+      - {name: beside, kind: references, target: weft.architecture.Component, cardinality: one, via: beside_component_id}
     # OPEN: the sketch gives a component no lifecycle. Taken: one state; RemoveComponent deletes
     # the row and refuses while a link, route, mount or scale setting names it.
     lifecycle:

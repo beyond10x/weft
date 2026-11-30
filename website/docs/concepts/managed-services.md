@@ -1,6 +1,6 @@
 ---
 title: Managed services
-description: The planned catalog of weft - managed services by name (queues, streams, caches, databases, object stores, search, single sign-on, model endpoints, vector indexes, knowledge stores) in five categories, their plans, service instances and bindings, and ready-made products.
+description: The planned catalog of weft - managed services by name (queues, streams, caches, databases, object stores, search, single sign-on, model endpoints, vector indexes, knowledge stores, package and container registries) in six categories, their plans, service instances and bindings, and ready-made products.
 status: planned
 ---
 
@@ -47,9 +47,15 @@ own. Each kind's API is meant to become an ESS system of its own, with SDKs gene
 | `model-endpoint` | An inference endpoint for a model package. | `ai` |
 | `sso` | Single sign-on a customer configures for its own users: identity provider connections, applications, a user directory. | `identity` |
 | `knowledge` | A knowledge store: each instance is one store of facts, each citing the document it came from, fed on a schedule by the sources its spec connects. | `ai` |
+| `go-proxy` | A Go module proxy: a package registry of the format `go_module`. | `development` |
+| `maven-repository` | A Maven repository: a package registry of the format `maven`. | `development` |
+| `npm-registry` | An npm registry: a package registry of the format `npm`. | `development` |
+| `helm-repository` | A Helm chart repository: a package registry of the format `helm`. | `development` |
+| `crate-registry` | A Cargo crate registry: a package registry of the format `crate`. | `development` |
+| `container-registry` | A container image registry. | `development` |
 
 The **category** is the group a console lists an offering under: `ai`, `data`, `messaging`,
-`identity` or `operations`. The kind decides it, as the table shows; the publisher does not choose
+`identity`, `operations` or `development`. The kind decides it, as the table shows; the publisher does not choose
 it. An offering published before the category existed has none: its row reads the category as
 absent.
 
@@ -61,6 +67,15 @@ The engine behind `knowledge` is [cortex](https://github.com/beyond10x/cortex): 
 one EKR store, in SQLite or PostgreSQL. The local weft (`tools/local-weft.sh up`, or `catalog` on
 a running one) registers cortex and publishes the offering `knowledge` on it, so its offering
 views list `knowledge` under `ai`. No instance of it is provisioned yet.
+
+The kinds of `development` are the registries a build fetches its dependencies from and publishes
+to, one registry per service instance. Five serve cloudspec's contract `package_registry` in one
+package format each (`go_module`, `maven`, `npm`, `helm`, `crate`): a published version is never
+revised, a withdrawn one stays fetchable by its exact version, access is default deny. The sixth,
+`container-registry`, serves the contract `container_registry`. A need on `package_registry` names
+its format; weft refuses a submission whose need names none
+([`NeedFormat`](../run/cloudspec-submission.md#what-weft-refuses)). Each registry is to be built
+in-house; no engine exists for any of them yet, so the local weft registers none.
 
 ## Plans
 
