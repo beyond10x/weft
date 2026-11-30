@@ -2,10 +2,12 @@
 //! [`substrate`] serves `exec` and `node-facts`; [`workloads`] serves `workloads` for isolation
 //! `None` on substrate's host processes through the client of [`host_process`]. [`stub`] is test
 //! support: an in-memory adapter of the `workloads` port that reaches no place. [`gpu`] reads the
-//! host's GPUs for `node-facts` (`story:node-gpu-facts`).
+//! host's GPUs for `node-facts` (`story:node-gpu-facts`). [`secret_store`] serves `secret-store`
+//! and [`objects`] serves `objects` in directories of the control host.
 
 pub mod gpu;
 pub mod host_process;
+pub mod objects;
 pub mod secret_store;
 pub mod substrate;
 pub mod workloads;

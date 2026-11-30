@@ -64,6 +64,7 @@ listening 127.0.0.1:8080 callers=test-header
 | `--tick-ms <n>` | `200` | The controllers run once every `n` milliseconds. |
 | `--providers <file>` | none | The providers to register, a YAML or JSON list ([Providers](providers.md#the-providers-file)). A file the control host refuses stops the start (exit 2). |
 | `--secret-store <dir>` | none | The secret store: an encrypted file and its key of mode 0600 in `<dir>` ([Secrets](#secrets)). A store that does not open stops the start (exit 2). |
+| `--objects <dir>` | none | The port `objects`: buckets as directories in `<dir>`. Each tick makes the `Provisioning` buckets there, reports their object counts and removes the empty `Deleted` ones. A directory that cannot be made stops the start (exit 2). Without it no bucket is provisioned and a bucket stays `Provisioning`. |
 
 Once it listens, it prints one line: `listening <address> callers=<mode>`. The mode is
 `test-header` for the test build and `none` otherwise. A bad argument exits 2.
