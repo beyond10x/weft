@@ -18,8 +18,9 @@
 # (disclosure variants left out). SLOT_FLAGS defaults to `--timeout 10m`: a subset synthesizes in
 # 80-130 s (2026-11-28, accounts 82 s, access 89 s, infrastructure 88 s, scheduling 125 s), so a run
 # that reaches 10 minutes is a defect to report, not a job to wait for. SLOT_FLAGS=--local keeps
-# the job on this host (a local `ess` build). Synthesis and the run go through `slot` with
-# `--jobs 2` (2026-11-26 05:14 CET: a synthesis held 22 GB and the host ran out of memory). Run one
+# the job on this host (a local `ess` build). Compile, validate, synthesis and the run go through
+# `slot`, synthesis and the run with `--jobs 2` (2026-11-26 05:14 CET: a synthesis held 22 GB and
+# the host ran out of memory). Run one
 # at a time.
 set -eu
 # The subset lives under the git-ignored .check/. A job the local daemon hands to a build node
@@ -56,7 +57,7 @@ done
 sed -i "s/^requires: ess .*/requires: ess $(ess --version | cut -d' ' -f2)/" "$full/ess-inputs.yaml"
 
 # edges of the full tree
-ess specify compile --path "$full" --format json > "$work/ir.json" 2> "$work/compile.err" || {
+slot ${SLOT_FLAGS:---timeout 10m} ess specify compile --path "$full" --format json > "$work/ir.json" 2> "$work/compile.err" || {
   cat "$work/compile.err" >&2
   exit 2
 }
@@ -159,7 +160,7 @@ done
 if [ "$validate" -eq 1 ]; then
   echo "domains: $(tr '\n' ' ' < "$work/keep.txt")"
   status=0
-  ess specify validate --path "$tree" > "$work/validate.log" 2>&1 || status=$?
+  slot ${SLOT_FLAGS:---timeout 10m} ess specify validate --path "$tree" > "$work/validate.log" 2>&1 || status=$?
   tail -n 1 "$work/validate.log"
   echo "synth-domain: $domain, subset validate exit $status, log $work/validate.log"
   exit "$status"
