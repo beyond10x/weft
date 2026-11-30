@@ -28,9 +28,9 @@
 #           5. The control host as unit weft-local-control on 127.0.0.1:$WEFT_LOCAL_PORT,
 #              placement Hosts, over the state file weft.db, with its secret store (the backend
 #              ClusterStore: an encrypted file and its key of mode 0600 in secrets/), the
-#              providers of the providers file (copied to providers.json in the state
-#              directory on every up, which the control host reads again every second;
-#              --providers). The providers' secrets are read as the Platform secrets of the open
+#              providers of the state directory's providers.json (on every up the providers
+#              file is copied there, or the file there kept: see Environment), which the
+#              control host reads again every second; --providers). The providers' secrets are read as the Platform secrets of the open
 #              scope marked as the platform's (step 5 of apply opens it; cloudspec 7cc0c24).
 #           6. On a new state file, the operator steps of weft-testkit's steps.rs as
 #              ClusterOperator: CreateCloud, ConfigureCloud, DeclareZone z1,
@@ -107,7 +107,8 @@
 #              start that gets secrets. "cluster-has-trust-domain" counts as done.
 #           7. When a file of the binding's stem is <stem>.members.json (the members of the
 #              credential pool): first the providers file is copied again to the state
-#              directory's providers.json (which the binding gives pool and gateway with
+#              directory's providers.json, or the file there kept, as up does (see
+#              Environment; which the binding gives pool and gateway with
 #              --providers), and each member of a provider there that contributes credentials
 #              is added to the copied members file, once per model it serves, with its
 #              provider_id (the provider's name), member_id (its secret; with models,
@@ -180,9 +181,11 @@
 # Environment: WEFT_LOCAL_DIR, the state directory (default $HOME/.local/state/weft-local);
 # WEFT_LOCAL_PORT, the control host's port on 127.0.0.1 (default 7480); CLOUDSPEC_URL, the
 # remote cloudspec is fetched from (default https://github.com/beyond10x/cloudspec);
-# WEFT_LOCAL_PROVIDERS, the providers file (default deploy/local/providers.local.json when it
-# exists, which is not committed and holds the operator's own members, else the committed
-# example deploy/local/providers.json). The daemon's socket is in $XDG_RUNTIME_DIR/weft-local/. A
+# WEFT_LOCAL_PROVIDERS, the providers file copied to the state directory's providers.json by up
+# and apply (default deploy/local/providers.local.json when it exists, which is not committed and
+# holds the operator's own members; with neither, the state directory's providers.json is kept,
+# and only a state directory without one gets the committed example deploy/local/providers.json;
+# the output names the file taken and why). The daemon's socket is in $XDG_RUNTIME_DIR/weft-local/. A
 # bad argument exits 2, a failed step 1; apply exits 1 when a part did not start or the invoke
 # failed.
 set -u
@@ -555,25 +558,34 @@ start_control() {
   say "the control host answers on $url"
 }
 
-# The providers file copied to providers.json in the state directory, which the control host reads
-# (--providers) and reads again every second: names of secrets only, never a value. It is
-# $WEFT_LOCAL_PROVIDERS when set, else deploy/local/providers.local.json when it exists (not
-# committed: the operator's own members, so their account names stay out of the repository), else
-# the committed example deploy/local/providers.json. Copied once for each run of this script.
+# The providers file providers.json in the state directory, which the control host reads
+# (--providers) and reads again every second: names of secrets only, never a value. Copied from
+# $WEFT_LOCAL_PROVIDERS when set, else from deploy/local/providers.local.json when it exists (not
+# committed: the operator's own members, so their account names stay out of the repository). With
+# neither, the state directory's providers.json is kept as it is (story
+# local-weft-providers-source: a tree without the local file must not replace the providers of a
+# running local weft), and only a state directory without one gets the committed example
+# deploy/local/providers.json. Prints which file it took and why; once for each run of this script.
 providers_file() {
   [ -z "${providers_copied:-}" ] || return 0
   providers_copied=1
   if [ -n "${WEFT_LOCAL_PROVIDERS:-}" ]; then
     source_file=$WEFT_LOCAL_PROVIDERS
+    why="(WEFT_LOCAL_PROVIDERS)"
   elif [ -f "$root/deploy/local/providers.local.json" ]; then
     source_file=$root/deploy/local/providers.local.json
+    why="(it exists)"
+  elif [ -f "$dir/providers.json" ]; then
+    say "providers: $dir/providers.json kept: no WEFT_LOCAL_PROVIDERS and no $root/deploy/local/providers.local.json"
+    return 0
   else
     source_file=$root/deploy/local/providers.json
+    why="(the committed example: no WEFT_LOCAL_PROVIDERS, no $root/deploy/local/providers.local.json and no $dir/providers.json yet)"
   fi
   install -m 0600 "$source_file" "$dir/providers.json.new" &&
     mv -f "$dir/providers.json.new" "$dir/providers.json" ||
     fail "could not copy $source_file to $dir/providers.json"
-  say "providers: $source_file"
+  say "providers: $source_file $why copied to $dir/providers.json"
 }
 
 operator_steps() {
@@ -908,7 +920,7 @@ trust_domain_step() {
 }
 
 # Step 7 of apply, first: when the binding has a members file, the providers file (providers_file)
-# copied again to providers.json in the state directory, and each member of a provider there that
+# copied again to providers.json in the state directory, or the file there kept, and each member of a provider there that
 # contributes credentials added to the copied members file, once for each model it serves:
 # member_id the member's secret (with models, <secret>.<model> for each), secret the member's
 # secret, the model and cap, provider_id the provider's name, unless the file names that member

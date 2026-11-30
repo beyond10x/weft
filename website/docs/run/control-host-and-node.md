@@ -302,12 +302,16 @@ $ tools/local-weft.sh down
 2. Starts the substrate daemon 0.29.0 as the user unit `weft-local-substrate`, with
    `Delegate=yes`, as the scripts of [Start a substrate daemon](#start-a-substrate-daemon) do.
 3. Starts the control host as the user unit `weft-local-control` on `127.0.0.1`, placement
-   `Hosts`, with its secret store in `secrets/` of the state directory and the providers of the
-   providers file, which `up` copies to `providers.json` there each time (`--providers`). The
-   providers file is `deploy/local/providers.local.json` when it exists, else the committed
-   example
-   [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json);
-   `WEFT_LOCAL_PROVIDERS` names another. The local file is ignored by git: it holds your own
+   `Hosts`, with its secret store in `secrets/` of the state directory and the providers of
+   `providers.json` there (`--providers`). Each `up` and `apply` copies the file that
+   `WEFT_LOCAL_PROVIDERS` names to it, else `deploy/local/providers.local.json` when it exists.
+   With neither, the `providers.json` of the state directory is kept as it is, so a checkout
+   without the local file does not replace the providers of a running local weft; only a state
+   directory that has no `providers.json` yet gets the committed example
+   [`deploy/local/providers.json`](https://github.com/beyond10x/weft/blob/main/deploy/local/providers.json).
+   The output names the file taken and why, such as
+   `providers: <state directory>/providers.json kept: no WEFT_LOCAL_PROVIDERS and no <checkout>/deploy/local/providers.local.json`.
+   The local file is ignored by git: it holds your own
    members, so their account names stay out of the repository. The providers read their
    secrets as `Platform` secrets of the platform's scope, which the first `apply` opens.
 4. On a new state file, sends the steps of [Prepare a node](#prepare-a-node) as the cluster
@@ -386,7 +390,8 @@ weft. `<architecture>` is a path in cloudspec's tree at the commit `CLOUDSPEC_RE
 7. Creates the trust domain `weft.local` of the cloud once (`weft.identity.CreateTrustDomain`,
    written to `tenant.env`). A start that gets secrets is issued its identity document under it.
 8. When a file beside the binding is `<stem>.members.json`, the members of the credential pool:
-   copies the providers file again to `providers.json` in the state directory, and adds each
+   copies the providers file again to `providers.json` in the state directory, or keeps the file
+   there, as `up` does (step 3), and adds each
    member of a provider there that contributes `credentials` to the copied members file, once for
    each model it serves, with the provider's name as its `provider_id`, its secret as its member id
    (with `models`, `<secret>.<model>` for each model), and the model and cap. It prints each one:
