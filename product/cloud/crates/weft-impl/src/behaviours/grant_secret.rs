@@ -8,7 +8,8 @@
 //! grant following `Latest`: the newest version by `created_at` holds none; a secret with no
 //! version refuses no key), `target-taken`; `identity-outside-scope` decided here: the identity's first segment is the
 //! secret's scope, and a formation or environment secret's path is a whole-segment prefix of the
-//! identity; `granted` otherwise.
+//! identity; `granted` otherwise, the grant and its `SecretGranted` event naming the key
+//! (cloudspec 48a2311).
 
 use crate::behaviour::{
     Context, ScopeStorage, SecretGrantStorage, SecretStorage, SecretVersionStorage, WorkloadStorage,
@@ -224,6 +225,7 @@ impl GrantSecretBehavior for Ports {
             secret_granted: SecretGranted {
                 grant_id,
                 secret_id: input.secret_id,
+                key: Some(input.key),
                 identity: input.identity,
                 mode: input.mode,
                 pin: input.pin,

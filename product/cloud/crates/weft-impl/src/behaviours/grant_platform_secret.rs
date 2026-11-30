@@ -6,7 +6,8 @@
 //! scope holds the grantee's identity), `key-not-in-latest` (a newest version of an `Active`
 //! `Platform` secret of that name, in any scope, holds no value under the key `value`; cloudspec
 //! e3d24e0), `target-taken` (an `Active` grant delivers to that target of the grantee);
-//! `granted` otherwise, of the key `value`, pinned to the latest version.
+//! `granted` otherwise, of the key `value`, pinned to the latest version; the grant and its
+//! `SecretGranted` event name the key (cloudspec 48a2311).
 
 use crate::behaviour::{ScopeStorage, SecretGrantStorage, SecretStorage, WorkloadStorage};
 use weft_types::obligation::UnmetObligation;
@@ -96,7 +97,7 @@ impl GrantPlatformSecretBehavior for Ports {
                 data: SecretGrantData {
                     grant_id: input.grant_id.clone(),
                     secret_id: secret.data.secret_id.clone(),
-                    key,
+                    key: key.clone(),
                     identity: input.grantee.clone(),
                     mode: input.delivery,
                     target: input.target,
@@ -109,6 +110,7 @@ impl GrantPlatformSecretBehavior for Ports {
             secret_granted: SecretGranted {
                 grant_id: input.grant_id,
                 secret_id: secret.data.secret_id,
+                key: Some(key),
                 identity: input.grantee,
                 mode: input.delivery,
                 pin: VersionPin::Latest,

@@ -36,6 +36,7 @@ mod release_steps;
 mod runpod_pod_command;
 mod runpod_presets;
 mod runpod_scale_down;
+mod secret_grant_keys;
 mod secret_store;
 mod short_dir;
 mod single_rules;

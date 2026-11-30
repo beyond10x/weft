@@ -947,6 +947,110 @@ fn the_secrets_golden_grants_the_secrets_of_its_gateway_part_from_the_submission
     }
 }
 
+/// `story:cloudspec-pin-48a2311`, Acceptance 4: each grant of the `model-gateway-host-secrets`
+/// golden names a key (cloudspec 48a2311: the variable's name). With `model-credential-b` holding
+/// only the key `value`, the apply answers `422` `{"refusal": "KeyNotInVersion", "part",
+/// "secret", "key"}` naming the part `gateway` and that secret, and writes no grant; once each
+/// secret's latest version holds the key its grant names, the apply grants every grant of the
+/// golden, each stored grant naming the golden's key.
+#[test]
+fn the_secrets_golden_grants_each_key_its_grants_name_and_refuses_a_secret_lacking_one() {
+    use crate::secret_grant_keys::{add_version, create_secret};
+    use weft_impl::behaviour::SecretGrantStorage;
+
+    let host = ControlHost::start_with(&["--secret-store", "{dir}/secrets"]);
+    let world = ProcessWorld::new_platform(&host.client());
+    let (mut host, _pool_id) = seed_placement(host);
+    let client = host.client();
+    operator(
+        &client,
+        "weft.inventory.DefineResourceClass",
+        json!({
+            "class_name": "egress",
+            "category": "Network",
+            "unit": "Count",
+            "divisible": false,
+            "sharing": ["Exclusive"],
+            "scope": "Cluster",
+            "lifetime": "Independent",
+        }),
+        "defined",
+    );
+    let bytes = cloudspec::golden("model-gateway-host-secrets");
+    let golden: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    let wanted: Vec<(String, String, String)> = golden["architecture"]["parts"]["gateway"]
+        ["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let text = |field: &str| g[field].as_str().unwrap_or_default().to_owned();
+            (text("secret"), text("key"), text("target"))
+        })
+        .collect();
+    assert_eq!(
+        wanted,
+        [
+            (
+                "model-credential-a".to_owned(),
+                "MODEL_CREDENTIAL_A".to_owned(),
+                "MODEL_CREDENTIAL_A".to_owned()
+            ),
+            (
+                "model-credential-b".to_owned(),
+                "MODEL_CREDENTIAL_B".to_owned(),
+                "MODEL_CREDENTIAL_B".to_owned()
+            ),
+        ]
+    );
+    let ids: Vec<String> = wanted
+        .iter()
+        .map(|(secret, _, _)| create_secret(&client, &world, "Platform", secret))
+        .collect();
+    add_version(&client, &world, &ids[0], &wanted[0].1);
+    add_version(&client, &world, &ids[1], "value");
+
+    let refused = world.apply(&client, &bytes);
+    assert_eq!(refused.status, 422, "{}", refused.body);
+    assert_eq!(
+        refused.body,
+        json!({"refusal": "KeyNotInVersion", "part": "gateway", "secret": "model-credential-b", "key": "MODEL_CREDENTIAL_B"})
+    );
+    let grants = client
+        .view("weft.secrets.SecretGrants", &[("secret_id", &ids[0])])
+        .expect("the control host answers");
+    assert_eq!(grants.body["rows"], json!([]), "{}", grants.body);
+
+    add_version(&client, &world, &ids[1], &wanted[1].1);
+    let applied = world.apply(&client, &bytes);
+    assert_eq!(applied.status, 202, "{}", applied.body);
+    let answered: Vec<(String, String, String)> = applied.body["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|g| {
+            let text = |field: &str| g[field].as_str().unwrap_or_default().to_owned();
+            (text("secret"), text("key"), text("target"))
+        })
+        .collect();
+    assert_eq!(answered, wanted, "{}", applied.body);
+    host.stop();
+    let ports = Ports::open(&host.state_path()).expect("the state file opens");
+    let mut stored: Vec<(String, String, String)> = SecretGrantStorage::list(&ports)
+        .into_iter()
+        .map(|row| {
+            let secret = if row.data.secret_id.0 .0 == ids[0] {
+                &wanted[0].0
+            } else {
+                &wanted[1].0
+            };
+            (secret.clone(), row.data.key.0, row.data.target.0)
+        })
+        .collect();
+    stored.sort();
+    assert_eq!(stored, wanted);
+}
+
 /// `story:binding-environment`: the `model-gateway-host` golden's binding gives `local-models` the
 /// variable `MODELS_DIR` (`programs.local-models.environment`, coverage `source: binding`).
 /// Applied on a node of the hosts pool whose session reports a deployer, the instance of
