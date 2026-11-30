@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:secret-set-key
 kind: story
-status: active
+status: implemented
 title: weft secret set takes the key a grant names
 relations:
 - decomposes: epic:container-runtime
@@ -21,10 +21,11 @@ scope:
   path: website/docs/run/cloudspec-submission.md
 - confidence: cited
   path: website/docs/run/control-host-and-node.md
-revision: 4
+revision: 5
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-30T10:35:39Z", actor: "human:operator", revision: 3}
 - {from: "proposed", to: "active", at: "2026-11-30T10:35:39Z", actor: "human:operator", revision: 4, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T11:51:30Z", actor: "human:operator", revision: 5, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 
