@@ -9,7 +9,7 @@ relations:
 - informed_by: story:contract-providers
 - informed_by: story:deployments-admit
 - informed_by: story:deployments-admit-serve
-revision: 1
+revision: 2
 ---
 ## Goal
 
@@ -58,7 +58,10 @@ wave.
 3. The plan and its diff, then apply for a local provider, then the approval gate for a
    provider that changes a cloud account.
 
-## Needed from cloudspec
+## From cloudspec
 
-Which contracts and blocks name managed services today, which `need` contracts a weft target
-may meet with a managed service, and whether a binding can already name a provider for a need.
+cloudspec answered 2026-11-30 (main 38ebb0a). Managed services are layer-1 contracts: core record_store, key_value_store, artifact_store, container_registry, package_registry, semantic_store, graph_store, queue, pubsub, stream, log_store, metric_store, trace_store, model_endpoint, cluster_api, sip_registrar, sip_outbound_proxy, ess_runtime; ci job_runner, compile_cache, artifact_cache, build_pool, mirror, source_repository, change_review. Layer 8 `cloud.services` holds the offerings (OfferingKind with category; `OfferingContract` names a contract only for container_registry and package_registry today). The design is cloudspec docs/layers/contracts.md, section Contract needs: a need names a contract, engines required or refused and a floor per guarantee; an offering names the contracts it fulfils with the guarantee values it meets; a runtime declares per contract what it can bind; a binding maps each need to one; admission refuses an unbound need, a refused engine and a guarantee below its floor, each by name.
+
+Any contract may be met by a managed service; the architecture never says which. A contract a part of the same architecture `provides:` is met by that part; every other need is for the binding or the runtime. `ess_runtime` is met by a runtime image, not a managed service.
+
+Mostly new on the cloudspec side: the binding has no generic `needs` field and admission has no code for those refusals. cloudspec files story binding-maps-contract-needs (binding `needs: {<part>.<port>: {offering|engine}}`, engine and floor checks, coverage) when this epic is ready to consume it.
