@@ -13,7 +13,7 @@
 // for a screen of scrolling. `looks` is their sum.
 
 import type { Page } from '@playwright/test';
-import { BASE, DISMISS, NAVIGATION, NOT_READY, REVEAL, SEARCH } from './adapter.ts';
+import { BASE, DISMISS, NAVIGATION, NOT_READY, REVEAL, SEARCH, SEARCH_ANSWER } from './adapter.ts';
 import type { Control, Scenario, Theme, Viewport } from './adapter.ts';
 import { assertTheme, prepare, quiet, settle, shiftObserver, shiftSoFar } from './page.ts';
 import { candidates, textGlance } from './probe.ts';
@@ -168,7 +168,11 @@ export async function play(page: Page, scenario: Scenario, viewport: Viewport, t
         note(lookOf(field), `${field.role} "${field.name}" (search)`);
         await page.keyboard.type(scenario.words[0]!);
         note(1, `type "${scenario.words[0]}"`);
-        await page.waitForSelector('[role=option]', { timeout: 3000 }).catch(() => undefined);
+        // The search answers once its index has arrived; a read before that would see no result
+        // and take a path that depends on how fast the index arrives.
+        await page.waitForSelector(SEARCH_ANSWER, { timeout: 10_000 }).catch(() => {
+          throw new Error(`the search did not answer "${scenario.words[0]}" within 10 s`);
+        });
         await settle(page, NOT_READY);
         const results = (await page.evaluate(candidates, NAVIGATION)).filter((c) => c.role === 'option');
         if (!choose(results, scenario.words, used, here)) {

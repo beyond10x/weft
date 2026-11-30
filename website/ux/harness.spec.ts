@@ -6,10 +6,12 @@
 // probe the way a page can hide content from a reader (cases first written by an adversary round).
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { GATING, NAVIGATION, ORIGIN, OUT, UX } from './adapter.ts';
+import { BUILD, GATING, NAVIGATION, ORIGIN, OUT, SCENARIOS, THEMES, UX, sitemapPages } from './adapter.ts';
+import type { Viewport } from './adapter.ts';
+import { play } from './bot.ts';
 import { axe, hermetic, layoutFailures, serious, visibilityFailures } from './page.ts';
 import { textGlance } from './probe.ts';
 import { ABOUT, TOLERANCES } from './ratchet.ts';
@@ -145,6 +147,58 @@ test('self-test: a truth in view below the sticky header is in view', async ({ p
       '<main><p style="margin:100px 0 0">nothing planned runs today</p></main></body>',
   );
   expect(await page.evaluate(textGlance, { text: 'nothing planned runs today', navigation: NAVIGATION })).toBe(2);
+});
+
+// The screen-only user's path is the site's, not the machine's load: a response that arrives late
+// changes no action, it only takes longer. Each case plays a scenario as the run does and again with
+// one kind of response held back, and the two paths must be the same. Held back: the next page's
+// scripts (until they arrive, a click on a link shows the page before under the new URL) and the
+// search index (the search answers a typed word once it has arrived). Each hold is longer than the
+// reader waited before it waited for the state itself (3 s for the search's results, about 0.1 s
+// for the next page), so each case fails with that wait put back.
+
+const held: { scenario: string; viewport: Viewport; what: string; path: RegExp; afterLoad: boolean; ms: number }[] = [
+  { scenario: 'validate', viewport: GATING[0]!, what: "the next page's scripts", path: /\/assets\/js\/[^/]+\.js$/, afterLoad: true, ms: 2000 },
+  { scenario: 'replay', viewport: MOBILE, what: 'the search index', path: /\/search-index[^/]*\.json$/, afterLoad: false, ms: 4000 },
+];
+
+for (const h of held) {
+  test(`self-test: the screen-only user takes the same path with ${h.what} held back ${h.ms / 1000} s (${h.scenario} at ${h.viewport.name})`, async ({ browser }, testInfo) => {
+    const scenario = SCENARIOS.find((s) => s.id === h.scenario)!;
+    const { deviceScaleFactor, locale, timezoneId } = testInfo.project.use;
+    const playIn = async (hold: boolean) => {
+      const context = await browser.newContext({ deviceScaleFactor, locale, timezoneId });
+      try {
+        await hermetic(context, ORIGIN);
+        const page = await context.newPage();
+        let holding = hold && !h.afterLoad;
+        if (hold && h.afterLoad) page.once('load', () => (holding = true));
+        await page.route((url) => h.path.test(url.pathname), async (route) => {
+          if (holding) await new Promise((done) => setTimeout(done, h.ms));
+          await route.fallback();
+        });
+        return await play(page, scenario, h.viewport, THEMES[0]!);
+      } finally {
+        await context.close();
+      }
+    };
+    const plain = await playIn(false);
+    const late = await playIn(true);
+    expect(plain.reached, plain.stuck ?? '').toBe(true);
+    expect(late.path, `held back: ${late.stuck ?? 'reached'}`).toEqual(plain.path);
+    expect([late.actions, late.looks]).toEqual([plain.actions, plain.looks]);
+  });
+}
+
+// `settle` knows the page shown by its title (`showsItsUrl`): two pages with one title would be
+// taken for each other.
+test('self-test: every page of the sitemap has a title of its own', () => {
+  const titles = sitemapPages().map(({ path }) => {
+    const file = [join(BUILD, path, 'index.html'), join(BUILD, `${path}.html`)].find((f) => existsSync(f))!;
+    return readFileSync(file, 'utf8').match(/<title[^>]*>([^<]*)<\/title>/)?.[1] ?? '';
+  });
+  expect(titles.filter((t) => !t)).toEqual([]);
+  expect(titles.filter((t, i) => titles.indexOf(t) !== i)).toEqual([]);
 });
 
 // Gate 5.

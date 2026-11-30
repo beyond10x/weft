@@ -4,7 +4,7 @@
 
 import { createRequire } from 'node:module';
 import type { BrowserContext, Page } from '@playwright/test';
-import { fullyVisible, overflow, signature } from './probe.ts';
+import { fullyVisible, overflow, showsItsUrl, signature } from './probe.ts';
 import type { Required, Theme, Viewport } from './adapter.ts';
 
 export interface AxeViolation {
@@ -32,10 +32,24 @@ export async function prepare(page: Page, viewport: Viewport, theme: Theme): Pro
   await page.emulateMedia({ colorScheme: theme.name, reducedMotion: 'reduce' });
 }
 
-/** Waits until the page is interactive and three reads of where it stands, 40 ms apart, agree (at most about 6 s). */
+/** Most time `settle` waits for the page to be interactive, and then for the page of the URL to be shown, in ms. */
+const SETTLE_WITHIN = 10_000;
+
+/**
+ * Waits until the page is interactive, shows the page of its URL (`showsItsUrl`) and three reads
+ * of where it stands, 40 ms apart, agree (at most about 6 s). A page not interactive or not shown
+ * within `SETTLE_WITHIN` throws: a reader that went on would read a page the run did not mean.
+ */
 export async function settle(page: Page, notReady: string): Promise<void> {
   await page.waitForLoadState('load');
-  await page.waitForFunction((sel) => !document.querySelector(sel), notReady, { timeout: 10_000 }).catch(() => undefined);
+  await page.waitForFunction((sel) => !document.querySelector(sel), notReady, { timeout: SETTLE_WITHIN }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'TimeoutError') throw new Error(`settle: ${page.url()} is not interactive (${notReady}) after ${SETTLE_WITHIN / 1000} s`);
+  });
+  // Read before then, the page before under the new URL (a click on a link whose next page's
+  // scripts are still on the way) has none of the next page's controls: what the reader did next
+  // would depend on how fast the scripts arrive.
+  const off = await inPage<string>(page, `(${showsItsUrl.toString()})(${SETTLE_WITHIN})`);
+  if (off) throw new Error(`settle: ${off} after ${SETTLE_WITHIN / 1000} s`);
   // The reads run in the page, in one call: 40 ms apart, until three agree (at most 150).
   await inPage(page, `(async () => {
     const signature = ${signature.toString()};
@@ -79,11 +93,10 @@ const QUIET_LOOP = `
  * Runs a wait in the page. A document that is replaced while it waits (a click that loads another
  * page) ends the call: the wait starts again in the new document once it has loaded, at most 3 times.
  */
-async function inPage(page: Page, script: string): Promise<void> {
+async function inPage<T = void>(page: Page, script: string): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await page.evaluate(script);
-      return;
+      return (await page.evaluate(script)) as T;
     } catch (error) {
       if (attempt >= 3 || !/Execution context was destroyed|navigat/i.test(String(error))) throw error;
       await page.waitForLoadState('load');

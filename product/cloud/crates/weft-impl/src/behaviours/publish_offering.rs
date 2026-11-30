@@ -5,7 +5,10 @@
 //! 2. `published-<category>` otherwise: a `Published` offering of the input's name, kind, summary
 //!    and engine, with the category its kind names (the attribute `category` of
 //!    `weft.services.OfferingKind`), and `OfferingPublished` with the same category. The outcome is
-//!    the one of that category: `published-ai` for `vector`, `model-endpoint` and `knowledge`.
+//!    the one of that category: `published-ai` for `vector`, `model-endpoint` and `knowledge`,
+//!    `published-development` for the six registry kinds of cloudspec 8d47f02. Their attributes
+//!    `contract` and `format` are the kind's alone: neither the input, the offering nor the event
+//!    carries them, so nothing here stores them.
 //!
 //! The contract is an obligation only for its row-set guard (`name-taken`); the map from kind to
 //! category is cloudspec's and is [`category_of`] here, a match over every kind, so a kind a later
@@ -71,12 +74,15 @@ impl PublishOfferingBehavior for Ports {
             OfferingCategory::Operations => {
                 PublishOfferingOutcome::PublishedOperations { offering_published }
             }
+            OfferingCategory::Development => {
+                PublishOfferingOutcome::PublishedDevelopment { offering_published }
+            }
         })
     }
 }
 
 /// The category a kind names (`weft.services.OfferingKind`, attribute `category`, cloudspec
-/// 9b2cd64).
+/// 9b2cd64; the registry kinds of `development` since 8d47f02).
 fn category_of(kind: OfferingKind) -> OfferingCategory {
     match kind {
         OfferingKind::Vector | OfferingKind::ModelEndpoint | OfferingKind::Knowledge => {
@@ -90,5 +96,11 @@ fn category_of(kind: OfferingKind) -> OfferingCategory {
         OfferingKind::Queue | OfferingKind::Stream => OfferingCategory::Messaging,
         OfferingKind::Sso => OfferingCategory::Identity,
         OfferingKind::Scheduler => OfferingCategory::Operations,
+        OfferingKind::GoProxy
+        | OfferingKind::MavenRepository
+        | OfferingKind::NpmRegistry
+        | OfferingKind::HelmRepository
+        | OfferingKind::CrateRegistry
+        | OfferingKind::ContainerRegistry => OfferingCategory::Development,
     }
 }

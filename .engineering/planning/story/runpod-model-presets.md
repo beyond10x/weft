@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-model-presets
 kind: story
-status: active
+status: implemented
 title: Runpod offers approved model presets with a minimum GPU, settings and live cost; picking one starts a secure pod
 relations:
 - decomposes: epic:model-gateway
@@ -23,10 +23,11 @@ scope:
   path: product/console/
 - confidence: cited
   path: website/docs/
-revision: 10
+revision: 11
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T21:16:53Z", actor: "human:operator", revision: 9}
 - {from: "proposed", to: "active", at: "2026-11-29T21:16:53Z", actor: "human:operator", revision: 10, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:31Z", actor: "human:operator", revision: 11, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

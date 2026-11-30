@@ -2,7 +2,7 @@
 format: aep.planning-md/3
 id: story:runpod-model-on-volume
 kind: story
-status: active
+status: implemented
 title: A Runpod pod keeps its model on its volume, so a resume does not download it again
 relations:
 - decomposes: epic:model-gateway
@@ -18,10 +18,11 @@ scope:
   path: product/cloud/crates/weft-testkit/
 - confidence: cited
   path: website/docs/run/providers.md
-revision: 8
+revision: 9
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-29T22:35:33Z", actor: "human:operator", revision: 7}
 - {from: "proposed", to: "active", at: "2026-11-29T22:35:33Z", actor: "human:operator", revision: 8, decided_on: {"recorded":{"approval":1}}}
+- {from: "active", to: "implemented", at: "2026-11-30T01:36:31Z", actor: "human:operator", revision: 9, decided_on: {"recorded":{"test_result":1,"approval":1}}}
 ---
 ## Found
 

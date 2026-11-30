@@ -18,19 +18,38 @@ types:
   # a control plane lists the AI offerings apart from the rest. It follows from the offering's
   # kind (the attribute `category` of `weft.services.OfferingKind`); the publisher does not
   # choose it.
+  # story:package-registries: development holds the registries a build fetches its dependencies
+  # from and publishes to.
   - name: weft.services.OfferingCategory
     kind: enum
-    variants: [ai, data, messaging, identity, operations]
+    variants: [ai, data, messaging, identity, operations, development]
+
+  # story:package-registries: the contracts of layer 1 an offering of the catalog serves, by the
+  # contract's block name; a kind names one with its attribute `contract`.
+  - name: weft.services.OfferingContract
+    kind: enum
+    variants: [container_registry, package_registry]
+
+  # story:package-registries: the package formats a package registry serves, one per registry:
+  # the values of the guarantee `format` of the contract `package_registry` (layer 1).
+  - name: weft.services.PackageFormat
+    kind: enum
+    variants: [go_module, maven, npm, helm, crate]
 
   # § 13 lines 514-526: the kinds of managed service.
   # story:offering-knowledge-and-category: each kind names its category, the one map from kind to
   # category. The attribute is required, so a kind without a category is refused when the block
   # is read; PublishOffering stores it (its published outcomes, one per category).
   # weft@6798e7d:ess/7-services/catalog.yaml:50
+  # story:package-registries: a kind also names the contract it serves and, for a package
+  # registry, the one package format; both attributes are Optional, left out on a kind whose
+  # contract no attribute names yet.
   - name: weft.services.OfferingKind
     kind: enum
     attributes:
       - {name: category, type: weft.services.OfferingCategory}
+      - {name: contract, type: Optional<weft.services.OfferingContract>}
+      - {name: format, type: Optional<weft.services.PackageFormat>}
     variants:
       - {name: queue, attributes: {category: messaging}}
       - {name: stream, attributes: {category: messaging}}
@@ -52,6 +71,14 @@ types:
       # documents put in and passages read back by meaning. What a store keeps and how it answers
       # are operations of the offering's own API, not of this domain.
       - {name: knowledge, attributes: {category: ai}}
+      # story:package-registries: a package registry per package format, and the container
+      # registry, each built in-house and named by its format; one registry per service instance.
+      - {name: go-proxy, attributes: {category: development, contract: package_registry, format: go_module}}
+      - {name: maven-repository, attributes: {category: development, contract: package_registry, format: maven}}
+      - {name: npm-registry, attributes: {category: development, contract: package_registry, format: npm}}
+      - {name: helm-repository, attributes: {category: development, contract: package_registry, format: helm}}
+      - {name: crate-registry, attributes: {category: development, contract: package_registry, format: crate}}
+      - {name: container-registry, attributes: {category: development, contract: container_registry}}
 
   # § 4 "Sleep and wake" (lines 274-301): a service instance or an installation may sleep when
   # idle. Only the policy is recorded here, as `weft.shared.SleepPolicy` (`idle_after`, `kind`:
@@ -589,6 +616,24 @@ commands:
             name: input.name
             kind: input.kind
             category: identity
+      # story:package-registries: the registries a build fetches from and publishes to.
+      - name: published-development
+        when: kind.category == development
+        creates: weft.services.Offering
+        instance: offering_id
+        sets:
+          name: input.name
+          kind: input.kind
+          summary: input.summary
+          engine_id: input.engine_id
+          category: development
+        emits: [weft.services.OfferingPublished]
+        payload:
+          weft.services.OfferingPublished:
+            offering_id: {generated: true}
+            name: input.name
+            kind: input.kind
+            category: development
       - name: published-operations
         creates: weft.services.Offering
         instance: offering_id
