@@ -156,14 +156,16 @@ fn two_prestart_steps_run_in_order_then_the_command_runs_and_its_cgroup_names_it
     assert_eq!(processes, vec![std::process::id(), child.id()]);
 }
 
-/// Acceptance 1: an exit under restart policy `always` with `delay: 1s` makes a second record
-/// after the delay, not before, and `restarts` counts it.
+/// Acceptance 1: an exit under restart policy `always` with a delay makes a second record after
+/// the delay, not before, and `restarts` counts it. The adapter takes any duration; the case
+/// states 300 ms, not the `delay: 1s` of the story's workload, so it does not wait a second
+/// (`story:test-step-timer-waits`).
 #[test]
 fn an_exit_under_restart_always_makes_a_second_record_after_its_delay() {
     let fake = FakeProcesses::start();
     let host = adapter(&fake);
     let port: &dyn Workloads = &host;
-    let delay = Duration::from_secs(1);
+    let delay = Duration::from_millis(300);
     let spec = spec(["/usr/bin/daemon"]).restart(RestartRule::new(RestartMode::Always, delay));
     port.start(&key(), &spec).expect("the start is accepted");
     observe_until(port, |o| o.state == WorkloadState::Running);
@@ -261,7 +263,9 @@ fn stop_sends_the_records_stop_and_answers_stopped_and_a_waiting_restart_is_drop
 
 /// Acceptance 1: a lease is renewed before it runs out. With substrate's least TTL, 1 s, each
 /// record is renewed at about half of it; over 1.6 s every renewal came within the TTL and no
-/// record ended by `lease-expiry`.
+/// record ended by `lease-expiry`. The case needs that product value: substrate refuses a TTL
+/// under its least (`process.lease-invalid`, [`weft_platform::local::host_process::LEASE_BOUNDS`],
+/// and so does the fake server), so no lower one can be given (`story:test-step-timer-waits`).
 #[test]
 fn a_lease_is_renewed_before_it_runs_out() {
     let fake = FakeProcesses::start();
@@ -287,7 +291,9 @@ fn a_lease_is_renewed_before_it_runs_out() {
 
 /// Acceptance 1: a refused renewal is reported as an end: the daemon ended the record (here by
 /// `lease-expiry`), the workload is observed `Exited` with the end the record states, and the
-/// record is renewed no more.
+/// record is renewed no more. It waits on substrate's least TTL, 1 s, the lowest substrate and
+/// the fake server take ([`weft_platform::local::host_process::LEASE_BOUNDS`]): the case needs
+/// that product value (`story:test-step-timer-waits`).
 #[test]
 fn a_refused_renewal_is_reported_as_an_end() {
     let fake = FakeProcesses::start();
@@ -727,13 +733,15 @@ fn stop_requests(fake: &FakeProcesses) -> Vec<String> {
         .collect()
 }
 
-/// `story:host-stop-grace`, acceptance 1, first case: with `grace: 2s` and `kill: mixed`, a
-/// leader that exits 1 s after `SIGTERM` ends within the grace and no substrate stop is sent;
-/// only the leader got the signal: a `sleep` beside it in the cgroup still runs.
+/// `story:host-stop-grace`, acceptance 1, first case: with a grace and `kill: mixed`, a leader
+/// that exits some time after `SIGTERM` ends within the grace and no substrate stop is sent; only
+/// the leader got the signal: a `sleep` beside it in the cgroup still runs. The story states
+/// `grace: 2s` and an exit 1 s after the signal; the adapter keeps a grace of any duration, so the
+/// case halves both and more (1 s, 300 ms) and waits less (`story:test-step-timer-waits`).
 #[test]
 fn a_leader_that_exits_on_sigterm_within_the_grace_ends_without_a_substrate_stop() {
     let fake = FakeProcesses::start();
-    let leader = trapped("trap 'sleep 1; exit 0' TERM");
+    let leader = trapped("trap 'sleep 0.3; exit 0' TERM");
     let mut beside = Command::new("sleep")
         .arg("8")
         .spawn()
@@ -741,9 +749,9 @@ fn a_leader_that_exits_on_sigterm_within_the_grace_ends_without_a_substrate_stop
     fake.pids(&[leader.id(), beside.id()]);
     let host = adapter(&fake);
     let port: &dyn Workloads = &host;
-    let rule = StopRule::new(Duration::from_secs(2), KillScope::Mixed);
+    let rule = StopRule::new(Duration::from_secs(1), KillScope::Mixed);
     port.start(&key(), &spec(["/usr/local/bin/slot", "serve"]).stop(rule))
-        .expect("a grace of 2 s and kill Mixed are served");
+        .expect("a grace of 1 s and kill Mixed are served");
     let ended = fake.ends_with(0, leader);
 
     let start = Instant::now();
@@ -756,7 +764,7 @@ fn a_leader_that_exits_on_sigterm_within_the_grace_ends_without_a_substrate_stop
     assert_eq!(stopped.state, WorkloadState::Stopped, "{stopped:?}");
     assert_eq!(stopped.stopped, Some(StopEnd::WithinGrace), "{stopped:?}");
     assert!(
-        took >= Duration::from_millis(900) && took < Duration::from_secs(2),
+        took >= Duration::from_millis(250) && took < rule.grace,
         "the stop took {took:?}"
     );
     assert_eq!(
@@ -770,8 +778,9 @@ fn a_leader_that_exits_on_sigterm_within_the_grace_ends_without_a_substrate_stop
 }
 
 /// Acceptance 1, second case: a leader that ignores `SIGTERM` is stopped through substrate's stop
-/// once the grace of 2 s ran out, and the stop answers the kill of the rule's scope; only the
-/// leader got the signal.
+/// once the grace ran out, and the stop answers the kill of the rule's scope; only the leader got
+/// the signal. The story states `grace: 2s`; the adapter keeps a grace of any duration, so the
+/// case waits 600 ms (`story:test-step-timer-waits`).
 #[test]
 fn a_leader_that_ignores_sigterm_is_stopped_through_substrate_after_the_grace() {
     let fake = FakeProcesses::start();
@@ -783,9 +792,9 @@ fn a_leader_that_ignores_sigterm_is_stopped_through_substrate_after_the_grace() 
     fake.pids(&[leader.id(), beside.id()]);
     let host = adapter(&fake);
     let port: &dyn Workloads = &host;
-    let rule = StopRule::new(Duration::from_secs(2), KillScope::Mixed);
+    let rule = StopRule::new(Duration::from_millis(600), KillScope::Mixed);
     port.start(&key(), &spec(["/usr/local/bin/slot", "serve"]).stop(rule))
-        .expect("a grace of 2 s and kill Mixed are served");
+        .expect("a grace of 600 ms and kill Mixed are served");
     let id = fake.records()[0].id.clone();
 
     let start = Instant::now();
@@ -805,7 +814,7 @@ fn a_leader_that_ignores_sigterm_is_stopped_through_substrate_after_the_grace() 
         "{stopped:?}"
     );
     assert!(
-        took >= Duration::from_secs(2) && took < Duration::from_secs(4),
+        took >= rule.grace && took < rule.grace + Duration::from_secs(2),
         "the stop took {took:?}"
     );
     assert_eq!(

@@ -44,7 +44,8 @@
 //! and while no open scope is marked, every provider stays Registered with `secret-missing` and
 //! none is called. `GET /weft/providers` lists them for the cluster operator, and `POST
 //! /weft/providers/<name>/start` starts a Runpod preset the entry offers. The file is read
-//! again every second.
+//! again every second; the test build (`test-callers`) also takes `--provider-reload-ms <n>`, a
+//! shorter reload for the tests, which the usage does not name and any other build refuses.
 //!
 //! The member secrets of the providers' claude members are granted to the platform's part
 //! `gateway` and the grants of removed members revoked on every tick, and the secret of a member
@@ -115,6 +116,9 @@ struct Options {
     listen: String,
     port: u16,
     tick: Duration,
+    /// How often the providers file is read again: [`PROVIDER_RELOAD`], or the test build's
+    /// `--provider-reload-ms`.
+    provider_reload: Duration,
     docs: Option<PathBuf>,
     providers: Option<PathBuf>,
     secret_store: Option<PathBuf>,
@@ -127,6 +131,7 @@ fn options() -> Result<Options, String> {
     let mut listen = "127.0.0.1".to_owned();
     let mut port = 0;
     let mut tick_ms = 200;
+    let mut provider_reload = PROVIDER_RELOAD;
     let mut docs = None;
     let mut providers = None;
     let mut secret_store = None;
@@ -162,6 +167,19 @@ fn options() -> Result<Options, String> {
                     .filter(|ms| *ms > 0)
                     .ok_or_else(|| format!("--tick-ms {text} is not a positive number"))?;
             }
+            // The test build only (story:test-step-timer-waits): the tests wait on a lowered
+            // reload; the usage names no such flag and a build without the feature refuses it.
+            "--provider-reload-ms" if TRUST_CALLERS => {
+                let text = value("--provider-reload-ms")?;
+                provider_reload = text
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|ms| *ms > 0)
+                    .map(Duration::from_millis)
+                    .ok_or_else(|| {
+                        format!("--provider-reload-ms {text} is not a positive number")
+                    })?;
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -179,6 +197,7 @@ fn options() -> Result<Options, String> {
         listen,
         port,
         tick: Duration::from_millis(tick_ms),
+        provider_reload,
         docs,
         providers,
         secret_store,
@@ -314,7 +333,7 @@ fn main() -> ExitCode {
             providers.refresh();
             let mut generation = late.generation();
             loop {
-                std::thread::sleep(PROVIDER_RELOAD);
+                std::thread::sleep(options.provider_reload);
                 let now = late.generation();
                 match providers.reload() {
                     Err(error) => eprintln!("weft: {error}"),

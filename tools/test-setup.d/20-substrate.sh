@@ -30,9 +30,12 @@
 # socket path holds at most 107 bytes, which a path in a long checkout passes, so the daemon binds
 # sock in a directory of its own outside the checkout, weft-<12 hex digits of the SHA-256 of the
 # repository root> under $XDG_RUNTIME_DIR (else under ${TMPDIR:-/tmp}), and the tests connect to
-# the link's target. State, workspaces and the log (daemon.log) are under target/substrate/; a
-# second run while the daemon lives leaves it. tools/test-teardown.d/20-substrate.sh stops it by
-# its PID and removes the socket, its directory and the link.
+# the link's target. The daemon's state file (state.db) is in that directory too: substrate
+# commits every record with synchronous=FULL, and on a loaded disk each fsync held a test's exec
+# for seconds; $XDG_RUNTIME_DIR is a tmpfs, where an fsync costs nothing
+# (story:test-step-timer-waits). Workspaces and the log (daemon.log) are under target/substrate/;
+# a second run while the daemon lives leaves it. tools/test-teardown.d/20-substrate.sh stops it by
+# its PID and removes the socket, the state file, their directory and the link.
 set -eu
 
 version=0.29.0
@@ -51,6 +54,7 @@ base=${XDG_RUNTIME_DIR:-/run/user/$uid}
 { [ -d "$base" ] && [ -w "$base" ]; } || base=${TMPDIR:-/tmp}
 short=$base/weft-$key
 socket=$short/sock
+state=$short/state.db
 pidfile=$dir/daemon.pid
 log=$dir/daemon.log
 run=$dir/run
@@ -163,6 +167,7 @@ systemctl --user reset-failed "$unit.service" >/dev/null 2>&1 || true
 rm -f "$socket" "$link" "$pidfile"
 ln -s "$socket" "$link"
 rm -rf "$run"
+rm -f "$state" "$state-wal" "$state-shm"
 mkdir -p "$run/workspaces"
 chmod 700 "$run"
 : > "$log"
@@ -185,7 +190,7 @@ exec "$@" --cgroup-root "$top" >> "$log" 2>&1'
 
 systemd-run --user --quiet --collect --unit "$unit" -p Delegate=yes -p RuntimeMaxSec=900 \
   -- /bin/sh -c "$inner" sh "$pidfile" "$log" \
-  "$daemon" --socket "$socket" --state "$run/state.db" --workspaces "$run/workspaces" \
+  "$daemon" --socket "$socket" --state "$state" --workspaces "$run/workspaces" \
   --deployment personal --allow-uid "$uid" ||
   fail "systemd-run could not start the daemon as a delegated user unit"
 

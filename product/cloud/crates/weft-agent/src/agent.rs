@@ -57,6 +57,14 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The redial delay of the protocol model (`protocols/node-channel.yaml`, `redial`).
 pub const REDIAL: Duration = Duration::from_millis(3000);
 
+/// The variable a test build of the binary reads its pass from, in whole milliseconds
+/// ([`Options::test_timers`]); a release build never reads it.
+pub const PASS_VARIABLE: &str = "WEFT_AGENT_TEST_PASS_MS";
+
+/// The variable a test build of the binary reads its redial delay from, in whole milliseconds
+/// ([`Options::test_timers`]); a release build never reads it.
+pub const REDIAL_VARIABLE: &str = "WEFT_AGENT_TEST_REDIAL_MS";
+
 /// What the agent is started with.
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -81,6 +89,9 @@ pub struct Options {
     /// The time between two passes over the work list ([`PASS`] unless a caller of
     /// [`run_with`] in the same process sets another; the binary takes no flag for it).
     pub pass: Duration,
+    /// The wait before a `hello` whose connection was lost is sent again ([`REDIAL`] unless a
+    /// caller of [`run_with`] or the test timers set another; the binary takes no flag for it).
+    pub redial: Duration,
 }
 
 /// The usage line.
@@ -122,7 +133,39 @@ impl Options {
             host_processes,
             facts,
             pass: PASS,
+            redial: REDIAL,
         })
+    }
+
+    /// These options with the test timers `lookup` names (`story:test-step-timer-waits`): the
+    /// pass from [`PASS_VARIABLE`] and the redial delay from [`REDIAL_VARIABLE`], each in whole
+    /// milliseconds; a timer `lookup` does not name keeps its value. The binary calls it with its
+    /// environment only in a build with debug assertions, the build of the tests, so the tests
+    /// wait on lowered timers and a release build keeps the product's.
+    ///
+    /// # Errors
+    ///
+    /// A named value that is not a whole number of milliseconds.
+    pub fn test_timers(mut self, lookup: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let millis = |name: &str| -> Result<Option<Duration>, String> {
+            lookup(name)
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .map(Duration::from_millis)
+                        .map_err(|_| {
+                            format!("{name}={value:?} is not a whole number of milliseconds")
+                        })
+                })
+                .transpose()
+        };
+        if let Some(pass) = millis(PASS_VARIABLE)? {
+            self.pass = pass;
+        }
+        if let Some(redial) = millis(REDIAL_VARIABLE)? {
+            self.redial = redial;
+        }
+        Ok(self)
     }
 }
 
@@ -238,8 +281,11 @@ pub fn run_with(
                 return Err(format!("hello refused: {} {}", answer.status, answer.body));
             }
             Err(error) => {
-                eprintln!("weft-agent: hello: the connection was lost, dialing again in {REDIAL:?}: {error}");
-                std::thread::sleep(REDIAL);
+                eprintln!(
+                    "weft-agent: hello: the connection was lost, dialing again in {:?}: {error}",
+                    options.redial
+                );
+                std::thread::sleep(options.redial);
             }
         }
     };

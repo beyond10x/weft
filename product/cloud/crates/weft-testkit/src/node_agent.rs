@@ -42,6 +42,26 @@ pub fn substrate_socket() -> PathBuf {
     std::fs::canonicalize(&path).unwrap_or(path)
 }
 
+/// The time between two passes of every `weft-agent` of the tests, in milliseconds
+/// (`weft_agent::agent::PASS_VARIABLE`; the product's is 500): a step that waits on the agent's
+/// pass waits half a pass on average, as one on the control host's tick does
+/// ([`crate::TICK_MS`]).
+pub const PASS_MS: u64 = crate::TICK_MS;
+
+/// The redial delay of every `weft-agent` of the tests, in milliseconds
+/// (`weft_agent::agent::REDIAL_VARIABLE`; the product's is the protocol model's 3000).
+pub const REDIAL_MS: u64 = 300;
+
+/// The variable that gives a test build of `weft-agent` its pass, [`PASS_MS`]; the same name as
+/// `weft_agent::agent::PASS_VARIABLE` (the case
+/// `join_adversary::the_test_timers_replace_the_pass_and_the_redial_delay_only_when_named` of
+/// weft-agent holds the two together).
+pub const PASS_VARIABLE: &str = "WEFT_AGENT_TEST_PASS_MS";
+
+/// The variable that gives a test build of `weft-agent` its redial delay, [`REDIAL_MS`]; the same
+/// name as `weft_agent::agent::REDIAL_VARIABLE`.
+pub const REDIAL_VARIABLE: &str = "WEFT_AGENT_TEST_REDIAL_MS";
+
 /// A running `weft-agent`.
 #[derive(Debug)]
 pub struct NodeAgent {
@@ -73,6 +93,8 @@ impl NodeAgent {
             .arg(substrate_socket())
             .arg("--report")
             .arg(&report)
+            .env(PASS_VARIABLE, PASS_MS.to_string())
+            .env(REDIAL_VARIABLE, REDIAL_MS.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())

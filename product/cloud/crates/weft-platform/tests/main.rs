@@ -160,7 +160,9 @@ mod exec {
             .map(|n| {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
-                    let script = format!("sleep 2; echo run{n}");
+                    // Each run holds its stream a second: the five start at the barrier, so they
+                    // overlap (`story:test-step-timer-waits`: 2 s before).
+                    let script = format!("sleep 1; echo run{n}");
                     let process = Process::new(["sh", "-c", script.as_str()]);
                     let confine = Confine::connect(&socket())?;
                     barrier.wait();
@@ -189,6 +191,9 @@ mod exec {
     /// `event.catch-up-limit`; the history holds 10,000 events. Every run after the 1,024th event
     /// fails, though the daemon is healthy. The events here come from empty workspaces created and
     /// destroyed, the cheapest record the daemon writes; a run of processes writes the same kind.
+    /// The history counts the events the other cases of the run left on the shared daemon, so the
+    /// case writes only the rest; it keeps one page past the 1,024 the stream replays, since the
+    /// count it reads is the daemon's and the stream replays only the events of its subject.
     #[test]
     fn a_process_runs_on_a_daemon_with_more_than_a_thousand_events() {
         use b10x_substrate_sdk::Client;

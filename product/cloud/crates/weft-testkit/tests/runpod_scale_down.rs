@@ -16,11 +16,20 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use weft_platform::providers::{parse_config, runpod};
-use weft_testkit::http_json;
 use weft_testkit::local_runtime_stub::LocalStub;
 use weft_testkit::TempDir;
+use weft_testkit::{http_json, model_gateway};
 
 use crate::model_gateway_host::{get, post, Program, GATEWAY, POOL};
+
+/// How long one of `idle_seconds` and `resume_seconds` lasts in the gateways of these cases
+/// (`model_gateway::SECOND_VARIABLE`; the product's is a second): `idle_seconds: 1` stops a pod
+/// after a quarter of a second (`story:test-step-timer-waits`).
+const SECOND: Duration = Duration::from_millis(250);
+
+/// How often the gateways of these cases check their pods (`model_gateway::POD_TICK_VARIABLE`;
+/// the product's is 200 ms).
+const POD_TICK: Duration = Duration::from_millis(50);
 
 /// The name of the Runpod key in the providers file, and the gateway's variable of it.
 const SECRET_NAME: &str = "runpod-test-key";
@@ -236,8 +245,21 @@ impl Host {
         Self::start_with(entries, &[(SECRET_VARIABLE, SECRET_VALUE)])
     }
 
-    /// The host of [`Host::start`] with `envs` as the gateway's environment for the Runpod key.
+    /// The host of [`Host::start`] with `envs` as the gateway's environment for the Runpod key,
+    /// beside the gateway's test timers: one of `idle_seconds` and `resume_seconds` lasts
+    /// [`SECOND`], and the pods are checked every [`POD_TICK`].
     fn start_with(entries: &[Value], envs: &[(&str, &str)]) -> Self {
+        let second = SECOND.as_millis().to_string();
+        let tick = POD_TICK.as_millis().to_string();
+        let envs: Vec<(&str, &str)> = envs
+            .iter()
+            .copied()
+            .chain([
+                (model_gateway::SECOND_VARIABLE, second.as_str()),
+                (model_gateway::POD_TICK_VARIABLE, tick.as_str()),
+            ])
+            .collect();
+        let envs = envs.as_slice();
         let dir = TempDir::new();
         let providers = dir.path().join("providers.json");
         std::fs::write(&providers, Value::from(entries.to_vec()).to_string())
@@ -303,8 +325,9 @@ fn lines<'a>(log: &'a str, word: &str) -> Vec<&'a str> {
 
 /// Acceptance 1: a request for the pod's model is answered through the pod (its `<name>` as the
 /// model of the chat call, no Runpod key sent to the pod), counted in `/stats` and listed in
-/// `/models`; after `idle_seconds` (1 s) without a request the Runpod stub records one `podStop`
-/// of that pod, and one log line names the pod, the model, the reason and the idle time.
+/// `/models`; after `idle_seconds` (1, a [`SECOND`] here) without a request the Runpod stub
+/// records one `podStop` of that pod, sooner than a second of the product's after the answer, and
+/// one log line names the pod, the model, the reason and the idle time.
 #[test]
 fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
     let pod = Pod::start(true);
@@ -318,6 +341,7 @@ fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
     )]);
 
     let (status, answer) = host.invoke("m@1", "hello pod");
+    let answered = Instant::now();
     assert_eq!(status, 200, "invoke: {answer}");
     assert_eq!(answer["output"], "local:hello pod", "{answer}");
     let calls = pod.chat.calls();
@@ -340,8 +364,13 @@ fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
     assert_eq!(stats["recent"][0]["model"], "m@1", "{stats}");
 
     runpod.wait_for("podStop", 1, Duration::from_secs(5));
+    let stopped_after = answered.elapsed();
+    assert!(
+        stopped_after < Duration::from_secs(1),
+        "the pod was stopped {stopped_after:?} after its last request: the gateway counted a second of the product's, not the harness's {SECOND:?}"
+    );
     // A second idle period passes: the stopped pod is not stopped again.
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(SECOND * 3 / 2 + POD_TICK * 2);
     let queries = runpod.queries();
     assert_eq!(runpod.count("podStop"), 1, "{queries:?}");
     assert_eq!(runpod.count("podResume"), 0, "{queries:?}");
@@ -375,7 +404,8 @@ fn a_request_goes_through_the_pod_and_an_idle_pod_is_stopped_once() {
 #[test]
 fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
     let pod = Pod::start(true);
-    let runpod = Runpod::start(&pod, Resume::After(Duration::from_millis(500)));
+    let up_after = Duration::from_millis(200);
+    let runpod = Runpod::start(&pod, Resume::After(up_after));
     let host = Arc::new(Host::start(&[entry(
         "runpod",
         &runpod,
@@ -400,7 +430,7 @@ fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
         assert_eq!(status, 200, "invoke: {answer}");
     }
     assert!(
-        started.elapsed() >= Duration::from_millis(500),
+        started.elapsed() >= up_after,
         "answered before the pod was up"
     );
     let queries = runpod.queries();
@@ -433,8 +463,9 @@ fn a_stopped_pod_is_resumed_once_for_two_concurrent_requests() {
     );
 }
 
-/// Acceptance 3: a pod that does not answer within `resume_seconds` (1 s) after its resume gives
-/// `503` with the error `pod_starting`.
+/// Acceptance 3: a pod that does not answer within `resume_seconds` (1, a [`SECOND`] here) after
+/// its resume gives `503` with the error `pod_starting`, well before the 5 s one check of a resumed
+/// pod may wait.
 #[test]
 fn a_pod_that_does_not_answer_within_resume_seconds_gives_pod_starting() {
     let pod = Pod::start(true);
@@ -454,7 +485,7 @@ fn a_pod_that_does_not_answer_within_resume_seconds_gives_pod_starting() {
     assert_eq!(status, 503, "{answer}");
     assert_eq!(answer, json!({"error": "pod_starting"}));
     assert!(
-        waited >= Duration::from_secs(1) && waited < Duration::from_secs(5),
+        waited >= SECOND && waited < Duration::from_secs(5),
         "{waited:?}"
     );
     assert_eq!(runpod.count("podResume"), 1, "{:?}", runpod.queries());
@@ -576,9 +607,9 @@ fn without_scale_down_or_with_it_disabled_no_pod_is_stopped_or_resumed() {
         let (status, answer) = host.invoke(model, "hi");
         assert_eq!(status, 200, "{model}: {answer}");
     }
-    // Past the idle time (1 s) and two checks of the gateway (every 200 ms): an enabled pod would
-    // have been stopped by then.
-    std::thread::sleep(Duration::from_millis(1500));
+    // Past the idle time (1, a SECOND here) and a few checks of the gateway (every POD_TICK): an
+    // enabled pod would have been stopped by then.
+    std::thread::sleep(SECOND * 3 / 2 + POD_TICK * 2);
     for model in ["a@1", "d@1"] {
         let (status, answer) = host.invoke(model, "still there");
         assert_eq!(status, 200, "{model}: {answer}");
